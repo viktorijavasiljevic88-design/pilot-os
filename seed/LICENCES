@@ -1,0 +1,39 @@
+# seed/LICENCES
+#
+# Every file of every seed folder: where it comes from and under which licence
+# it stands (contract, section 2, rule 5). A seed folder holds the first files
+# of a world. Programs in it run unchanged inside a world, as separate files.
+# They are not part of Pilot OS and are not kept in git: seed/fetch.py fetches
+# them and checks their SHA-256.
+#
+# Form: one entry per line, four fields, divided by " | ":
+#
+#   PATH | FROM | LICENCE | SOURCE THAT MUST BE SHIPPED WITH AN IMAGE
+#
+# PATH is given from seed/. A "*" stands for any text without "/", "**" for
+# any text. The first entry that fits a file counts. A file in a seed folder
+# that no entry names is a fault (test T22). "-" means: nothing.
+# Lines that start with "#" and empty lines are not entries.
+
+# --- seed/busybox ----------------------------------------------------------
+
+busybox/bin/busybox | Ubuntu package busybox-static 1:1.36.1-6ubuntu3.1 for amd64, its file /usr/bin/busybox, unchanged. SHA-256 dbac288c29ba568459550a2da9e7ae0ded6b1fc728ee9fad3044c44e62d6ac14. Fetched from archive.ubuntu.com by seed/fetch.py | GPL-2.0-only (BusyBox). The file is linked statically, so it also holds parts of the GNU C Library (LGPL-2.1-or-later, some parts under other free licences that its file LICENSES lists) and small parts of libgcc (GPL-3.0-or-later with the GCC Runtime Library Exception) | Ubuntu source package busybox 1:1.36.1-6ubuntu3.1 (busybox_1.36.1.orig.tar.bz2, busybox_1.36.1-6ubuntu3.1.debian.tar.xz, busybox_1.36.1-6ubuntu3.1.dsc). Ubuntu source package glibc 2.39-0ubuntu8.2 (the package names it in its field Built-Using). The source of libgcc: the gcc-13 source package that Ubuntu built this BusyBox with; the package does not name its version, so read it from the build log before an image ships. Also ship the licence texts GPL-2.0, LGPL-2.1, GPL-3.0 and the GCC Runtime Library Exception 3.1, and the copyright file of the package (seed/fetch.py keeps it as seed/.cache/busybox-static.copyright)
+
+busybox/linuxrc | made by seed/fetch.py: a link to /bin/busybox, one for every applet that `busybox --list-full` names | - (a link holds no content of its own) | -
+busybox/bin/* | made by seed/fetch.py: links to /bin/busybox | - | -
+busybox/sbin/* | made by seed/fetch.py: links to /bin/busybox | - | -
+busybox/usr/bin/* | made by seed/fetch.py: links to /bin/busybox | - | -
+busybox/usr/sbin/* | made by seed/fetch.py: links to /bin/busybox | - | -
+
+busybox/root/shell-test.sh | written for Pilot OS: appendix B of docs/first-version.md, byte for byte | the licence of Pilot OS (to be MIT or Apache-2.0; the owner of the project decides) | -
+busybox/etc/passwd | written for Pilot OS: one user, root | the licence of Pilot OS | -
+busybox/etc/group | written for Pilot OS: one group, root | the licence of Pilot OS | -
+busybox/etc/hosts | written for Pilot OS: localhost. The world kernel adds the places (8.6) | the licence of Pilot OS | -
+busybox/etc/nsswitch.conf | written for Pilot OS: "hosts: files" (8.6) | the licence of Pilot OS | -
+
+# Empty folders made by seed/fetch.py, no files: busybox/tmp, busybox/var/pilot/out,
+# busybox/dev, busybox/proc.
+#
+# Files that are not in a seed folder but come into every world when its first
+# moment is made (world/worldhost/src/first.rs):
+#   /boot/world.map   written from the symbols of the world kernel, which is part of Pilot OS.

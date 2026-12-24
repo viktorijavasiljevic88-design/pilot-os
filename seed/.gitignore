@@ -1,0 +1,12 @@
+# Downloaded programs never go into git (contract, section 2, rule 5).
+# fetch.py fetches them, checks their SHA-256 and builds the links.
+# Our own files (shell-test.sh, the files in etc/) stay in git.
+
+# The package as it was downloaded, and its copyright file.
+/.cache/
+
+# seed/busybox: the BusyBox program and one link for every applet.
+/busybox/bin/
+/busybox/sbin/
+/busybox/usr/
+/busybox/linuxrc

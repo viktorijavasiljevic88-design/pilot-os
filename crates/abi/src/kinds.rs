@@ -1,0 +1,65 @@
+//! Section 11: the kind of every message.
+//!
+//! Every message is `kind u16, zero u16, id u32`, then its fields one after
+//! another without gaps. `rt::Put` builds one and `rt::Get` reads one. The
+//! same name can stand for two kinds (PART, END, BACK, CLEAR), so each pair of
+//! programs has its own module here.
+
+/// Bytes of a message before its fields: kind, zero, id.
+pub const HEAD: usize = 8;
+
+/// Door and history, wire 1.
+pub mod history {
+    pub const LOG: u16 = 0x0101;      pub const LOGGED: u16 = 0x0181;
+    pub const SAVE: u16 = 0x0102;     pub const SAVED: u16 = 0x0182;
+    pub const BACK: u16 = 0x0103;     pub const BACKED: u16 = 0x0183;
+    pub const LIST: u16 = 0x0104;     pub const MOMENTS: u16 = 0x0184;
+    pub const REPLAY: u16 = 0x0105;   pub const RECORDS: u16 = 0x0185;
+    pub const HOLD: u16 = 0x0106;     pub const HELD: u16 = 0x0186;
+    pub const FAILED: u16 = 0x018F;
+}
+
+/// Door and world, wires 3 and 4.
+pub mod world {
+    pub const PLACES: u16 = 0x0201;   pub const HELLO: u16 = 0x0281;
+    pub const CALL: u16 = 0x0202;     pub const DONE: u16 = 0x0282;
+    pub const PART: u16 = 0x0203;     pub const ASK: u16 = 0x0283;
+    pub const END: u16 = 0x0204;      pub const GONE: u16 = 0x0284;
+}
+
+/// Door and sender, wires 5 to 8.
+pub mod sender {
+    pub const JOB: u16 = 0x0301;      pub const PART: u16 = 0x0381;
+    pub const END: u16 = 0x0382;
+}
+
+/// Sender and net, wires 9 to 12.
+pub mod net {
+    pub const OPEN: u16 = 0x0401;     pub const OPENED: u16 = 0x0481;
+    pub const OUT: u16 = 0x0402;      pub const IN: u16 = 0x0482;
+    pub const SHUT: u16 = 0x0403;     pub const CLOSED: u16 = 0x0483;
+}
+
+/// Door and screen, wire 0.
+pub mod screen {
+    pub const STRIP: u16 = 0x0501;    pub const RELEASE: u16 = 0x0581;
+    pub const PAGE: u16 = 0x0502;     pub const DROP: u16 = 0x0582;
+    pub const CARD: u16 = 0x0503;     pub const SHOW: u16 = 0x0583;
+    pub const GOOK: u16 = 0x0504;     pub const SETKEY: u16 = 0x0585;
+    pub const SAID: u16 = 0x0505;     pub const CLEAR: u16 = 0x0586;
+    pub const PLACE: u16 = 0x0506;    pub const BACKTO: u16 = 0x0587;
+    pub const WANTGO: u16 = 0x0588;
+}
+
+/// Door and port, wire 2.
+pub mod port {
+    pub const REPLY: u16 = 0x0601;    pub const TOOL: u16 = 0x0681;
+}
+
+/// The number of each tool, as it travels in TOOL and CALL.
+pub mod tool {
+    pub const RUN: u8 = 1;      pub const JOB: u8 = 2;       pub const READ: u8 = 3;
+    pub const WRITE: u8 = 4;    pub const STATUS: u8 = 5;    pub const STEPS: u8 = 6;
+    pub const BACK: u8 = 7;     pub const SEND: u8 = 8;      pub const SENT: u8 = 9;
+    pub const WITHDRAW: u8 = 10; pub const WAIT: u8 = 11;
+}

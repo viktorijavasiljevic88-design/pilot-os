@@ -1,0 +1,31 @@
+# The kernel's own test programs (docs/first-version.md, section 15.1: agent A
+# starts "without the others by using small test programs").
+#
+# Each one is a tiny floor program that uses `rt`. tools/build.py puts them
+# into the places of real floor programs:
+#
+#     python3 tools/build.py devtest NAME screen=hello port=ticker
+#
+# and the scripts in kernel/devtests run the images in QEMU.
+#
+# This is a workspace of its own, so that nobody has to edit the root
+# Cargo.toml for a test program. It is built only by tools/build.py, for the
+# target x86_64-unknown-none, with the compile settings of the floor.
+[workspace]
+resolver = "3"
+members = ["hello", "ticker", "crash", "hog", "echo", "calls", "referee", "priv", "kaddr", "com"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.97"
+publish = false
+
+[workspace.dependencies]
+abi = { path = "../../crates/abi" }
+rt = { path = "../../crates/rt" }
+
+# The same as for the real floor programs (root Cargo.toml).
+[profile.release]
+panic = "abort"
+overflow-checks = true

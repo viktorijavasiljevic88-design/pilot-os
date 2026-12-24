@@ -1,0 +1,15 @@
+[package]
+name = "shot"
+description = "Writes pictures of the owner's screen on an ordinary computer, with the view code and the font of the screen program"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+# A tool for the workbench, never part of Pilot OS. It uses the library half
+# of floor/screen as it is, so its pictures show what the screen program
+# draws. No library from outside: the PNG writer is in src/png.rs.
+[dependencies]
+abi = { workspace = true }
+rt = { workspace = true }
+screen = { path = "../../floor/screen" }

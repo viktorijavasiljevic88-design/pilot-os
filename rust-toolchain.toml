@@ -1,0 +1,7 @@
+# Rust is pinned to the exact version of docs/first-version.md, section 2.
+# Stable only: no nightly features anywhere.
+[toolchain]
+channel = "1.97.0"
+profile = "minimal"
+components = ["rust-src", "llvm-tools", "rustfmt", "clippy"]
+targets = ["x86_64-unknown-none", "x86_64-unknown-uefi"]

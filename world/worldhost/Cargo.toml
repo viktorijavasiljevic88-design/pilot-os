@@ -1,0 +1,17 @@
+[package]
+name = "worldhost"
+description = "The workbench of contract section 15.4: runs a world on ordinary Linux and plays our kernel, history and the door for it"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+abi = { workspace = true }
+libc = { workspace = true }
+
+# Only the tests use the world kernel's library: they check that the two
+# sides read each other's seed and messages. The tool itself runs the real
+# bare worldsys file and has no code of the world kernel inside.
+[dev-dependencies]
+worldsys = { workspace = true }

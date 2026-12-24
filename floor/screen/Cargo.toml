@@ -1,0 +1,29 @@
+[package]
+name = "screen"
+description = "Floor program 0: strip, cards, typing of keys; owns screen and keyboard (contract section 13.1)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+# Two pieces, as section 14.1 asks:
+#   src/lib.rs    the library: `view`, the keyboard table, the font. It makes
+#                 no kernel call and is tested on an ordinary computer.
+#   src/main.rs   the thin program: waits, reads keys, calls the library, draws.
+#
+# The font is not a dependency: the library takes the file bench/font8x16.bin
+# in with include_bytes!. Section 14.4 names the library spleen-font for the
+# screen, but version 0.2.0 reads its own 8x16 font wrongly (it takes a glyph
+# for 3 rows high), so only tools/fontdump uses it, and only for its bytes.
+# See docs/build-notes/foundation.md.
+#
+# `seal` is here for the typing of keys (section 13.2). That part is not built
+# yet, so nothing uses the crate so far.
+[dependencies]
+abi = { workspace = true }
+rt = { workspace = true }
+seal = { workspace = true }
+
+# Broken builds (contract 15.8). Each feature removes exactly one protection.
+[features]
+bad_strip = []   # the strip is not drawn: rows 0 and 1 stay empty (test T00, check 2)

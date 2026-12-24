@@ -1,0 +1,22 @@
+[package]
+name = "kernel"
+description = "The Pilot OS kernel (contract sections 5, 6, 7)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+# The kernel uses no library from outside (section 7.3): only these two.
+[dependencies]
+abi = { workspace = true }
+checks = { workspace = true }
+
+# Broken builds (contract 15.8). Each feature removes exactly one protection.
+[features]
+bad_copy = []          # RECV does not check its pointer (T04)
+bad_compat = []        # GDT entry 0x20 is filled and CSTAR is 0 (T04)
+bad_stop_net = []      # senders, net and port run while the gate is closed (T07)
+bad_stop_forget = []   # the gate is open at the start (T07)
+bad_late_go = []       # GO ignores the number of F12 presses (T07)
+bad_tick = []          # the timer rings every 100 microseconds (T21)
+bad_nothing = []       # removes nothing: a test must report it as "not caught" (15.8, T23)

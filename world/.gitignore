@@ -1,0 +1,3 @@
+# Build output never goes into git. (The usual place is ../target/world*.)
+/target/
+__pycache__/

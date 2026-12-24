@@ -1,0 +1,11 @@
+[package]
+name = "com"
+description = "A test program of the kernel; see ../Cargo.toml and src/main.rs"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+abi = { workspace = true }
+rt = { workspace = true }

@@ -1,0 +1,4 @@
+# A plain `cargo test` inside world/ keeps its files in target/world of the
+# repository, which git ignores. build.py and test.py name their own folder.
+[build]
+target-dir = "../target/world"

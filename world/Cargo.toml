@@ -1,0 +1,34 @@
+# The Linux layer of Pilot OS: the world kernel (worldsys) and its workbench
+# (worldhost). This is a cargo workspace of its own, so that unfinished code
+# here can never stop the builds of the kernel and the floor. It takes
+# crates/abi and the linker script crates/rt/link.ld by path and changes
+# neither. The lead joins the two workspaces later.
+#
+# Build with `python3 world/build.py`, test with `python3 world/test.py`.
+
+[workspace]
+resolver = "3"
+members = ["worldsys", "worldhost"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.97"
+publish = false
+# No licence line yet: the owner of the project decides that (contract, section 2, rule 2).
+
+[workspace.dependencies]
+abi = { path = "../crates/abi" }
+worldsys = { path = "worldsys" }
+# Contract, section 14.4: the one outside library that worldsys may use.
+linked_list_allocator = { version = "=0.10.6", default-features = false }
+# For worldhost only, a tool for ordinary Linux: ptrace, memfd, mmap. MIT OR Apache-2.0.
+libc = { version = "=0.2.192", default-features = false }
+
+# The same profiles as the root workspace (docs/build-notes/foundation.md).
+[profile.dev]
+panic = "abort"
+
+[profile.release]
+panic = "abort"
+overflow-checks = true

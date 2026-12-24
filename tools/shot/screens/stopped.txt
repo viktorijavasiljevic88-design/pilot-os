@@ -1,0 +1,48 @@
+PILOT   STOPPED   start 1     no door yet                                      no door yet
+no door yet                                                                     F12 stops everything
+
+  This is the first slice of Pilot OS. It is a test build, not the whole system.
+
+  Built so far:    the boot program, the kernel for floor programs, this screen with the strip above,
+                   and a stand-in for the port.
+
+  Not built yet:   worlds, history, the door, the senders, the network program and the real port;
+                   on this screen: the views Steps, Waiting, Places and Record, the cards, typing of keys.
+
+  So no agent can connect, and nothing can be saved, taken back or sent out yet.
+
+  You can try the gate. G opens it: the strip turns blue, and the stand-in says "tick" on the first
+  serial port about ten times a second. F12 closes it: the strip turns red, and the ticks stop.
+
+  Messages from the door: none
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+G = go   F12 = stop everything                                                                                       on for 12 s

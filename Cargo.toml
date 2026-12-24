@@ -1,0 +1,49 @@
+# Pilot OS: one cargo workspace for everything written in Rust.
+# The rules behind this file are in docs/first-version.md, sections 2 and 14.4.
+# It was written in the foundation step. Nobody needs to edit it to add a crate.
+
+[workspace]
+resolver = "3"
+# A folder under crates/, floor/ or tools/ is a member as soon as it holds a
+# Cargo.toml and a src folder. The patterns end in "src/.." on purpose: with a
+# plain "tools/*", cargo 1.97 stops at every folder that is not a crate, for
+# example tools/__pycache__. Each pattern must match at least one crate.
+members = ["boot", "kernel", "crates/*/src/..", "floor/*/src/..", "tools/*/src/.."]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.97"
+publish = false
+# No licence line yet: the owner of the project decides that (section 2, rule 2).
+
+# Every library of section 14.4, with its exact version and settings, in one
+# place. A crate takes one with `name = { workspace = true }` and never writes
+# a version itself. Only libraries of this list may be used.
+[workspace.dependencies]
+abi = { path = "crates/abi" }
+checks = { path = "crates/checks" }
+rt = { path = "crates/rt" }
+seal = { path = "crates/seal" }
+
+uefi = { version = "=0.42.0", default-features = false }
+sha2 = { version = "=0.11.3", default-features = false }
+chacha20poly1305 = { version = "=0.11.0", default-features = false }
+linked_list_allocator = { version = "=0.10.6", default-features = false }
+spleen-font = { version = "=0.2.0", default-features = false, features = ["s8x16"] }
+rustls = { version = "=0.23.49", default-features = false }
+rustls-rustcrypto = { version = "=0.1.0-pre.0", default-features = false, features = ["alloc"] }
+webpki-roots = { version = "=1.0.12", default-features = false }
+smoltcp = { version = "=0.14.0", default-features = false, features = ["alloc", "medium-ethernet", "proto-ipv4", "socket-tcp", "socket-dns", "socket-dhcpv4"] }
+virtio-drivers = { version = "=0.14.0", default-features = false, features = ["alloc"] }
+serde_json = { version = "=1.0.157", default-features = false, features = ["alloc"] }
+
+# `cargo test` on the host uses dev. Everything that goes into an image is
+# built by tools/build.py with release. The reasons are in
+# docs/build-notes/foundation.md.
+[profile.dev]
+panic = "abort"
+
+[profile.release]
+panic = "abort"
+overflow-checks = true

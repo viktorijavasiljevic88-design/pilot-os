@@ -1,0 +1,10 @@
+[package]
+name = "fontdump"
+description = "Writes bench/font8x16.bin from the Spleen 8x16 font: the font of the screen program and of the test harness"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+spleen-font = { workspace = true }

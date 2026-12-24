@@ -1,0 +1,15 @@
+[package]
+name = "rt"
+description = "What every floor program of Pilot OS starts with: start code, heap, kernel calls, messages (contract section 14.2)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+abi = { workspace = true }
+
+# The heap exists only inside Pilot OS. On an ordinary computer (host tests)
+# this crate is just the message builder and reader.
+[target.'cfg(target_os = "none")'.dependencies]
+linked_list_allocator = { workspace = true }

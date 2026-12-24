@@ -1,0 +1,3 @@
+# Cargo makes this folder if someone runs cargo here by hand.
+# tools/build.py never does: it builds into the target folder of the repository.
+/target/

@@ -1,0 +1,15 @@
+[package]
+name = "seal"
+description = "Keys at rest: sealed by the screen, opened only by a sender (contract sections 13.2 and 14.2)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+chacha20poly1305 = { workspace = true }
+
+# Broken build (contract 15.8): removes exactly one protection, so that its
+# test can be seen to fail. tools/build.py switches it on with --bad.
+[features]
+bad_keyhost = []   # only the place number is bound to the sealed key (T15)

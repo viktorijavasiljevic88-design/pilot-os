@@ -1,0 +1,134 @@
+//! Test helper of the screen library: views, STRIP messages, and rows of the
+//! grid as text.
+// Each test file uses its own part of this helper.
+#![allow(dead_code, unused_imports)]
+
+use rt::Put;
+pub use screen::view::{Do, Grid, View};
+
+pub const SECOND: u64 = 1_000_000_000;
+
+/// The numbers of `state` in a STRIP message, as the strip reads them.
+pub const EMPTY: u8 = 0;
+pub const PAUSED: u8 = 1;
+pub const RUNNING: u8 = 2;
+pub const BROKEN: u8 = 3;
+
+/// A view as the screen program makes it at start 1: stopped, no door yet.
+pub fn view() -> View {
+    View::new(1, [0; 32])
+}
+
+/// What these tests add to the time since the start to get the time since
+/// 1970, as the kernel call TIME gives it in rdx: a day in 2027. Counted in
+/// spans of two seconds it is an odd number, so a test notices when the two
+/// warnings of the strip take their turns on the wrong clock.
+pub const SINCE_1970: u64 = 1_800_000_002 * SECOND;
+
+/// The screen of a view, `now` after the start. The grid starts as rubbish,
+/// so a test also sees whether `draw` writes every cell.
+pub fn drawn(view: &View, now: u64) -> Box<Grid> {
+    drawn_at(view, (now, SINCE_1970 + now))
+}
+
+/// The screen of a view at these two times: since the start, since 1970.
+pub fn drawn_at(view: &View, now: (u64, u64)) -> Box<Grid> {
+    let mut grid = Box::new([[0xEE; 128]; 48]);
+    view.draw(now, &mut grid);
+    grid
+}
+
+/// Gives a view one message of the door. No message makes the view ask for
+/// anything yet: GOOK will, when G goes through the door (13.1).
+pub fn tell(view: &mut View, m: &[u8]) {
+    let mut out = Vec::new();
+    view.msg(m, &mut out);
+    assert_eq!(out, [], "a message of the door made the view ask for this");
+}
+
+/// One row of the grid as text.
+pub fn line(grid: &Grid, row: usize) -> String {
+    String::from_utf8(grid[row].to_vec()).expect("a cell holds a byte that is not ASCII")
+}
+
+/// The columns `first` to `last` of a row, both counted, as section 13.1
+/// names them.
+pub fn cells(grid: &Grid, row: usize, first: usize, last: usize) -> String {
+    line(grid, row)[first..=last].to_string()
+}
+
+/// A row of 128 characters: spaces, with each text at its column.
+pub fn row(texts: &[(usize, &str)]) -> String {
+    let mut cells = vec![b' '; 128];
+    for (column, text) in texts {
+        cells[*column..*column + text.len()].copy_from_slice(text.as_bytes());
+    }
+    String::from_utf8(cells).unwrap()
+}
+
+/// The fields of a STRIP message (section 11).
+#[derive(Clone)]
+pub struct Strip {
+    pub starts: u64,
+    pub older: u8,
+    pub code_no: u64,
+    pub code: [u8; 8],
+    pub waiting: u16,
+    pub worlds: Vec<(u8, u32, u32, u64)>, // state, step, moment, saved_at (counts from 1970)
+    pub totals: Vec<u8>,
+    pub alert: Vec<u8>,
+}
+
+impl Strip {
+    /// A strip with nothing to say: no world, no record, no warning.
+    pub fn quiet() -> Strip {
+        Strip {
+            starts: 1,
+            older: 0,
+            code_no: 0,
+            code: [0; 8],
+            waiting: 0,
+            worlds: Vec::new(),
+            totals: Vec::new(),
+            alert: Vec::new(),
+        }
+    }
+
+    /// The message as the door would send it: the fields of section 11, one
+    /// after another.
+    pub fn message(&self) -> Vec<u8> {
+        let mut put = Put::new(abi::kinds::screen::STRIP, 0)
+            .u64(self.starts)
+            .u8(self.older)
+            .u64(self.code_no)
+            .raw(&self.code)
+            .u16(self.waiting)
+            .u16(self.worlds.len() as u16);
+        for (state, step, moment, saved_at) in &self.worlds {
+            put = put.u8(*state).u32(*step).u32(*moment).u64(*saved_at);
+        }
+        put.str(&self.totals).str(&self.alert).done()
+    }
+
+    /// A view that has got this message.
+    pub fn shown(&self) -> View {
+        let mut view = view();
+        tell(&mut view, &self.message());
+        view
+    }
+}
+
+/// The row of the first slice that counts the messages of the door.
+pub const DOOR_ROW: usize = 16;
+
+/// What that row says after `read` good and `dropped` bad messages.
+pub fn door_line(read: u32, dropped: u32) -> String {
+    if read == 0 && dropped == 0 {
+        row(&[(2, "Messages from the door: none")])
+    } else {
+        row(&[(
+            2,
+            &format!("Messages from the door: {read} read, {dropped} dropped"),
+        )])
+    }
+}

@@ -1,0 +1,48 @@
+PILOT   RUNNING   start 2     world 0 running step 12 moment 57 saved 3 s ago  world 1 paused step 3 moment 4 saved 1 min ago
+record 1234-7f3a9c21d0b4e6f8    waiting 1       bank 12.34 of 100.00            TEST PICTURE: NO DOOR SENT THIS
+
+  This is the first slice of Pilot OS. It is a test build, not the whole system.
+
+  Built so far:    the boot program, the kernel for floor programs, this screen with the strip above,
+                   and a stand-in for the port.
+
+  Not built yet:   worlds, history, the door, the senders, the network program and the real port;
+                   on this screen: the views Steps, Waiting, Places and Record, the cards, typing of keys.
+
+  So no agent can connect, and nothing can be saved, taken back or sent out yet.
+
+  You can try the gate. G opens it: the strip turns blue, and the stand-in says "tick" on the first
+  serial port about ten times a second. F12 closes it: the strip turns red, and the ticks stop.
+
+  Messages from the door: 1 read, 0 dropped
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+F12 = stop everything                                                                                               on for 100 s

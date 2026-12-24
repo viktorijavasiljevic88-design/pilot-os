@@ -1,0 +1,28 @@
+[package]
+name = "worldsys"
+description = "The world kernel: the ordinary ring-3 program inside a world that answers the Linux calls of unchanged Linux programs (contract sections 8 and 14.3)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+abi = { workspace = true }
+
+# The heap exists only inside Pilot OS. On an ordinary computer (host tests)
+# the library uses the heap of the test program.
+[target.'cfg(target_os = "none")'.dependencies]
+linked_list_allocator = { workspace = true }
+
+[features]
+# Broken builds (contract, 15.8): each removes exactly one protection.
+# bad_cow: after fork, parent and child share their memory (test W19 / T19).
+bad_cow = []
+# bad_note (added by the builder "process"): a waiting Linux call forgets its
+# note when it runs again (8.2, the restart rule). A time limit then starts
+# again from zero, and a futex wake is lost. Host tests: tests/process_restart.rs.
+bad_note = []
+# bad_random_pool (test T11): the world kernel keeps 4,096 random bytes in
+# world memory and hands them out piece by piece. After a put-back a value
+# comes a second time. Host test: tests/process_random.rs.
+bad_random_pool = []

@@ -1,0 +1,20 @@
+[package]
+name = "port"
+description = "Floor program 8: MCP text on the serial ports (contract section 12)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+# TODAY src/main.rs IS A STAND-IN FOR TEST T00, NOT THE REAL PORT: it says
+# "tick N" about every 100 ms while it runs, and nothing else.
+#
+# What the port program needs by sections 14.1 and 14.4. The stand-in needs
+# only abi and rt; serde_json is for the real port.
+[dependencies]
+abi = { workspace = true }
+rt = { workspace = true }
+serde_json = { workspace = true }
+
+# Broken builds (contract 15.8) of port get their `bad_...` features here.
+[features]

@@ -1,0 +1,22 @@
+# The stand-in: a tiny UEFI program that the test harness uses to test itself.
+# It is NOT part of Pilot OS. It only plays what test T00 looks at, so that
+# the harness and the test can be tried without the real kernel.
+#
+# It is built by `python3 bench/run.py selftest`, never by tools/build.py,
+# and it uses no library at all: only raw UEFI calls.
+[package]
+name = "standin"
+description = "Test harness stand-in (not Pilot OS): plays what test T00 looks at"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.97"
+publish = false
+
+# Its own workspace, so that the root Cargo.toml does not have to know it.
+[workspace]
+
+[profile.dev]
+panic = "abort"
+
+[profile.release]
+panic = "abort"

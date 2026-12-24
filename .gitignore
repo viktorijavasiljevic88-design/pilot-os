@@ -1,0 +1,7 @@
+# Build output. Nothing in these folders is kept in the repository.
+/target/
+/out/
+
+# Python leaves these behind.
+__pycache__/
+*.pyc

@@ -1,0 +1,2 @@
+# Only if someone runs cargo here by hand. The harness builds into the target folder of the repository.
+/target/
