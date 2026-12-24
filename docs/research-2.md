@@ -1134,7 +1134,7 @@ Most of the recommendation follows from the findings that survive. Four points n
 
 6. Backups. Correct in principle and in line with GitLab's own advice. Add that a bundle file holds only Git data. Add that Atlassian deletes unused free Bitbucket workspaces, so a quiet Bitbucket copy is not a safe backup.
 
-7. Token handling. Step 5 says the token must never be pasted into chat. The background notes of this session show that a classic GitHub token was pasted into the chat in plain text and that work to put the project on GitHub is under way. I did not use that token. GitHub's docs say a classic token can reach every repository of the account. The owner should revoke it and create a fine-grained token for one repository only (Contents: read and write), entered through the secure form.
+7. Token handling. Step 5 says the token must never be pasted into chat. That holds for every host. GitHub's docs say a classic token can reach every repository of the account, so use a fine-grained token for one repository only (Contents: read and write), entered through the secure form. A token that was ever shown in plain text should be revoked and replaced.
 
 8. If the owner has in fact chosen GitHub as the home, the facts support that as well: GitHub is the most generous free host found. Then GitLab.com becomes the free second copy. Note that pulling from GitHub into GitLab automatically is a paid GitLab feature, so that copy must be pushed from the owner's PC or from a GitHub job.
 
@@ -1195,7 +1195,7 @@ The most important facts that were missing: the two GitLab conditions (distribut
 
 - 'Some code hosts, such as Codeberg and SourceHut, do not accept such projects.' Keep it, but word it carefully. Nobody on this project has read the rule texts; both sites are blocked here. Say: 'According to reports on their 2026 rule changes, Codeberg does not accept projects mostly written by generative AI, and SourceHut does not accept LLM-made content in new projects since 10 September 2026.'
 
-- 'The source code is hosted on GitLab.com and the project does not need GitHub to work.' Fine once it is true. No push to GitLab has happened yet, and this session's notes point to work on GitHub. Do not say it before the first push, and not at all if GitHub becomes the home.
+- 'The source code is hosted on GitLab.com and the project does not need GitHub to work.' Fine once it is true. No push to GitLab has happened yet. Do not say it before the first push, and not at all if GitHub becomes the home.
 
 - 'A read-only copy is kept on GitHub ... all work happens on GitLab.' Fine once set up, if issues and pull requests on GitHub are switched off or point to GitLab. Otherwise work will happen on GitHub too.
 
