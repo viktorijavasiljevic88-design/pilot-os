@@ -368,10 +368,7 @@ fn a_reply_becomes_the_result() {
     assert_eq!(got[0]["id"], 42);
     assert_eq!(
         got[0]["result"],
-        result(
-            "exit 0, 1.2 s, 2 bytes\nhi\n[moment 58, no record yet]",
-            false
-        )
+        result("exit 0, 1.2 s, 2 bytes\nhi\n[moment 58, no record]", false)
     );
     // The same reply a second time answers nothing.
     assert_eq!(
@@ -408,7 +405,7 @@ fn a_text_that_is_not_utf_8_or_too_long_still_becomes_an_answer() {
         tool_of(mcp, &call(5, "status", json!({})));
         let got = answered(mcp, &reply(number as u32 + 1, 1, 3, 0, text));
         let shown = got[0]["result"]["content"][0]["text"].as_str().unwrap();
-        assert!(shown.ends_with("[moment 3, no record yet]"), "{shown}");
+        assert!(shown.ends_with("[moment 3, no record]"), "{shown}");
         assert!(
             shown.len() <= 8_000,
             "{} bytes from {} bytes",

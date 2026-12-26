@@ -152,7 +152,7 @@ impl Mcp {
         // An error has exactly four lines and no moment (12.2).
         let last = match (ok, code_no) {
             (0, _) => String::new(),
-            (_, 0) => format!("[moment {moment}, no record yet]"),
+            (_, 0) => format!("[moment {moment}, no record]"),
             _ => format!("[moment {moment}, record {code_no}-{code:016x}]"),
         };
         text.truncate(text.floor_char_boundary(ANSWER_MOST - 1 - last.len()));

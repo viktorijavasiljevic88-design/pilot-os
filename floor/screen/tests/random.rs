@@ -135,7 +135,7 @@ fn random_strip_messages_stay_in_their_columns() {
             if strip.code_no <= 9_999_999 {
                 let code = u64::from_be_bytes(strip.code);
                 let record = match strip.code_no {
-                    0 => "no record yet".to_string(),
+                    0 => "no record".to_string(),
                     no => format!("record {no}-{code:016x}"),
                 };
                 assert_eq!(cells(&grid, 1, 0, 31).trim_end(), record, "{what}");

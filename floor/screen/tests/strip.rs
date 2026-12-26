@@ -135,7 +135,6 @@ fn strip_message_fills_every_field_in_its_columns() {
 #[test]
 fn every_state_of_a_world_has_its_word() {
     for (state, word) in [
-        (EMPTY, "empty"),
         (PAUSED, "paused"),
         (RUNNING, "running"),
         (BROKEN, "broken"),
@@ -147,6 +146,10 @@ fn every_state_of_a_world_has_its_word() {
             world_field(state, 1, 2, 0),
             format!("world 0 {word} step 1 moment 2 saved 0 s ago")
         );
+    }
+    // Nothing is in an empty world, whatever the door says about it.
+    for age in [0, SINCE_1970] {
+        assert_eq!(world_field(EMPTY, 1, 2, age), "world 0 empty");
     }
 }
 
@@ -165,8 +168,8 @@ fn age_is_cut_down_to_seconds_minutes_hours_or_days() {
         (1_000_000 * SECOND, "11 d"),
     ] {
         assert_eq!(
-            world_field(EMPTY, 1, 2, age),
-            format!("world 0 empty step 1 moment 2 saved {text} ago"),
+            world_field(RUNNING, 1, 2, age),
+            format!("world 0 running step 1 moment 2 saved {text} ago"),
             "an age of {age} ns"
         );
     }
@@ -318,8 +321,8 @@ fn record_code_is_the_number_and_16_hex_digits() {
     let code = [0x7f, 0x3a, 0x9c, 0x21, 0xd0, 0xb4, 0xe6, 0xf8];
     for (code_no, code, text) in [
         // Records count from 1, so 0 means that the door has none.
-        (0, [0; 8], "no record yet"),
-        (0, code, "no record yet"),
+        (0, [0; 8], "no record"),
+        (0, code, "no record"),
         (1, [0, 0, 0, 0, 0, 0, 0, 1], "record 1-0000000000000001"),
         (1234, code, "record 1234-7f3a9c21d0b4e6f8"),
         (9_999_999, [0xff; 8], "record 9999999-ffffffffffffffff"),

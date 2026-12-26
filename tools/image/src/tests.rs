@@ -127,7 +127,7 @@ fn all_images_have_room_for_five_whole_worlds() {
     let folder = Folder::new("images");
     let keys = keys(&folder);
     let mut seen = Vec::new();
-    for name in ["test.json", "npm.json", "disk.json"] {
+    for name in ["test.json", "npm.json", "disk.json", "node.json"] {
         let config = read(image(name).as_bytes(), &keys).unwrap();
         make::check_room(&config).unwrap();
         let sizes: Vec<u32> = config
@@ -141,6 +141,7 @@ fn all_images_have_room_for_five_whole_worlds() {
         (1024, 64, vec![64, 64], 6),
         (8192, 1024, vec![1024, 64], 1),
         (1024, 64, vec![64], 0),
+        (8192, 1024, vec![1024], 0),
     ];
     assert_eq!(seen, want);
 }

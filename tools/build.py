@@ -30,6 +30,12 @@
         it did is on the disk and is there after the next start. The door has
         no rules and no places yet, so nothing can leave.
 
+    python3 tools/build.py node-slice [--bad NAME]
+        The image out/node-slice/: the same with a world of 1 GB in which
+        Node and npm are. The PC needs 2,048 MB. There is no network yet, so
+        npm can only install what is in the world. Needs the files that
+        "python3 seed/fetch_npm.py" fetches, too.
+
     python3 tools/build.py devtest NAME screen=hello port=ticker [--world FILE]
         An image for the kernel's own tests (kernel/devtests): the real boot
         program and kernel, but with small test programs from
@@ -42,7 +48,7 @@
     python3 tools/build.py selftest
         Checks the checks of this tool. Needs no cargo and takes a second.
 
-    Options for check, first-light, world-slice, agent-slice and devtest:
+    Options for all of them but selftest:
       --bad NAME         switch on the cargo feature NAME (bad_...) in every crate that has it
       --target-dir DIR   where cargo keeps its files (default: CARGO_TARGET_DIR, else target/)
 
@@ -129,17 +135,23 @@ PROGRAM_FILES = ["screen", "history", "door", "sender", "net", "port"]
 # slice without worlds; `tick` stands in the place of port and only counts,
 # and `doorlist` in the place of door answers the key G. In world-slice
 # `doorlist` also plays an agent with a fixed list of commands. In agent-slice
-# an agent connects from outside.
+# and node-slice an agent connects from outside.
 IMAGES = {
     "first-light": {"screen": "screen", "door": "doorlist", "port": "tick"},
     "world-slice": {"screen": "screen", "history": "history", "door": "doorlist"},
     "agent-slice": {"screen": "screen", "history": "history", "door": "door", "port": "port"},
 }
+IMAGES["node-slice"] = IMAGES["agent-slice"]
 
 # The disk of an image with the real world kernel: a file for the image tool
-# (section 15.2). The other images get theirs from `test_disk`.
-DISKS = {"world-slice": "images/disk.json", "agent-slice": "images/disk.json"}
-SEED = ROOT / "seed" / "busybox"
+# (section 15.2), a file of its seed that must have been fetched, and how. The
+# other images get theirs from `test_disk`.
+BUSYBOX = ("images/disk.json", "seed/busybox/bin/busybox", "python3 seed/fetch.py")
+DISKS = {
+    "world-slice": BUSYBOX,
+    "agent-slice": BUSYBOX,
+    "node-slice": ("images/node.json", "seed/npm/usr/bin/node", "python3 seed/fetch.py, then python3 seed/fetch_npm.py"),
+}
 
 # The four shared crates. "check" compiles them for the bare target by name,
 # also when no program uses one of them yet.
@@ -459,9 +471,10 @@ def command_first_light(args):
 
 
 def command_world_slice(args):
-    """world-slice and agent-slice: world 0 with the world kernel and the files of the seed."""
-    if not (SEED / "bin" / "busybox").is_file():
-        die(f"{SEED.relative_to(ROOT)} is not there: the files of world 0 come from it. Fetch them first: python3 seed/fetch.py")
+    """world-slice, agent-slice and node-slice: world 0 with the world kernel and the files of a seed."""
+    _, file, how = DISKS[args.command]
+    if not (ROOT / file).is_file():
+        die(f"{file} is not there: the files of world 0 come from there. Fetch them first: {how}")
     build_image(args, args.command, IMAGES[args.command], world_kernel="worldsys")
 
 
@@ -502,7 +515,7 @@ def build_image(args, name, programs, tests=None, world_kernel=None):
             folder = folder.with_name(f"world-{bad.name}")          # world/build.py puts a broken file there
         if subprocess.run(command).returncode != 0:
             die("world/build.py could not build the world kernel")
-        world_kernel, config = folder / "worldsys", ROOT / DISKS[name]
+        world_kernel, config = folder / "worldsys", ROOT / DISKS[name][0]
     else:
         config = parts / "disk.json"
         config.write_text(json.dumps(test_disk(parts, world_kernel, tests or {}), indent=1) + "\n")
@@ -559,12 +572,13 @@ def command_selftest(args):
 
 def main():
     parser = argparse.ArgumentParser(description="The one official way to build Pilot OS.", epilog="See the top of this file for more.")
-    commands = parser.add_subparsers(dest="command", required=True, metavar="check | first-light | world-slice | agent-slice | devtest | selftest")
+    commands = parser.add_subparsers(dest="command", required=True, metavar="check | first-light | world-slice | agent-slice | node-slice | devtest | selftest")
     for name, run, text in (
         ("check", command_check, "compile every crate for its target"),
         ("first-light", command_first_light, "build out/first-light/disk.img and vars.fd"),
         ("world-slice", command_world_slice, "build out/world-slice/: BusyBox runs in world 0"),
         ("agent-slice", command_world_slice, "build out/agent-slice/: an MCP client works in world 0"),
+        ("node-slice", command_world_slice, "build out/node-slice/: the same, with Node and npm"),
         ("devtest", command_devtest, "build out/devtest-NAME/ with test programs from kernel/testprogs"),
     ):
         one = commands.add_parser(name, help=text)

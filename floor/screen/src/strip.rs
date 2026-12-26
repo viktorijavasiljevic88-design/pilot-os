@@ -114,10 +114,10 @@ pub fn draw(to: &mut Grid, open: bool, starts: u64, strip: Option<&Strip>, now: 
     }
     // The record code of 9.1: the number of the last record and the first 16
     // hex digits of the sum of the last record block.
-    // `code_no` 0 = there is no record (section 11).
+    // `code_no` 0 = there is no record that can be used (section 11).
     let code = u64::from_be_bytes(strip.code);
     let record = match strip.code_no {
-        0 => String::from("no record yet"),
+        0 => String::from("no record"),
         no => format!("record {no}-{code:016x}"),
     };
     put(to, RECORD, record.as_bytes());
@@ -138,7 +138,7 @@ fn put(to: &mut Grid, (row, first, last): Field, text: &[u8]) {
 /// `world 0 running step 12 moment 57 saved 3 s ago` (13.1, and STRIP in
 /// section 11).
 /// - `state` is the number that LOOK gives. A number N above 3 shows as
-///   `state N`.
+///   `state N`. An empty world has nothing else to show.
 /// - `saved_at` and `now_1970` both count from 1970. A `saved_at` after
 ///   `now_1970` gives no age, and `?` shows instead of a wrong one.
 /// - The example has 47 characters and its field 49 columns. One digit more
@@ -154,6 +154,9 @@ fn world_text(number: usize, world: &World, (_, first, last): Field, now_1970: u
     };
     let age = now_1970.checked_sub(world.saved_at).map_or("?".into(), ago);
     let head = format!("world {number} {state}");
+    if u32::from(world.state) == LOOK_EMPTY {
+        return head;
+    }
     let tail = format!("moment {} saved {age} ago", world.moment);
     let full = format!("{head} step {} {tail}", world.step);
     // An age takes up to four columns in its first minute (`59 s`). Counting

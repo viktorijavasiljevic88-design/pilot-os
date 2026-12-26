@@ -851,7 +851,7 @@ fn the_screen_gets_the_strip_and_the_steps() {
     let (what, _, mut get) = Get::open(strip).unwrap();
     assert_eq!(what, screen::STRIP);
     assert_eq!((get.u64(), get.u8()), (Some(3), Some(0))); // starts, older
-    assert_eq!((get.u64(), get.raw(8)), (Some(0), Some(&[0u8; 8][..]))); // no record yet
+    assert_eq!((get.u64(), get.raw(8)), (Some(0), Some(&[0u8; 8][..]))); // `logged` gives no code
     assert_eq!((get.u16(), get.u16()), (Some(0), Some(1))); // nothing waits; one world
     let world = (get.u8(), get.u32(), get.u32(), get.u64());
     assert_eq!(world, (Some(2), Some(1), Some(1), Some(SINCE_1970 + b.now)));
