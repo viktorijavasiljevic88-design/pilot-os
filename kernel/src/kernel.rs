@@ -6,12 +6,17 @@
 
 use crate::chips::Chips;
 use crate::cpu::{self, Global};
-use crate::mem::Frames;
+use crate::mem::{Frames, Memory};
 use crate::program::{COUNT, NAMES, Program, State};
-use crate::sched::{FIRST, Runner, Sched};
+use crate::sched::{FIRST, FIRST_WORLD, Runner, Sched};
 use crate::wire::{ENDS, Gate, Keys, Queue, Who, Wire};
+use crate::world::{TIME_IS_UP, Why, World};
 use crate::{println, trap};
-use abi::{BootInfo, MSG_MAX, NO_LIMIT, PORT, WIRES, fresh, msg, room};
+use abi::{
+    BROKE, BootInfo, DOOR, HISTORY, LOOK_RUNNING, MSG_MAX, NO_LIMIT, PORT, PUTBACK, WIRES, WORLDS,
+    WorldRegs, fresh, msg, room, want,
+};
+use checks::may_run;
 use core::arch::asm;
 use core::fmt;
 use core::ptr::write_volatile;
@@ -25,15 +30,17 @@ pub struct Kernel {
     pub io_next: u64,
     pub chips: Chips,
     pub programs: [Program; COUNT],
+    pub worlds: [World; WORLDS as usize],
     pub wires: [Wire; WIRES as usize],
     pub gate: Gate,
     pub keys: Keys,
     pub sched: Sched,
-    /// The program that has the processor, and since when.
-    pub running: Option<usize>,
+    /// Who has the processor, and since when.
+    pub running: Option<Who>,
     pub since: u64,
-    /// The program whose floating-point registers are in the processor.
-    floating: Option<usize>,
+    /// Whose floating-point registers are in the processor: those that belong
+    /// to `regs(who)`. The saved ones are then old.
+    floating: Option<Who>,
     /// The screen, for the red bar: where it is mapped, points per line, format.
     pub screen: (u64, u32, u32),
     /// Interrupts that nothing was set up to send.
@@ -47,6 +54,7 @@ static KERNEL: Global<Kernel> = Global::new(Kernel {
     io_next: 0,
     chips: Chips::none(),
     programs: [const { Program::none() }; COUNT],
+    worlds: [const { World::none() }; WORLDS as usize],
     wires: [const {
         Wire {
             queue: [Queue::none(), Queue::none()],
@@ -78,13 +86,64 @@ impl Kernel {
             .expect("the kernel has its BootInfo from its first step on")
     }
 
-    /// The events that are true for a program now: the remembered ones, and
-    /// for each of its wires whether a message waits and whether a longest
+    /// The saved registers of `who`: of a world the Linux program's, while
+    /// an ENTER is not over, else the world kernel's.
+    pub fn regs(&mut self, who: Who) -> &mut WorldRegs {
+        match who {
+            Who::Program(id) => &mut self.programs[id as usize].regs,
+            Who::World(w) => {
+                let world = &mut self.worlds[w as usize];
+                match world.inside {
+                    Some(_) => &mut world.thread,
+                    None => &mut world.regs,
+                }
+            }
+        }
+    }
+
+    /// ENTER of world `w` with the arguments of the call. False = BAD. The
+    /// answer comes when the Linux program stops; it can have come already.
+    pub fn enter(&mut self, w: usize, space: u64, frame: u64, until: u64, now: u64) -> bool {
+        let Some(over) = self.worlds[w].enter(space, frame, until, now) else {
+            return false;
+        };
+        // "The caller's own floating-point registers are lost" (section 7).
+        if self.floating == Some(Who::World(w as u8)) {
+            self.floating = None;
+        }
+        if let Some(why) = over {
+            self.leave(w, why);
+        }
+        true
+    }
+
+    /// The ENTER of world `w`, if there is one, comes back. From then on the
+    /// floating-point registers in the processor count as the world kernel's.
+    pub fn leave(&mut self, w: usize, why: Why) {
+        if self.floating == Some(Who::World(w as u8)) && self.worlds[w].inside.is_some() {
+            cpu::fxsave(&mut self.worlds[w].thread.fx);
+        }
+        self.worlds[w].leave(why);
+    }
+
+    /// What the pointers of `who` in a kernel call mean.
+    pub fn memory(&self, who: Who) -> Memory {
+        match who {
+            Who::Program(id) => Memory::Program(self.programs[id as usize].cr3),
+            Who::World(w) => Memory::World(self.worlds[w as usize].pages),
+        }
+    }
+
+    /// The events that are true for `who` now: the remembered ones, and for
+    /// each of its wires whether a message waits and whether a longest
     /// message fits (`msg` and `room` show the present state).
-    pub fn signals(&self, who: usize) -> u64 {
-        let mut bits = self.programs[who].events;
+    pub fn signals(&self, who: Who) -> u64 {
+        let mut bits = match who {
+            Who::Program(id) => self.programs[id as usize].events,
+            Who::World(w) => self.worlds[w as usize].events,
+        };
         for (wire, ends) in ENDS.iter().enumerate() {
-            if let Some(mine) = ends.iter().position(|end| *end == Who::Program(who as u8)) {
+            if let Some(mine) = ends.iter().position(|end| *end == who) {
                 let queue = &self.wires[wire].queue;
                 if queue[1 - mine].first().is_some() {
                     bits |= msg(wire as u32);
@@ -120,7 +179,7 @@ impl Kernel {
             }
         }
         // Its old floating-point registers must not come back.
-        if self.floating == Some(who) {
+        if self.floating == Some(Who::Program(who as u8)) {
             self.floating = None;
         }
     }
@@ -135,51 +194,113 @@ impl Kernel {
         self.reset(who);
     }
 
-    /// Asks 7.2 who runs now. Returns the program and the time when the
-    /// timer must ring: the end of its turn or the next time a WAIT ends.
-    fn choose(&mut self, now: u64) -> (Option<usize>, u64) {
+    /// Asks 7.2 who runs now. Returns who, and the time when the timer must
+    /// ring: the end of its turn or the next time a WAIT ends.
+    fn choose(&mut self, now: u64) -> (Option<Who>, u64) {
         let mut timer = NO_LIMIT;
-        for who in 0..COUNT {
-            let program = &self.programs[who];
-            if program.state != State::Waiting {
-                continue;
+        let mut runners = [Runner {
+            ready: false,
+            used: 0,
+        }; COUNT + WORLDS as usize];
+        // The worlds first: what one of them lacks can be work for history.
+        for w in 0..self.worlds.len() {
+            let signals = self.signals(Who::World(w as u8));
+            let gate = self.gate.open;
+            let world = &mut self.worlds[w];
+            let running = world.state == LOOK_RUNNING;
+            // It could run, if it had a lease that never ends.
+            let could = may_run(gate, running, now, NO_LIMIT);
+            if world.waiting {
+                // PUTBACK is always chosen (section 7).
+                if signals & (world.mask | PUTBACK) != 0 || now >= world.until {
+                    world.waiting = false;
+                } else if could {
+                    timer = timer.min(world.until);
+                }
             }
-            if self.signals(who) & program.mask != 0 || now >= program.until {
-                // Its WAIT runs again and returns at once.
-                self.programs[who].state = State::Ready;
-            } else if who < FIRST || self.gate.open {
-                // A program behind the closed gate needs no wake-up.
-                timer = timer.min(program.until);
+            let may = may_run(gate, running, now, world.lease);
+            runners[FIRST_WORLD + w].ready = may && !world.waiting;
+            // If only the lease is missing, history is told.
+            // CONTRACT? 7.2 does not say how often. Reading: once for each
+            // lease. Told again and again, a history that saves for long
+            // would come back from every WAIT at once.
+            if could && !may && !world.waiting && !world.asked {
+                world.asked = true;
+                self.raise(HISTORY, want(w as u32));
             }
         }
-        let runners = self.programs.each_ref().map(|p| Runner {
-            ready: p.state == State::Ready,
-            used: p.used,
-        });
-        match self.sched.pick(now, self.gate.open, &runners) {
-            Some((who, until)) => (Some(who), timer.min(until)),
-            None => (None, timer),
+        for (who, runner) in runners.iter_mut().enumerate().take(COUNT) {
+            let signals = self.signals(Who::Program(who as u8));
+            let program = &mut self.programs[who];
+            if program.state == State::Waiting {
+                if signals & program.mask != 0 || now >= program.until {
+                    // Its WAIT runs again and returns at once.
+                    program.state = State::Ready;
+                } else if who < FIRST || self.gate.open {
+                    // A program behind the closed gate needs no wake-up.
+                    timer = timer.min(program.until);
+                }
+            }
+            (runner.ready, runner.used) = (program.state == State::Ready, program.used);
         }
+        let Some((who, turn_end)) = self.sched.pick(now, self.gate.open, &runners) else {
+            return (None, timer);
+        };
+        timer = timer.min(turn_end);
+        if who < FIRST_WORLD {
+            return (Some(Who::Program(who as u8)), timer);
+        }
+        // A world stops when its lease is over, and its ENTER when that is
+        // over. An ENTER whose time ran out while others had the processor
+        // ends here, and not earlier: nothing changes in a world that may not run.
+        let w = who - FIRST_WORLD;
+        match self.worlds[w].inside.as_ref().map(|inside| inside.until) {
+            Some(until) if until > now => timer = timer.min(until),
+            _ => self.leave(w, TIME_IS_UP),
+        }
+        if self.worlds[w].lease > now {
+            timer = timer.min(self.worlds[w].lease);
+        }
+        (Some(Who::World(w as u8)), timer)
     }
 
-    /// Gives the processor to program `who`: address space, ports and
-    /// floating-point registers become its own.
-    fn switch_to(&mut self, who: usize, now: u64) {
-        let program = &self.programs[who];
-        if cpu::cr3() != program.cr3 {
-            // SAFETY: the top table of a program, made at start with the kernel half in it.
-            unsafe { cpu::set_cr3(program.cr3) };
+    /// Gives the processor to `who`: address space, ports, segments and
+    /// floating-point registers become its own. The other registers follow
+    /// in `enter_ring3`.
+    fn switch_to(&mut self, who: Who, now: u64) {
+        let top = match who {
+            Who::Program(id) => self.programs[id as usize].cr3,
+            Who::World(w) => {
+                let world = &mut self.worlds[w as usize];
+                world.ran = true;
+                match &world.inside {
+                    Some(inside) => inside.top,
+                    None => world.flat,
+                }
+            }
+        };
+        if cpu::cr3() != top {
+            // SAFETY: the top table of a program, of a flat view or of a space, each with the kernel half in it.
+            unsafe { cpu::set_cr3(top) };
         }
-        cpu::allow_ports(who == PORT as usize);
-        // Floating-point state is swapped at every change between programs (7.3).
+        cpu::allow_ports(who == Who::Program(PORT));
+        // Floating-point state is swapped at every change between programs and worlds (7.3).
         if self.floating != Some(who) {
             if let Some(last) = self.floating {
-                cpu::fxsave(&mut self.programs[last].regs.fx);
+                cpu::fxsave(&mut self.regs(last).fx);
             }
-            cpu::fxrstor(&self.programs[who].regs.fx);
+            cpu::fxrstor(&self.regs(who).fx);
             self.floating = Some(who);
         }
+        let regs = self.regs(who);
+        cpu::set_segments(regs.fs_base, regs.gs_base);
         (self.running, self.since) = (Some(who), now);
+    }
+
+    /// An exception in a world kernel (7.1): the world is Broken, and the door hears of it.
+    pub fn world_fault(&mut self, w: u8, vector: u64, error: u64, addr: u64) {
+        self.worlds[w as usize].break_down(vector, error, addr);
+        self.raise(DOOR, BROKE);
     }
 }
 
@@ -201,15 +322,21 @@ pub extern "C" fn run() -> ! {
             unsafe { asm!("sti", "hlt", "cli", options(nomem, nostack)) };
             continue;
         };
-        // A program can only be left at an address of the lower half. This
+        // Ring 3 can only be left at an address of the lower half. This
         // check costs nothing and keeps `iretq` from ever faulting in ring 0.
-        if k.programs[who].regs.rip >= crate::mem::LOWER_HALF_END {
-            k.program_fault(who, format_args!("exception 13 (impossible address)"));
+        if k.regs(who).rip >= crate::mem::LOWER_HALF_END {
+            match who {
+                Who::Program(id) => k.program_fault(
+                    id as usize,
+                    format_args!("exception 13 (impossible address)"),
+                ),
+                Who::World(w) => k.world_fault(w, 13, 0, 0),
+            }
             continue;
         }
         k.switch_to(who, now);
-        // SAFETY: the registers are those of a program; `iretq` loads them for ring 3.
-        unsafe { trap::enter_ring3(&k.programs[who].regs) }
+        // SAFETY: the registers are those of a program or a world; `iretq` loads them for ring 3.
+        unsafe { trap::enter_ring3(k.regs(who)) }
     }
 }
 

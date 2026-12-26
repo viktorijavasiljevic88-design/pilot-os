@@ -137,10 +137,33 @@ dependencies = [
 ]
 
 [[package]]
+name = "door"
+version = "0.1.0"
+dependencies = [
+ "abi",
+ "rt",
+]
+
+[[package]]
+name = "firstmoment"
+version = "0.1.0"
+dependencies = [
+ "abi",
+]
+
+[[package]]
 name = "fontdump"
 version = "0.1.0"
 dependencies = [
  "spleen-font",
+]
+
+[[package]]
+name = "history"
+version = "0.1.0"
+dependencies = [
+ "abi",
+ "rt",
 ]
 
 [[package]]

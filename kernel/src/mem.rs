@@ -1,7 +1,8 @@
 //! Memory: free frames, page tables, and the only way the kernel reads or
-//! writes the memory of a program (sections 5, 6 and 7.3).
+//! writes the memory of a program or a world (sections 5, 6 and 7.3).
 
 use crate::stop;
+use crate::world::Pages;
 use abi::layout::{DIRECT_MAP, KERNEL_IO};
 use abi::{PAGE, Range};
 
@@ -11,12 +12,14 @@ pub const WRITE: u64 = 1 << 1;
 pub const RING3: u64 = 1 << 2;
 /// With the cache kinds the kernel sets at start, these two bits together mean "uncached".
 pub const UNCACHED: u64 = 1 << 3 | 1 << 4;
+/// The processor sets this bit when something is written through the entry.
+pub const DIRTY: u64 = 1 << 6;
 /// A bit the processor ignores. The kernel marks pages that are not RAM with
 /// it (the framebuffer, device registers): they are not in the direct map,
 /// so the kernel must never follow a program's pointer into them.
 pub const NOT_RAM: u64 = 1 << 9;
 pub const NO_RUN: u64 = 1 << 63;
-const ADDRESS: u64 = 0x000F_FFFF_FFFF_F000;
+pub const ADDRESS: u64 = 0x000F_FFFF_FFFF_F000;
 
 /// The first address above the lower half, where everything of ring 3 lives.
 pub const LOWER_HALF_END: u64 = 1 << 47;
@@ -68,13 +71,14 @@ impl Frames {
 }
 
 /// Entry `index` of the page table at `table`.
-fn entry(table: u64, index: u64) -> *mut u64 {
+pub fn entry(table: u64, index: u64) -> *mut u64 {
     at(table).cast::<u64>().wrapping_add((index & 511) as usize)
 }
 
-/// Maps one page of 4 KB in the address space with the top table `top`.
-/// Missing tables are made. `rights` are bits of the last level.
-pub fn map(frames: &mut Frames, top: u64, virt: u64, phys: u64, rights: u64) {
+/// The last-level entry for the address `virt` in the address space with the
+/// top table `top`. Missing tables come from `new`, each an empty page.
+/// `None` = `new` has no more.
+pub fn last_entry(top: u64, virt: u64, new: &mut dyn FnMut() -> Option<u64>) -> Option<*mut u64> {
     let mut table = top;
     for shift in [39, 30, 21] {
         let slot = entry(table, virt >> shift);
@@ -84,13 +88,42 @@ pub fn map(frames: &mut Frames, top: u64, virt: u64, phys: u64, rights: u64) {
                 // The upper levels allow everything that the half of the
                 // address space allows. The last level decides.
                 let ring3 = if virt < LOWER_HALF_END { RING3 } else { 0 };
-                *slot = frames.take(1) | PRESENT | WRITE | ring3;
+                *slot = new()? | PRESENT | WRITE | ring3;
             }
             table = *slot & ADDRESS;
         }
     }
-    // SAFETY: as above.
-    unsafe { *entry(table, virt >> 12) = phys | rights | PRESENT };
+    Some(entry(table, virt >> 12))
+}
+
+/// Maps one page of 4 KB in the address space with the top table `top`.
+/// Missing tables are made. `rights` are bits of the last level.
+pub fn map(frames: &mut Frames, top: u64, virt: u64, phys: u64, rights: u64) {
+    if let Some(slot) = last_entry(top, virt, &mut || Some(frames.take(1))) {
+        // SAFETY: an entry of a page table of this address space.
+        unsafe { *slot = phys | rights | PRESENT };
+    }
+}
+
+/// Calls `each` for every page that is mapped from `from` up to `to` (not
+/// included), with its last-level entry and its address. A table that is
+/// missing is stepped over whole, so the work has an end that only the number
+/// of tables sets, never the caller (7.3). `shift` is 39 for a top table.
+pub fn each_page(table: u64, shift: u32, from: u64, to: u64, each: &mut dyn FnMut(&mut u64, u64)) {
+    let mut virt = from;
+    while virt < to {
+        let next = ((virt >> shift) + 1) << shift;
+        // SAFETY: `table` is a page table in RAM, and nobody else holds one of its entries now.
+        let slot = unsafe { &mut *entry(table, virt >> shift) };
+        if *slot & PRESENT != 0 {
+            if shift == 12 {
+                each(slot, virt);
+            } else {
+                each_page(*slot & ADDRESS, shift - 9, virt, to.min(next), each);
+            }
+        }
+        virt = next;
+    }
 }
 
 /// Maps `len` bytes of registers or screen memory at `phys` into the kernel
@@ -135,29 +168,43 @@ fn frame_of(top: u64, virt: u64, write: bool) -> Option<u64> {
     Some(table)
 }
 
-/// A piece of a program's memory that the kernel has checked: every page is
+/// Whose addresses a pointer is made of.
+#[derive(Clone, Copy)]
+pub enum Memory {
+    /// A floor program, with its top page table.
+    Program(u64),
+    /// A world: addresses of its flat view (5.3).
+    World(Pages),
+}
+
+/// A piece of the caller's memory that the kernel has checked: every page is
 /// mapped for ring 3 (and writable, if asked) and is RAM.
 ///
 /// The kernel never touches a ring-3 address directly. It looks the page up
 /// and uses the direct map (7.3). So a wrong pointer can only give `BAD`.
 pub struct Checked {
-    top: u64,
+    of: Memory,
     start: u64,
     len: u64,
     write: bool,
 }
 
-/// Checks `len` bytes at `start` in the address space `top`. `None` = BAD.
+/// Checks `len` bytes at `start` in the memory `of`. `None` = BAD.
 /// The caller limits `len`, so this loop is never long.
-pub fn check(top: u64, start: u64, len: u64, write: bool) -> Option<Checked> {
+pub fn check(of: Memory, start: u64, len: u64, write: bool) -> Option<Checked> {
     let end = start.checked_add(len)?;
     let mut page = start / PAGE * PAGE;
     while page < end {
-        frame_of(top, page, write)?;
+        match of {
+            Memory::Program(top) => frame_of(top, page, write)?,
+            // All pages of a flat view are writable. To look is not to write:
+            // the page is marked as written only when `pieces` comes to it.
+            Memory::World(pages) => pages.for_reading(Pages::number(page)?)?,
+        };
         page += PAGE;
     }
     Some(Checked {
-        top,
+        of,
         start,
         len,
         write,
@@ -166,9 +213,9 @@ pub fn check(top: u64, start: u64, len: u64, write: bool) -> Option<Checked> {
 
 /// The broken build `bad_copy`: the range is believed as it came.
 #[cfg(feature = "bad_copy")]
-pub fn unchecked(top: u64, start: u64, len: u64) -> Option<Checked> {
+pub fn unchecked(of: Memory, start: u64, len: u64) -> Option<Checked> {
     Some(Checked {
-        top,
+        of,
         start,
         len,
         write: true,
@@ -184,7 +231,17 @@ impl Checked {
                 return None;
             }
             let len = (PAGE - next % PAGE).min(end - next);
-            let piece = match frame_of(self.top, next, self.write) {
+            let frame = match self.of {
+                Memory::Program(top) => frame_of(top, next, self.write),
+                Memory::World(pages) => Pages::number(next).and_then(|page| {
+                    if self.write {
+                        pages.for_writing(page)
+                    } else {
+                        pages.for_reading(page)
+                    }
+                }),
+            };
+            let piece = match frame {
                 Some(frame) => at(frame + next % PAGE),
                 // Only the broken build gets here: it uses the address as it came.
                 None if cfg!(feature = "bad_copy") => next as *mut u8,

@@ -58,7 +58,7 @@ fn main() -> ! {
         tries!("int 0x21 (the keyboard's vector)", [13], "int 0x21"),
         tries!("int 0x0E (as if a page fault)", [13], "int 0x0E"),
         tries!("int 0x80", [13], "int 0x80"),
-        tries!("int3", [13], "int3"),
+        tries!("int3", [3], "int3"), // the one software interrupt that ring 3 may use, as on Linux
         tries!("ud2", [6], "ud2"),
         tries!("divide by zero", [0], "div {:e}", in(reg) 0u32, inout("eax") 1u32 => _, inout("edx") 0u32 => _),
         // An Intel processor refuses it because SYSENTER_CS is 0; an AMD one does not know it in 64-bit code.

@@ -16,7 +16,9 @@ python3 tools/build.py first-light        build the image first: out/first-light
 python3 bench/run.py T00                  test T00 on out/first-light/
 python3 bench/run.py T00 --image DIR      the same on another folder with disk.img and vars.fd
 python3 bench/run.py --broken T00         each broken build of T00 must fail at its named check
-python3 bench/run.py --broken             the same for every test of Pilot OS
+python3 tools/build.py world-slice        build the image with a world: out/world-slice/
+python3 bench/run.py W00                  test W00 on out/world-slice/: BusyBox runs in world 0
+python3 bench/run.py --broken             every broken build of every test of Pilot OS
 python3 bench/run.py selftest             the harness tests itself; needs no kernel
 python3 bench/run.py --broken selftest    the test of the test: every check of T00 must be able to fail
 python3 bench/run.py --list               the tests, their checks and their broken builds
@@ -33,7 +35,7 @@ of a test, never the test.
 The exit code is 0 if every run ended as expected, else 1.
 
 Times on the machine where this was written (no hardware help for QEMU):
-`T00` 11 s, `--broken T00` 25 to 35 s with the build, `selftest` 25 s,
+`T00` 11 s, `--broken T00` 25 to 35 s with the build, `W00` 17 s, `selftest` 25 s,
 `--broken selftest` under 3 minutes. These are not promises.
 
 ## What a run leaves behind
@@ -47,6 +49,24 @@ Times on the machine where this was written (no hardware help for QEMU):
 Every PC gets a new run folder with fresh copies of `disk.img` and `vars.fd`.
 A second start of the same PC uses the same folder, so it has the `vars.fd`
 of the first start. The log of the first start is then `com1.start1.log`.
+
+## Test W00, "a world runs"
+
+W00 is the test of the second slice: world 0 with the unchanged BusyBox runs
+on our own kernel. It is `tests/w00_world_runs.py`; its first lines say what
+each of its six checks looks at. It is built like T00 and takes the strip, the
+clock and the start from it.
+
+The image has two stand-ins, for history and for the door. The door plays an
+agent with a fixed list of commands and says the results on COM1.
+`floor/door/src/main.rs` lists its lines. So W00 cannot send a command of its
+own: that comes with the real agent port. The test presses G and F12, reads
+what the door says, and at check 5 compares all 64 MB of world memory at two
+moments while the gate is closed.
+
+Its broken build is `bad_stop_world`: worlds run while the gate is closed. It
+must fail at check 5 and cannot fail earlier, because the stand-in for the
+door does not look at the world's wire before the gate opens for the first time.
 
 ## Test T00, "first light"
 

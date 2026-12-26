@@ -2,16 +2,19 @@
 //!
 //! An interrupt, an exception and the `syscall` instruction all end in the
 //! same place, `entered`, with the same picture of the registers on the
-//! kernel stack. A program that was running has its registers saved into its
-//! `Program`, and the kernel goes on with a fresh stack: it never sleeps in
-//! the middle of something, so nothing of value is ever left on a stack.
+//! kernel stack. Whoever was running has its registers saved into its
+//! `Program` or `World`, and the kernel goes on with a fresh stack: it never
+//! sleeps in the middle of something, so nothing of value is ever left on a
+//! stack. The `syscall` or a fault of a Linux program inside a world is no
+//! matter of the kernel: it ends the ENTER of its world kernel.
 
 use crate::chips::{COM2, COM3, KEYBOARD, SPURIOUS, TIMER};
 use crate::cpu::{self, Global, KERNEL_STACK_TOP, inb};
 use crate::kernel::{Kernel, kernel, run};
 use crate::program::RSP;
+use crate::wire::Who;
 use crate::{calls, println, stop};
-use abi::{DEV0, DEV1, DOOR, GATE, KEYS, PORT, SCREEN, WorldRegs};
+use abi::{DEV0, DEV1, DOOR, EXC, FAULT, GATE, KEYS, PORT, SCREEN, SYSCALL, WorldRegs};
 use core::arch::{global_asm, naked_asm};
 
 /// The registers as the code below pushes them, lowest address first.
@@ -103,11 +106,12 @@ unsafe extern "C" fn both_ways_in() {
     )
 }
 
-/// Loads the registers of a program and returns to ring 3. Only `run` calls
-/// this, and `iretq` is the only instruction that ever enters ring 3 (7.3).
+/// Loads the registers and returns to ring 3. Only `run` calls this, and
+/// `iretq` is the only instruction that ever enters ring 3 (7.3).
 ///
 /// # Safety
-/// `regs` must be the saved registers of a program.
+/// `regs` must be the saved registers of a program or a world, or the
+/// cleaned ones of a Linux program.
 #[unsafe(naked)]
 pub unsafe extern "C" fn enter_ring3(regs: &WorldRegs) -> ! {
     naked_asm!(
@@ -148,19 +152,27 @@ extern "C" fn entered(frame: &mut Frame) {
     let from_ring3 = frame.cs & 3 == 3;
     let now = k.chips.now();
     let me = k.running.filter(|_| from_ring3);
+    // The world whose Linux program was running, if it was one.
+    let mut inside = None;
     if let Some(me) = me {
-        // Its registers go into its `Program`, and its time is counted.
-        let program = &mut k.programs[me];
-        program.regs.gpr[..RSP].copy_from_slice(&frame.gpr[..RSP]);
-        program.regs.gpr[RSP] = frame.rsp;
-        program.regs.gpr[RSP + 1..].copy_from_slice(&frame.gpr[RSP..]);
-        (program.regs.rip, program.regs.rflags) = (frame.rip, frame.rflags);
-        program.used += now - k.since;
+        // Its registers are saved, and a program's time is counted.
+        let regs = k.regs(me);
+        regs.gpr[..RSP].copy_from_slice(&frame.gpr[..RSP]);
+        regs.gpr[RSP] = frame.rsp;
+        regs.gpr[RSP + 1..].copy_from_slice(&frame.gpr[RSP..]);
+        (regs.rip, regs.rflags) = (frame.rip, frame.rflags);
+        (regs.fs_base, regs.gs_base) = cpu::segment_bases();
+        match me {
+            Who::Program(id) => k.programs[id as usize].used += now - k.since,
+            Who::World(w) if k.worlds[w as usize].inside.is_some() => inside = Some(w as usize),
+            Who::World(_) => {}
+        }
     }
-    match (frame.vector, me) {
-        (CALL, Some(me)) => calls::call(k, me, now),
-        (0..=31, _) => exception(k, frame, me),
-        (vector, _) => interrupt(k, vector, now),
+    match (frame.vector, me, inside) {
+        (CALL, _, Some(w)) => k.leave(w, [SYSCALL, 0, 0, 0]),
+        (CALL, Some(me), None) => calls::call(k, me, now),
+        (0..=31, _, _) => exception(k, frame, me, inside),
+        (vector, _, _) => interrupt(k, vector, now),
     }
     if from_ring3 {
         // SAFETY: nothing on this stack is needed any more.
@@ -168,9 +180,10 @@ extern "C" fn entered(frame: &mut Frame) {
     }
 }
 
-fn exception(k: &mut Kernel, frame: &Frame, me: Option<usize>) {
+fn exception(k: &mut Kernel, frame: &Frame, me: Option<Who>, inside: Option<usize>) {
     const DEBUG: u64 = 1;
     const NMI: u64 = 2;
+    const PAGE_FAULT: u64 = 14;
     const MACHINE_CHECK: u64 = 18;
     let (vector, error, rip, address) = (frame.vector, frame.error, frame.rip, cpu::cr2());
     match (vector, me) {
@@ -181,10 +194,16 @@ fn exception(k: &mut Kernel, frame: &Frame, me: Option<usize>) {
                 "exception {vector} in the kernel at {rip:#x}, error {error:#x}, address {address:#x}"
             )
         }
-        (_, Some(me)) => k.program_fault(
-            me,
+        (_, Some(Who::Program(id))) => k.program_fault(
+            id as usize,
             format_args!("exception {vector} at {rip:#x}, error {error:#x}, address {address:#x}"),
         ),
+        (_, Some(Who::World(w))) => match (inside, vector) {
+            (Some(w), PAGE_FAULT) => k.leave(w, [FAULT, vector, error, address]),
+            (Some(w), _) => k.leave(w, [EXC, vector, error, 0]),
+            (None, PAGE_FAULT) => k.world_fault(w, vector, error, address),
+            (None, _) => k.world_fault(w, vector, error, 0),
+        },
     }
 }
 

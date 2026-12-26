@@ -3,19 +3,23 @@
 //! 1. screen, then history, then door run first when they have something to
 //!    do, but at most 10 ms without a WAIT. After that they take turns with
 //!    the others until their next WAIT.
-//! 2. After them, 10 ms each in turn: senders, net, port (and later the
-//!    worlds). Only while the gate is open.
+//! 2. After them, 10 ms each in turn: senders, net, port, worlds. Only while
+//!    the gate is open.
+//! 3. A world also needs a lease. `checks::may_run` decides that, and the
+//!    gate for worlds with it, before this rule is asked.
 //! 4. Nothing to do: the processor sleeps.
 
-use abi::SLICE;
+use abi::{PROGRAMS, SLICE};
 
 /// The programs that rule 1 names: numbers 0, 1 and 2.
 pub const FIRST: usize = 3;
+/// In the list of those that can run, the worlds follow the programs.
+pub const FIRST_WORLD: usize = PROGRAMS as usize;
 
-/// What the rule needs to know about one program.
+/// What the rule needs to know about one program or world.
 #[derive(Clone, Copy)]
 pub struct Runner {
-    /// It is not waiting and not frozen.
+    /// It is not waiting and not frozen. For a world: and it may run now.
     pub ready: bool,
     /// Processor time it has used since its last WAIT.
     pub used: u64,
@@ -47,7 +51,8 @@ impl Sched {
         // of the first three that has used up its 10 ms takes turns here too;
         // the gate does not stop it.
         let may_run = |who: usize| {
-            runners[who].ready && (who < FIRST || gate_open || cfg!(feature = "bad_stop_net"))
+            let held = (FIRST..FIRST_WORLD).contains(&who) && !gate_open;
+            runners[who].ready && (!held || cfg!(feature = "bad_stop_net"))
         };
         if !(may_run(self.turn) && now < self.turn_end) {
             let after = |step: usize| (self.turn + step) % runners.len();
@@ -154,6 +159,33 @@ mod tests {
         assert_eq!(time_of[NET], 500);
         assert_eq!(time_of[PORT], 500);
         assert_eq!(changes, 100);
+    }
+
+    #[test]
+    fn worlds_take_turns_with_the_programs_behind_the_gate() {
+        const WORLD: usize = FIRST_WORLD;
+        let mut sched = Sched::new();
+        let mut runners = [Runner {
+            ready: false,
+            used: 0,
+        }; FIRST_WORLD + 2];
+        for who in [PORT, WORLD, WORLD + 1] {
+            runners[who].ready = true;
+        }
+        let mut time_of = [0u64; FIRST_WORLD + 2];
+        for now in 0..300 {
+            time_of[sched.pick(now * MS, true, &runners).unwrap().0] += 1;
+        }
+        assert_eq!(time_of[PORT..], [100, 100, 100]);
+        // The screen comes before a world, also in the middle of its turn.
+        runners[SCREEN].ready = true;
+        assert_eq!(sched.pick(301 * MS, true, &runners).unwrap().0, SCREEN);
+        // With the gate closed `checks::may_run` says no for every world,
+        // so none of them is ready here.
+        for who in [SCREEN, WORLD, WORLD + 1] {
+            runners[who].ready = false;
+        }
+        assert_eq!(sched.pick(302 * MS, false, &runners), None);
     }
 
     #[test]

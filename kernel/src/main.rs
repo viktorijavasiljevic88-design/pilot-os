@@ -1,6 +1,6 @@
 //! The Pilot OS kernel (contract, sections 4 to 7).
 //!
-//! THE FIRST SLICE. It runs floor programs in ring 3 and nothing else yet:
+//! It runs floor programs and worlds in ring 3:
 //!
 //! | File         | What                                                        |
 //! |--------------|-------------------------------------------------------------|
@@ -11,15 +11,15 @@
 //! | `calls.rs`   | the kernel calls of section 7                                |
 //! | `sched.rs`   | who runs (7.2)                                               |
 //! | `program.rs` | floor programs and their memory (5.2)                        |
+//! | `world.rs`   | worlds: their memory, spaces and context (5.3, 5.4, 6, 7)    |
 //! | `wire.rs`    | wires, queues, the gate, the keys (6)                        |
 //! | `mem.rs`     | free memory, page tables, checked access to program memory   |
 //! | `chips.rs`   | interrupt controllers, timer, clock, keyboard, PCI           |
 //! | `console.rs` | COM1                                                         |
 //! | `time.rs`    | the date                                                     |
 //!
-//! Not here yet, and absent rather than faked: worlds and their calls
-//! (ENTER, MAP, UNMAP, CLEAR, PAUSE, TAKE, PUT, RUN, LOOK at a world), the
-//! IOMMU and the two devices (kernel steps 4 and 5), the MSI-X interrupts.
+//! Not here yet, and absent rather than faked: the IOMMU and the two devices
+//! (kernel steps 4 and 5), the MSI-X interrupts, LOOK at the network card.
 //!
 //! The parts without hardware in them (`sched`, `wire`, `time`, and the file
 //! reader shared with the boot program) are tested on an ordinary computer
@@ -56,6 +56,8 @@ mod mem;
 mod program;
 #[cfg(target_os = "none")]
 mod trap;
+#[cfg(target_os = "none")]
+mod world;
 
 #[cfg(target_os = "none")]
 mod start {
@@ -63,9 +65,7 @@ mod start {
     use crate::program::NAMES;
     use crate::wire::{QUEUE_BYTES, Queue};
     use crate::{chips, console, cpu, mem, println, stop, trap};
-    use abi::{ABI, BOOT_MAGIC, BootInfo, PAGE};
-    // `checks` holds the rules for worlds (may_map, may_run). They come with the worlds.
-    use checks as _;
+    use abi::{ABI, BOOT_MAGIC, BootInfo, HISTORY, PAGE};
 
     /// The names of the broken builds that are inside this image (15.8).
     /// tools/build.py gives the name it was asked for; a kernel that was
@@ -143,14 +143,13 @@ mod start {
         chips::bus_mastering_off();
         // The rest of step 4 and all of step 5 are not in this build. Say so
         // (a missing part is absent and says so).
-        println!(
-            "not in this build: the disk, the network card, the IOMMU as a fence for devices, the worlds"
-        );
+        println!("not in this build: the disk, the network card, the IOMMU as a fence for devices");
 
-        // 6. Wires and programs. The gate is closed.
+        // 6. Wires, programs and worlds. The gate is closed.
         // `MEM name phys len` (section 4): the numbers are hex with 0x. One
         // line for both directions of a wire, and one line for each program,
-        // whose memory is one piece.
+        // whose memory is one piece. So is the memory of a world today, but
+        // only the tests count on it (7.3).
         println!("MEM kernel {:#x} {:#x}", boot.kernel.base, boot.kernel.len);
         for (number, wire) in k.wires.iter_mut().enumerate() {
             let pages = (2 * QUEUE_BYTES as u64).div_ceil(PAGE);
@@ -171,6 +170,18 @@ mod start {
             } else {
                 println!("no program {name} in this build");
             }
+        }
+        for (number, world) in k.worlds.iter_mut().enumerate() {
+            let count = boot.world_pages[number];
+            if count == 0 {
+                // CONTRACT? Section 4 does not list this line, like the one for a missing program.
+                println!("no world {number} in this build");
+                continue;
+            }
+            world.build(count, &mut k.frames, k.top);
+            let at = world.pages.for_reading(0).unwrap_or(0);
+            println!("MEM world {number} {at:#x} {:#x}", count as u64 * PAGE);
+            k.programs[HISTORY as usize].show_world(number, world, &mut k.frames);
         }
         println!("kernel ready, {} MB of memory left", k.frames.left() >> 20);
         // SAFETY: the start is over; the state is let go, and `run` takes it.

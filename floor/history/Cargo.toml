@@ -1,0 +1,17 @@
+[package]
+name = "history"
+description = "Floor program 1: saves worlds and puts them back, keeps the record (contract section 9)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+# TODAY src/main.rs IS A STAND-IN, NOT THE REAL HISTORY: it has no disk and no
+# record. It carries the first moment of world 0 inside its own file and can
+# keep one moment in RAM. The real one gets `histfmt` and a disk driver.
+[dependencies]
+abi = { workspace = true }
+rt = { workspace = true }
+
+# Broken builds (contract 15.8) of history get their `bad_...` features here.
+[features]

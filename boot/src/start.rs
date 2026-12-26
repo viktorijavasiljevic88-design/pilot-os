@@ -35,6 +35,21 @@ static PROGRAMS: [&[u8]; 6] = [
 
 const PAGE: u64 = 4096;
 
+/// How many pages of memory each world gets; 0 = this image has no such
+/// world. "The tool puts the world sizes into the boot file" (section 15.2):
+/// tools/build.py, and later the image tool, finds the mark in the finished
+/// file and writes the numbers behind it.
+#[repr(C)]
+struct WorldSizes {
+    mark: [u8; 16],
+    pages: [u32; WORLDS as usize],
+}
+#[used]
+static WORLD_SIZES: WorldSizes = WorldSizes {
+    mark: *b"PILOT WORLD SIZE",
+    pages: [0; WORLDS as usize],
+};
+
 // ---------------------------------------------------------------------------
 // Saying something, and stopping
 // ---------------------------------------------------------------------------
@@ -474,8 +489,8 @@ fn main() -> Status {
         ioapic: keyboard.ioapic,
         kbd_pin: keyboard.pin,
         kbd_flags: keyboard.flags,
-        // The image tool puts the world sizes here. This build has no worlds yet.
-        world_pages: [0; WORLDS as usize],
+        // SAFETY: a plain static. Volatile, because the finished file can hold other numbers than the source.
+        world_pages: unsafe { core::ptr::read_volatile(&raw const WORLD_SIZES.pages) },
         starts,
         floor_sum,
         key,

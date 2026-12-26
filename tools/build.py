@@ -17,20 +17,31 @@
         result goes to out/first-light-bad_strip/, so a broken image never
         lies where a good one is expected.
 
-    python3 tools/build.py devtest NAME screen=hello port=ticker
+    python3 tools/build.py world-slice [--bad NAME]
+        The image out/world-slice/ in which world 0 (64 MB) runs: the world
+        kernel (world/build.py makes it) with the files of seed/busybox, the
+        screen, and the stand-ins for history and the door. Needs the files
+        that "python3 seed/fetch.py" fetches.
+
+    python3 tools/build.py devtest NAME screen=hello port=ticker [--world FILE]
         An image for the kernel's own tests (kernel/devtests): the real boot
         program and kernel, but with small test programs from
         kernel/testprogs in the named places of BootInfo.programs (screen,
         history, door, sender, net, port). The result goes to out/devtest-NAME/.
+        With --world, the stand-in for history is in it too, and world 0
+        begins with FILE as its world kernel and with no other files. With a
+        test program in the place of history, world 0 is there and Empty.
 
     python3 tools/build.py selftest
         Checks the checks of this tool. Needs no cargo and takes a second.
 
-    Options for check, first-light and devtest:
+    Options for check, first-light, world-slice and devtest:
       --bad NAME         switch on the cargo feature NAME (bad_...) in every crate that has it
       --target-dir DIR   where cargo keeps its files (default: CARGO_TARGET_DIR, else target/)
 
 The steps of a build, in this order:
+    0. first moment     only for an image with a world: the world kernel and the seed become one
+                        file (tools/firstmoment), which the stand-in for history carries inside
     1. floor programs   target x86_64-unknown-none, linked at 0x400000
     2. kernel           target x86_64-unknown-none, linked at 0xFFFFFFFF80000000
     3. boot program     target x86_64-unknown-uefi; step 1 and 2 go inside it
@@ -101,13 +112,22 @@ TESTPROGS = ROOT / "kernel" / "testprogs"
 GROUPS = {
     "floor": {"base": 0x400000, "model": "small", "below": 0x1000_0000},
     "kernel": {"base": 0xFFFF_FFFF_8000_0000, "model": "kernel", "below": 0xFFFF_FFFF_C000_0000},
-    # "world": {"base": 0x4010_0000, "model": "small", ...} comes with worldsys.
+    # World kernels (0x4010_0000) are built by world/build.py, a workspace of its own.
 }
 
 # The six program files of BootInfo.programs, in their order (section 4).
-# A program whose folder floor/NAME does not exist yet is left out of the
-# image: its file is empty and the boot program gives it Range { 0, 0 }.
+# A program that is not in an image has an empty file there, and the boot
+# program gives it Range { 0, 0 }.
 PROGRAM_FILES = ["screen", "history", "door", "sender", "net", "port"]
+
+# Which floor programs are in which image. first-light is the slice without
+# worlds, with a port that only counts. world-slice has no port: an agent's
+# port that counts would only be in the way there.
+IMAGES = {"first-light": ["screen", "port"], "world-slice": ["screen", "history", "door"]}
+
+# World 0 of an image with a world: 64 MB (section 15.2). World 1 is absent.
+WORLD_PAGES = [64 * 256, 0]
+SEED = ROOT / "seed" / "busybox"
 
 # The four shared crates. "check" compiles them for the bare target by name,
 # also when no program uses one of them yet.
@@ -141,6 +161,12 @@ def cargo_metadata():
 BAD_NAME = re.compile(r"bad_[a-z0-9_]+")
 
 
+def world_features():
+    """The broken builds of the world kernel."""
+    text = (ROOT / "world" / "worldsys" / "Cargo.toml").read_text()
+    return set(re.findall(r"^(bad_[a-z0-9_]+)\s*=", text, re.M))
+
+
 class Bad:
     """The broken build that was asked for with --bad, or none.
 
@@ -149,10 +175,14 @@ class Bad:
     that has the feature, and switches the feature on there.
     """
 
-    def __init__(self, name):
+    def __init__(self, name, with_world=False):
         self.name = name
         self.used_in = set()
-        if name is None:
+        # The world kernel has broken builds too. They are world/build.py's.
+        self.of_world = with_world and name in world_features()
+        if self.of_world:
+            self.used_in.add("worldsys")
+        if name is None or self.of_world:
             return
         if not BAD_NAME.fullmatch(name):
             die(f"--bad takes the name of a cargo feature that starts with bad_, not {name!r}")
@@ -171,7 +201,7 @@ class Bad:
 
     def arguments(self, packages):
         """The cargo arguments that switch the feature on for one cargo run."""
-        if self.name is None:
+        if self.name is None or self.of_world:
             return []
         seen, todo = set(), [self.id_of[p] for p in packages]
         while todo:
@@ -188,7 +218,7 @@ class Bad:
 
     def must_be_part_of(self, packages):
         """A broken build that removes nothing would pass for a test of the protection."""
-        if self.name is not None and not self.arguments(packages):
+        if self.name is not None and not self.of_world and not self.arguments(packages):
             die(f"the feature {self.name} exists, but in no crate that is part of this build. Nothing would be removed.")
 
 
@@ -217,10 +247,11 @@ mind_dev_null.said = False
 def cargo_build(target_dir, target, packages, bad, flags=None, env=None, workspace=ROOT):
     """One run of `cargo build --release` for one target and one set of compile settings.
 
-    `bad` is None for the kernel's test programs: they have no broken builds.
+    `target` is None for a tool that runs on this computer. `bad` is None for
+    those and for the kernel's test programs: they have no broken builds.
     """
     mind_dev_null()
-    command = ["cargo", "build", "--release", "--target", target]
+    command = ["cargo", "build", "--release"] + (["--target", target] if target else [])
     for package in packages:
         command += ["-p", package]
     command += bad.arguments(packages) if bad else []
@@ -242,10 +273,10 @@ def cargo_build(target_dir, target, packages, bad, flags=None, env=None, workspa
     environment["PILOT_BAD"] = (bad.name if bad else None) or ""
     environment.update(env or {})
 
-    say("cargo build --release --target " + target + " " + " ".join(packages) + (f"   [{bad.name}]" if bad and bad.name else ""))
+    say("cargo build --release --target " + (target or "this computer") + " " + " ".join(packages) + (f"   [{bad.name}]" if bad and bad.name else ""))
     if subprocess.run(command, cwd=workspace, env=environment).returncode != 0:
-        die(f"cargo could not build {' '.join(packages)} for {target}")
-    return target_dir / target / "release"
+        die(f"cargo could not build {' '.join(packages)} for {target or 'this computer'}")
+    return target_dir / (target or "") / "release"
 
 
 # ---------------------------------------------------------------------------
@@ -315,26 +346,39 @@ def keep(source, to):
     return data
 
 
-def build_boot_file(target_dir, parts_dir, bad, also_shared, tests=None):
+def build_first_moment(target_dir, out, world_kernel, seed):
+    """Step 0: the first moment of world 0 as one file. Returns its path."""
+    tool = cargo_build(target_dir / "host", None, ["firstmoment"], None) / "firstmoment"
+    done = subprocess.run([str(tool), str(world_kernel), str(seed), str(WORLD_PAGES[0]), "0", str(out)])
+    if done.returncode != 0:
+        die("the first moment of world 0 could not be made")
+    return out
+
+
+def build_boot_file(target_dir, parts_dir, bad, programs, also_shared=False, tests=None, moment0=None):
     """Builds everything up to the boot program. Returns the path of the .efi file.
 
-    `tests` is None for a real image. For an image of the kernel's own tests
-    it says which test program goes into which place: {"screen": "hello"}.
+    `programs` are the floor programs in the image. For an image of the
+    kernel's own tests, `tests` says which test program goes into which
+    place: {"screen": "hello"}. `moment0` is the first moment of world 0.
     """
-    if tests is None:
-        programs = [name for name in PROGRAM_FILES if (ROOT / "floor" / name / "Cargo.toml").exists()]
-        bad.must_be_part_of(programs + ["kernel", "boot"])
-        # Step 1: floor programs.
-        floor = cargo_build(target_dir / "floor", BARE, (SHARED if also_shared else []) + programs, bad, bare_flags("floor"))
-        files = {name: floor / name for name in programs}
-    else:
-        programs = list(tests)
-        bad.must_be_part_of(["kernel", "boot"])
-        # Step 1: the test programs that stand in for floor programs.
+    tests = tests or {}
+    bad.must_be_part_of(programs + ["kernel", "boot"])
+    parts_dir.mkdir(parents=True, exist_ok=True)
+    if moment0 is None:
+        moment0 = parts_dir / "no-moment"
+        keep(None, moment0)
+    # Step 1: floor programs, and the test programs that stand in for floor programs.
+    files = {}
+    if programs:
+        floor = cargo_build(target_dir / "floor", BARE, (SHARED if also_shared else []) + programs, bad, bare_flags("floor"),
+                            env={"PILOT_MOMENT0": str(moment0)})
+        files.update({name: floor / name for name in programs})
+    if tests:
         built = cargo_build(target_dir / "testprogs", BARE, sorted(set(tests.values())), None,
                             bare_flags("floor", TESTPROGS), workspace=TESTPROGS)
-        files = {place: built / crate for place, crate in tests.items()}
-    missing = [name for name in PROGRAM_FILES if name not in programs]
+        files.update({place: built / crate for place, crate in tests.items()})
+    missing = [name for name in PROGRAM_FILES if name not in files]
     for file in files.values():
         check_elf(file, "floor")
 
@@ -359,7 +403,7 @@ def build_boot_file(target_dir, parts_dir, bad, also_shared, tests=None):
 
     say("bytes inside the boot program: " + ", ".join(sizes))
     if missing:
-        say(("left out of this test image: " if tests else "not written yet, so empty in this build: ") + ", ".join(missing))
+        say("not in this build, so their files are empty: " + ", ".join(missing))
     say("floor_sum " + floor_sum.hexdigest())
     return boot / "boot.efi"
 
@@ -464,10 +508,20 @@ def target_dir_of(args):
     return Path(chosen).resolve()
 
 
+def put_world_sizes(boot, pages):
+    """Writes the sizes of the worlds into the finished boot file, behind its mark (section 15.2; boot/src/start.rs)."""
+    mark = b"PILOT WORLD SIZE"
+    if boot.count(mark) != 1:
+        die(f"the boot file has {boot.count(mark)} places for the world sizes, not one")
+    at = boot.index(mark) + len(mark)
+    return boot[:at] + struct.pack(f"<{len(pages)}I", *pages) + boot[at + 4 * len(pages):]
+
+
 def command_check(args):
     bad = Bad(args.bad)
     target_dir = target_dir_of(args)
-    boot_file = build_boot_file(target_dir, target_dir / "check-parts", bad, also_shared=True)
+    programs = [name for name in PROGRAM_FILES if (ROOT / "floor" / name / "Cargo.toml").exists()]
+    boot_file = build_boot_file(target_dir, target_dir / "check-parts", bad, programs, also_shared=True)
     # The kernel's test programs must compile and link like real floor programs.
     names = sorted(p.parent.name for p in TESTPROGS.glob("*/Cargo.toml"))
     tests = cargo_build(target_dir / "testprogs", BARE, names, None, bare_flags("floor", TESTPROGS), workspace=TESTPROGS)
@@ -477,7 +531,13 @@ def command_check(args):
 
 
 def command_first_light(args):
-    build_image(args, "first-light", tests=None)
+    build_image(args, "first-light", IMAGES["first-light"])
+
+
+def command_world_slice(args):
+    if not (SEED / "bin" / "busybox").is_file():
+        die(f"{SEED.relative_to(ROOT)} is not there: the files of world 0 come from it. Fetch them first: python3 seed/fetch.py")
+    build_image(args, "world-slice", IMAGES["world-slice"], world_kernel="worldsys")
 
 
 def command_devtest(args):
@@ -486,22 +546,46 @@ def command_devtest(args):
     tests = {}
     for pair in args.programs:
         place, _, crate = pair.partition("=")
-        if place not in PROGRAM_FILES or place in tests:
-            die(f"{pair!r}: write PLACE=PROGRAM, each place once. Places: {', '.join(PROGRAM_FILES)}")
+        if place not in PROGRAM_FILES or place in tests or (args.world and place == "history"):
+            die(f"{pair!r}: write PLACE=PROGRAM, each place once. Places: {', '.join(PROGRAM_FILES)}. With --world, history is taken")
         if not re.fullmatch(r"[a-z0-9_]+", crate) or not (TESTPROGS / crate / "Cargo.toml").exists():
             die(f"{pair!r}: there is no test program kernel/testprogs/{crate}")
         tests[place] = crate
-    build_image(args, f"devtest-{args.name}", tests)
+    if args.world and not Path(args.world).is_file():
+        die(f"there is no world kernel file {args.world}")
+    build_image(args, f"devtest-{args.name}", ["history"] if args.world else [], tests, world_kernel=args.world)
 
 
-def build_image(args, name, tests):
-    """Builds out/NAME/disk.img and vars.fd, or out/NAME-bad_x/ for a broken build."""
-    bad = Bad(args.bad)
+def build_image(args, name, programs, tests=None, world_kernel=None):
+    """Builds out/NAME/disk.img and vars.fd, or out/NAME-bad_x/ for a broken build.
+
+    `world_kernel`: None = no world; "worldsys" = the world kernel, built
+    here, with the files of the seed; else a file, without a seed.
+    """
+    bad = Bad(args.bad, with_world=world_kernel == "worldsys")
     out = ROOT / "out" / (name if bad.name is None else f"{name}-{bad.name}")
     if not Path(OVMF_VARS).exists():
         die(f"{OVMF_VARS} is missing (it comes with the package ovmf)")
-    boot_file = build_boot_file(target_dir_of(args), out / "parts", bad, also_shared=False, tests=tests)
-    shutil.copyfile(boot_file, out / "BOOTX64.EFI")
+    target_dir, parts = target_dir_of(args), out / "parts"
+    parts.mkdir(parents=True, exist_ok=True)
+    moment0 = None
+    if world_kernel == "worldsys":
+        folder = out / "world"
+        command = [sys.executable, str(ROOT / "world" / "build.py"), "--only-worldsys", "--out", str(folder.relative_to(ROOT)),
+                   "--target-dir", str(target_dir / "world")]
+        if bad.of_world:
+            command += ["--bad", bad.name]
+            folder = folder.with_name(f"world-{bad.name}")          # world/build.py puts a broken file there
+        if subprocess.run(command).returncode != 0:
+            die("world/build.py could not build the world kernel")
+        moment0 = build_first_moment(target_dir, parts / "moment0", folder / "worldsys", SEED)
+    elif world_kernel:
+        no_files = parts / "no-files"
+        no_files.mkdir(exist_ok=True)
+        moment0 = build_first_moment(target_dir, parts / "moment0", world_kernel, no_files)
+    boot_file = build_boot_file(target_dir, parts, bad, programs, tests=tests, moment0=moment0)
+    has_world = world_kernel or "history" in (tests or {})
+    (out / "BOOTX64.EFI").write_bytes(put_world_sizes(boot_file.read_bytes(), WORLD_PAGES if has_world else [0, 0]))
     # History's partition is small here: nothing uses it before the image tool exists.
     size = make_disk(out / "disk.img", out / "BOOTX64.EFI", history_mib=16)
     shutil.copyfile(OVMF_VARS, out / "vars.fd")
@@ -552,21 +636,25 @@ def command_selftest(args):
             die(f"selftest: {name!r} was taken as the name of a broken build")
     if not BAD_NAME.fullmatch("bad_strip"):
         die("selftest: bad_strip was not taken as the name of a broken build")
+    if put_world_sizes(b"abPILOT WORLD SIZE" + bytes(8) + b"yz", [16384, 1]) != b"abPILOT WORLD SIZE\0\x40\0\0\1\0\0\0yz":
+        die("selftest: the world sizes do not go where they belong")
     say(f"selftest passed: {len(cases)} program files, the partition table, the names of broken builds")
 
 
 def main():
     parser = argparse.ArgumentParser(description="The one official way to build Pilot OS.", epilog="See the top of this file for more.")
-    commands = parser.add_subparsers(dest="command", required=True, metavar="check | first-light | devtest | selftest")
+    commands = parser.add_subparsers(dest="command", required=True, metavar="check | first-light | world-slice | devtest | selftest")
     for name, run, text in (
         ("check", command_check, "compile every crate for its target"),
         ("first-light", command_first_light, "build out/first-light/disk.img and vars.fd"),
+        ("world-slice", command_world_slice, "build out/world-slice/: BusyBox runs in world 0"),
         ("devtest", command_devtest, "build out/devtest-NAME/ with test programs from kernel/testprogs"),
     ):
         one = commands.add_parser(name, help=text)
         if name == "devtest":
             one.add_argument("name", metavar="NAME", help="the image goes to out/devtest-NAME/")
             one.add_argument("programs", metavar="PLACE=PROGRAM", nargs="+", help="for example screen=hello port=ticker")
+            one.add_argument("--world", metavar="FILE", help="world 0 begins with this world kernel and without files")
         one.add_argument("--bad", metavar="NAME", help="switch on the cargo feature NAME (bad_...) in every crate that has it")
         one.add_argument("--target-dir", metavar="DIR", help="where cargo keeps its files")
         one.set_defaults(run=run)

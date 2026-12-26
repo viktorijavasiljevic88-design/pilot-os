@@ -4,10 +4,11 @@
 use crate::elf::Elf;
 use crate::mem::{self, Frames, NO_RUN, NOT_RAM, RING3, UNCACHED, WRITE};
 use crate::stop;
-use abi::layout::{FLOOR_BASE, FRAMEBUFFER, HEAP, STACK_TOP, START_INFO};
+use crate::world::World;
+use abi::layout::{FLOOR_BASE, FRAMEBUFFER, HEAP, STACK_TOP, START_INFO, WORLD_VIEW};
 use abi::{
-    ABI, BootInfo, FCW_START, MXCSR_START, PAGE, Range, SCREEN, SENDER, START_MAGIC, StartInfo,
-    WORLDS, WorldRegs,
+    ABI, BootInfo, FCW_START, HISTORY, MXCSR_START, PAGE, Range, SCREEN, SENDER, START_MAGIC,
+    StartInfo, WORLDS, WorldRegs,
 };
 
 pub const COUNT: usize = abi::PROGRAMS as usize;
@@ -172,6 +173,19 @@ impl Program {
         true
     }
 
+    /// Lets this program see all memory of a world, as only history does (5.2).
+    pub fn show_world(&self, number: usize, world: &World, frames: &mut Frames) {
+        if self.state == State::Frozen {
+            return; // not in this build
+        }
+        for page in 0..world.pages.count() as u64 {
+            if let Some(at) = world.pages.for_reading(page) {
+                let virt = WORLD_VIEW[number] + page * PAGE;
+                mem::map(frames, self.cr3, virt, at, RING3 | WRITE | NO_RUN);
+            }
+        }
+    }
+
     /// Puts the program at its beginning: file, `StartInfo` and registers.
     /// With `wipe`, all its memory is emptied first (RESET).
     pub fn load(&mut self, id: usize, boot: &BootInfo, wipe: bool) {
@@ -191,13 +205,21 @@ impl Program {
         }
         let is_screen = id == SCREEN as usize;
         let has_key = is_screen || (SENDER as usize..SENDER as usize + 4).contains(&id);
+        let mut world_base = [0; WORLDS as usize];
+        if id == HISTORY as usize {
+            for (number, base) in world_base.iter_mut().enumerate() {
+                if boot.world_pages[number] > 0 {
+                    *base = WORLD_VIEW[number];
+                }
+            }
+        }
         let info = StartInfo {
             magic: START_MAGIC,
             abi: ABI,
             me: id as u32,
             heap: HEAP,
             heap_len: SIZES[id].0 << 20,
-            // The device pools and registers come with the device fence, the world fields with the worlds.
+            // The device pools and registers come with the device fence.
             dma: 0,
             dma_len: 0,
             fb: if is_screen { FRAMEBUFFER } else { 0 },
@@ -211,7 +233,7 @@ impl Program {
             dev_cfg: 0,
             dev_notify_mul: 0,
             zero: 0,
-            world_base: [0; WORLDS as usize],
+            world_base,
             world_pages: boot.world_pages,
             starts: boot.starts,
             floor_sum: boot.floor_sum,

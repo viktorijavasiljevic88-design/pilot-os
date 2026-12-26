@@ -1,6 +1,7 @@
 //! The processor: ports, special registers, and the kernel's own tables for
 //! segments and interrupts (section 4, kernel steps 1 and 2; section 7.3).
 
+use crate::program::Program;
 use crate::trap;
 use abi::layout::KERNEL_STACKS;
 use core::arch::asm;
@@ -158,6 +159,35 @@ pub fn fxrstor(from: &[u8; 512]) {
     unsafe { asm!("fxrstor64 [{}]", in(reg) from.as_ptr(), options(nostack, preserves_flags)) }
 }
 
+/// The bits of MXCSR that this processor knows. Any other bit in a saved
+/// MXCSR would be an exception in ring 0.
+static MXCSR_BITS: Global<u32> = Global::new(0);
+
+pub fn mxcsr_bits() -> u32 {
+    // SAFETY: set once by `registers`, before any world exists.
+    unsafe { *MXCSR_BITS.get() }
+}
+
+/// Where fs and gs of ring 3 point now. A program cannot set them freely
+/// (FSGSBASE is off), but it changes them when it loads the selectors.
+pub fn segment_bases() -> (u64, u64) {
+    (rdmsr(FS_BASE), rdmsr(GS_BASE))
+}
+
+/// The segments for ring 3: every selector 0, so that nothing of the one who
+/// ran before shows, and then where fs and gs point. In this order: to load
+/// a selector changes where fs or gs points.
+pub fn set_segments(fs_base: u64, gs_base: u64) {
+    // SAFETY: 64-bit code needs no data segments, the kernel does not use fs
+    // or gs, and both addresses lie in the lower half.
+    unsafe {
+        asm!("mov ds, {z:x}", "mov es, {z:x}", "mov fs, {z:x}", "mov gs, {z:x}",
+            z = in(reg) 0u16, options(nomem, nostack, preserves_flags));
+        wrmsr(FS_BASE, fs_base);
+        wrmsr(GS_BASE, gs_base);
+    }
+}
+
 /// Stops the processor for good.
 pub fn halt() -> ! {
     loop {
@@ -207,11 +237,15 @@ pub fn registers() -> bool {
             },
         );
         wrmsr(SYSENTER_CS, 0);
-        // A floor program cannot change where fs and gs point, so they start
-        // at 0 and stay there. The kernel does not use gs: no `swapgs` (7.3).
+        // The kernel does not use gs, so there is no `swapgs` (7.3).
         for register in [FS_BASE, GS_BASE, OTHER_GS_BASE] {
             wrmsr(register, 0);
         }
+        // Bytes 28 to 31 of what FXSAVE writes. 0 = an old processor, with the bits of FFBF.
+        let mut saved = Program::none().regs;
+        fxsave(&mut saved.fx);
+        let bits = u32::from_le_bytes([saved.fx[28], saved.fx[29], saved.fx[30], saved.fx[31]]);
+        *MXCSR_BITS.get() = if bits == 0 { 0xFFBF } else { bits };
     }
     has_umip
 }
@@ -327,10 +361,14 @@ pub fn tables() {
             };
             // An interrupt gate (interrupts stay off inside) that only ring 0
             // and the hardware can use: `int N` in a program is an exception.
+            // CONTRACT? 7.1 does not speak of `int3`. Reading: it is open to
+            // ring 3, as on Linux, so that it is exception 3 and not 13. A
+            // debugger inside a world waits for it, and worldsys and its probe count on it.
+            let open = if vector == 3 { 3 << 5 } else { 0 };
             entry[0] = code & 0xFFFF
                 | KERNEL_CODE << 16
                 | stack << 32
-                | 0x8E << 40
+                | (0x8E | open) << 40
                 | (code >> 16 & 0xFFFF) << 48;
             entry[1] = code >> 32;
         }

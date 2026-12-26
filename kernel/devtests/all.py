@@ -21,7 +21,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 
-TESTS = ["hello", "nine", "boot_refuses", "gate", "sched", "calls", "attacks", "stress", "stop", "reset", "idle", "com"]
+TESTS = ["hello", "nine", "boot_refuses", "gate", "sched", "calls", "attacks", "stress", "stop", "reset", "idle", "com", "worlds"]
 
 BROKEN = [
     ("bad_nofence_ok", "boot_refuses", "without an IOMMU: the boot program refuses"),

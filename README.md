@@ -6,8 +6,11 @@ An operating system for AI agents, with its own small kernel. It is not based on
 
 What works today:
 
-- A first slice starts in the emulator QEMU, a free program that imitates a PC: the boot program, the part of the kernel that runs the system's own programs, and the owner's screen with the stop button. No agent can use it yet.
-- The part that will run Linux programs runs an unchanged BusyBox shell, but only in a test bench on ordinary Linux, not yet on our own kernel.
+- The system starts in the emulator QEMU, a free program that imitates a PC, with its own boot program, its own kernel and the owner's screen with the stop button.
+- An unchanged BusyBox shell (the usual Linux commands) runs on our own kernel, in a computer of its own inside the system. The stop button freezes it, and it goes on where it was.
+- This inner computer can go back to an earlier moment while a program is running, and the program goes on from there. So far only one moment is kept, in memory.
+
+Not there yet: a disk, the record, the rules for what may leave, the network, and the connection for an AI agent. Two parts are stand-ins that say so. npm does not run yet.
 
 ## The idea
 
@@ -34,21 +37,21 @@ What works today:
 
 Next to these stages we try one part on its own: the way out, as an add-on for NVIDIA's OpenShell. It asks before anything leaves, and it keeps a record. That shows early whether people want it.
 
-## Try the first slice
+## Try it
 
 Tested on one machine only, with Ubuntu 24.04. You need Rust (with rustup), Python 3 with Pillow, and the packages `qemu-system-x86`, `ovmf` and `mtools`.
 
 ```
-python3 tools/build.py first-light     builds out/first-light/disk.img
+python3 tools/build.py first-light     builds the smallest image: kernel, screen, stop button
 python3 bench/run.py T00               starts it in QEMU, presses G and F12, checks the screen
 ```
 
-The Linux part (needs root, because it compares with real Linux in a private folder):
+With the shell inside (the first command needs root, because it also checks BusyBox on real Linux in a private folder):
 
 ```
 python3 seed/fetch.py                  fetches BusyBox and checks it
-python3 world/build.py                 builds the world kernel and its test bench
-python3 world/test.py W19              runs the shell in a world, also with going back in the middle
+python3 tools/build.py world-slice     builds the image with BusyBox inside
+python3 bench/run.py W00               runs commands in it, stops it with F12, takes it back to an earlier moment
 ```
 
 ## What is in this repository
