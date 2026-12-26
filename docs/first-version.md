@@ -704,7 +704,7 @@ First log `THIN`. Only after that is on disk are the blocks free. A block is fre
 - The other world and the next start are not touched by this.
 - When the floor's part is used up too, no start works any more: BOOT finds no room. Then nothing runs, and the strip says `THE RECORD IS FULL`. The disk can still be read with `check.py`. A start takes at most 3 blocks, so the last 10% of a record of 64 MB are enough for more than 500 starts.
 
-LOGGED, SAVED and BACKED tell the door how full the shares of world 0 and world 1 and the floor's part are, in percent (`full`). The third number stays 0 until no more than the floor's own 10% are left. From 70% on the strip warns: `WORLD 0 HAS USED 72% OF ITS RECORD`, and for the floor's part `THE LAST PART OF THE RECORD IS 72% FULL`.
+LOGGED, SAVED, BACKED and RECORDS tell the door how full the shares of world 0 and world 1 and the floor's part are, in percent (`full`). The third number stays 0 until no more than the floor's own 10% are left. From 70% on the strip warns: `WORLD 0 HAS USED 72% OF ITS RECORD`, and for the floor's part `THE LAST PART OF THE RECORD IS 72% FULL`.
 
 ### 9.7 The checker
 
@@ -890,12 +890,12 @@ An old id must never fit a new question. So the door counts its ids from `starts
 | 0103 | BACK | door | world u8, to u32, by u8, note str |
 | 0183 | BACKED | history | world u8, to u32, kept_as u32, no u64, code_no u64, code [8], full [3]. `no` is the number of the BACK record; the MOMENT of `kept_as` is the record right before it |
 | 0105 | REPLAY | door | from u64, count u32 (0 = all to the end) |
-| 0185 | RECORDS | history | last u8, list of (no u64, time u64, kind u16, body str) |
+| 0185 | RECORDS | history | last u8, list of (no u64, time u64, kind u16, body str), code_no u64, code [8], full [3] |
 | 0106 | HOLD | door | world u8, on u8 (1 = keep it stopped) |
 | 0186 | HELD | history | world u8. With id 0: a timer save found no room, so this world has stopped (9.6) |
 | 018F | FAILED | history | why u8 (1 disk error, 2 full, 3 damaged, 4 no such moment), list of u32 (nearest moments), text str. With id 0: nothing runs until the next start, and `text` goes on the strip |
 
-The door sends REPLAY with id 0 only once, at its start. If the disk cannot be used (9.5), the answer is FAILED with id 0. A long record comes in many RECORDS; `last` is 1 in the last one.
+The door sends REPLAY with id 0 only once, at its start. If the disk cannot be used (9.5), the answer is FAILED with id 0. A long record comes in many RECORDS; `last` is 1 in the last one. Code and `full` are those of the present end of the record, so the door knows them right after a start.
 
 **Door and world, wires 3 and 4**
 
@@ -935,7 +935,7 @@ In DONE, `ok` is 1 if the tool did its work; if not, it is 0 and `text` says why
 | 0501 | STRIP | door | starts u64, older u8, code_no u64, code [8], waiting u16, list of (state u8, step u32, moment u32, saved_at u64), totals str, alert str |
 | 0502 | PAGE | door | view u8, first u32, total u32, list of (world u8, key u32, line str) |
 | 0503 | CARD | door | send u32, nth u16, of u16, world u8, place str, host str, why str, amount u64, total u64, day_limit u64, key_name str, has_read str, sum [32], request str |
-| 0504 | GOOK | door | nothing; the GO record is on disk, so now the screen calls `GO` with the `stops` of that key G |
+| 0504 | GOOK | door | stops u32, the one of WANTGO; the GO record is on disk, so now the screen calls `GO` with this number |
 | 0505 | SAID | door | text str, for the bottom row |
 | 0506 | PLACE | door | place body (10.1), has_key u8; one for each place at the start and after SETKEY |
 | 0581 | RELEASE | screen | send u32, sum [32] of the request it showed |
@@ -944,7 +944,7 @@ In DONE, `ok` is 1 if the tool did its work; if not, it is 0 and `text` says why
 | 0585 | SETKEY | screen | place u8, sealed str |
 | 0586 | CLEAR | screen | nothing |
 | 0587 | BACKTO | screen | world u8, moment u32 |
-| 0588 | WANTGO | screen | nothing |
+| 0588 | WANTGO | screen | stops u32, the number that came with that key G |
 
 After a SHOW the door sends a new PAGE at every change of that view, until the next SHOW. Line 0 is the newest. The `key` of a line is the moment in view 1, the send in view 2, the place in view 3, the record number in view 4. A send that waits is answered with CARD, everything else with PAGE.
 
@@ -1084,7 +1084,7 @@ Row 47 holds the keys from column 0, then the text of the last SAID. At its righ
 | C | clear what has been read; asks once |
 | K on a place | type its key |
 
-G does not open the gate by itself. The view sends WANTGO and keeps the `stops` that came with the key. When GOOK comes, `View::msg` gives `Do::Go` with that number, and the program calls GO (10.4).
+G does not open the gate by itself. The view sends WANTGO with the `stops` that came with the key. The door writes the GO record and gives this number back in GOOK (10.4). Then `View::msg` gives `Do::Go` with it, and the program calls GO. If F12 was pressed after that G, the door answers nothing, and the kernel would refuse the number.
 
 "Was done" is the list of steps: command, exit code, number of changed pages. The floor does not know the files of a world, so it cannot list them.
 
@@ -1139,7 +1139,7 @@ Every program with real decisions is two pieces: a **library without any kernel 
 | `tools/build.py`, `lines.py`, `licences.py` | build everything; count own lines; list licences | | T22 |
 | `tools/fontdump` | writes `bench/font8x16.bin`, the font of the screen (14.4) | spleen-font | the file in the repository equals what the tool writes |
 | `tools/floorsim` | door, history, screen and port joined by plain function calls, with fake worlds and servers | the libraries | |
-| `tools/shot`, `tools/firstmoment` | the screen as a picture without a PC; the first moment of a world from a folder of files | screen; abi | |
+| `tools/shot` | the screen as a picture without a PC | screen | |
 | `world/worldhost` | runs a world on ordinary Linux and plays its door | worldsys | |
 | `bench/` | harness, scripted agent, servers, npm mirror, bridge, `testworld`, tests | | |
 | `attacks/` | attack kit, `evil_net` | only section 7 | |
@@ -1244,7 +1244,7 @@ pub mod doorcore {  // floor/door: everything the door decides, without any kern
     pub struct Door { state: Vec<u8> }
     impl Door {
         pub fn new() -> Door;
-        pub fn replay(&mut self, r: &Rec);             // every record once, from number 1, at start
+        pub fn replay(&mut self, m: &[u8]) -> Option<bool>;   // each RECORDS at the start; true = the last one, None = it is something else
         pub fn begin(&mut self, now: (u64, u64), starts: u64, pages: &[u32], out: &mut Vec<Out>);   // once, after the last replay; pages = world_pages of StartInfo
         pub fn looked(&mut self, world: u8, state: u32);   // LOOK of a world that is not Broken
         pub fn on(&mut self, now: (u64, u64), i: In, out: &mut Vec<Out>);
@@ -1419,7 +1419,7 @@ Then the pieces are joined in five steps. A step is finished when its tests pass
 | 5 | Node and npm | T20 |
 | always | sizes, licences, all broken builds | T22, T23 |
 
-**What was built first.** To have something to try early, three slices were built before the steps: `first-light` (kernel, screen, stop button; test T00), `world-slice` (worldsys with BusyBox on our own kernel; W00) and `agent-slice` (an MCP client as root in a world; W01). They use stand-ins for history and the door. Their tests are not acceptance tests and are not counted in T23. A slice and its test go when the real parts have taken over.
+**What was built first.** To have something to try early, three slices were built before the steps: `first-light` (kernel, screen, stop button; test T00), `world-slice` (worldsys with BusyBox on our own kernel; W00) and `agent-slice` (an MCP client as root in a world; W01, and W02, in which the power fails). History is the real one in all of them. The first two use a stand-in for the door, and `first-light` one for the port. Their tests are not acceptance tests and are not counted in T23. A slice and its test go when the real parts have taken over.
 
 In steps 1 and 2 nothing can send words to a world yet, so `testworld` takes them from `/autorun` in its seed (15.6). From step 3 on, every test speaks through the agent port, and the tests of steps 1 and 2 run again that way. Where a test of step 3 needs a program in the world, `testworld` plays it with `ask`; in step 4 the same test runs again with the shell and `wget`.
 
@@ -1466,7 +1466,7 @@ The image tool reads one JSON file:
     {"place": 6, "name": "fake", "host": "fake.test", "addr": "10.0.2.2:9444", "pin": "bank", "read": "free", "send": "closed"} ] }
 ```
 
-What is missing means the careful choice: `read` and `send` on hold, `only_after` only the place itself, `day_limit` 0, `port` 443, `addr` empty, no `pin` = the public web certificates. `"only_after": "any"` means any place, `"day_limit": "none"` means no limit. A `pin` NAME is the test server's public key `bench/keys/NAME.pub`, as `openssl pkey -pubout` writes it. `disk_mb` is the size of the whole file. A word that the tool does not know is refused, not skipped.
+What is missing means the careful choice: `read` and `send` on hold, `only_after` only the place itself, `day_limit` 0, `port` 443, `addr` empty, no `pin` = the public web certificates. `"only_after": "any"` means any place, `"day_limit": "none"` means no limit. A `pin` NAME is the test server's public key `bench/keys/NAME.pub`, as `openssl pkey -pubout` writes it. `disk_mb` is the size of the whole file. A word that the tool does not know is refused, not skipped. For tests `worlds` may be an empty list, and `"files": null` makes a world that is Empty: it has its pages and no moment. If no world has files, `--worldsys` is not needed.
 
 The tool puts the world sizes into the boot file, makes the FAT partition with `mformat` and `mcopy`, leaves the record area as zeros, and never writes a key. The disk file is sparse, so big areas cost nothing until they are used. The npm image has `disk_mb` 8192 and `record_mb` 1024 (9.6).
 

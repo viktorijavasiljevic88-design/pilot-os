@@ -24,15 +24,14 @@ mod program {
 
     use abi::kinds::history;
     use abi::{
-        BROKE, FULL, GATE, GATE_OPEN, LOOK, LOOK_BROKEN, LOOK_GATE, MSG_MAX, NO_LIMIT, UNTIL,
-        W_HISTORY, W_PORT, W_SCREEN, WIRES, WORLDS, WorldLook, fresh, msg, room,
+        BROKE, FULL, GATE, GATE_OPEN, LOOK, LOOK_BROKEN, LOOK_GATE, NO_LIMIT, UNTIL, W_HISTORY,
+        W_PORT, W_SCREEN, WIRES, WORLDS, WorldLook, fresh, msg, room,
     };
     use alloc::collections::VecDeque;
     use alloc::format;
     use alloc::vec::Vec;
     use door::doorcore::{Door, In, Out};
-    use histfmt::Rec;
-    use rt::{Get, Put};
+    use rt::Put;
 
     /// So many messages of one wire at most, before the others are looked at.
     const AT_ONCE: usize = 32;
@@ -130,24 +129,6 @@ mod program {
         }
     }
 
-    /// One RECORDS (section 11): was it the last one, and its records.
-    fn records(m: &[u8]) -> Option<(bool, Vec<Rec>)> {
-        let (what, 0, mut get) = Get::open(m)? else {
-            return None;
-        };
-        let (last, count) = (get.u8()? != 0, get.u16()?);
-        let one = |_| {
-            Some(Rec {
-                no: get.u64()?,
-                time: get.u64()?,
-                kind: get.u16()?,
-                body: get.str(MSG_MAX)?.to_vec(),
-            })
-        };
-        let all = (0..count).map(one).collect::<Option<_>>()?;
-        (what == history::RECORDS).then_some((last, all))
-    }
-
     impl Program {
         /// The start (section 4): the door takes the whole record from history.
         /// `Some`: something else came in its place.
@@ -160,12 +141,10 @@ mod program {
                 if rt::recv(W_HISTORY, &mut m).is_err() {
                     continue;
                 }
-                let Some((last, records)) = records(&m) else {
-                    return Some(m);
-                };
-                records.iter().for_each(|record| self.door.replay(record));
-                if last {
-                    return None;
+                match self.door.replay(&m) {
+                    Some(true) => return None,
+                    Some(false) => {}
+                    None => return Some(m),
                 }
             }
         }

@@ -38,9 +38,8 @@ pub fn drawn_at(view: &View, now: (u64, u64)) -> Box<Grid> {
     grid
 }
 
-/// Gives a view one message of the door. The only thing that a message makes
-/// the view ask for is the list of steps, after the first STRIP. GOOK will
-/// ask for more, when G goes through the door (13.1).
+/// Gives a view one message of the door, any but GOOK. The only thing that it
+/// makes the view ask for is the list of steps, after the first STRIP.
 pub fn tell(view: &mut View, m: &[u8]) {
     let mut out = Vec::new();
     view.msg(m, &mut out);

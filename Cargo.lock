@@ -155,13 +155,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "firstmoment"
-version = "0.1.0"
-dependencies = [
- "abi",
-]
-
-[[package]]
 name = "floorsim"
 version = "0.1.0"
 dependencies = [

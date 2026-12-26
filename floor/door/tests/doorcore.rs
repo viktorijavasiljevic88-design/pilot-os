@@ -10,7 +10,6 @@ use abi::{
     WorldLook, rec,
 };
 use door::doorcore::{Door, In, Out};
-use histfmt::Rec;
 use rt::{Get, Put};
 use std::collections::BTreeMap;
 
@@ -58,14 +57,14 @@ impl Bench {
             logs: Vec::new(),
             last_log: 0,
         };
-        for (no, (kind, body)) in (1..).zip(records) {
-            let time = SINCE_1970;
-            bench.door.replay(&Rec {
-                no,
-                time,
-                kind,
-                body,
-            });
+        let (mut left, count) = (records.len(), records.len() as u64);
+        for (no, (kind, body)) in (1u64..).zip(records) {
+            left -= 1;
+            let m = Put::new(history::RECORDS, 0).u8((left == 0) as u8).u16(1);
+            let m = m.u64(no).u64(SINCE_1970).u16(kind).str(&body);
+            let m = m.u64(count).raw(b"at-start").raw(&[0; 3]).done();
+            assert_eq!(bench.door.replay(&m[..m.len() - 1]), None, "it is cut");
+            assert_eq!(bench.door.replay(&m), Some(left == 0));
         }
         let mut out = Vec::new();
         let now = (bench.now, SINCE_1970 + bench.now);
@@ -77,11 +76,13 @@ impl Bench {
 
     /// The owner presses G.
     fn go(&mut self, stops: u32) {
-        self.says(W_SCREEN, Put::new(screen::WANTGO, 0));
+        self.on(In::Gate { open: false, stops });
+        self.logs.retain(|log| log.1 != rec::STOP);
+        self.says(W_SCREEN, Put::new(screen::WANTGO, 0).u32(stops));
         assert_eq!(self.logs.pop(), Some((WHO_FLOOR, rec::GO, vec![])));
         self.logged();
-        let gook = self.take(W_SCREEN).pop();
-        assert_eq!(gook, Some(Put::new(screen::GOOK, 0).done()));
+        let gook = Put::new(screen::GOOK, 0).u32(stops).done();
+        assert!(self.take(W_SCREEN).contains(&gook));
         self.on(In::Gate { open: true, stops });
     }
 
@@ -916,56 +917,45 @@ fn alert(b: &mut Bench) -> String {
 #[test]
 fn the_gate_opens_only_when_go_is_on_the_disk() {
     let b = &mut Bench::after(first_records());
-    let want = || Put::new(screen::WANTGO, 0);
+    let want = |stops| Put::new(screen::WANTGO, 0).u32(stops);
+    let gook = |stops| Put::new(screen::GOOK, 0).u32(stops).done();
+    let shut = |stops| In::Gate { open: false, stops };
     let go = (WHO_FLOOR, rec::GO, vec![]);
     let stop = (WHO_FLOOR, rec::STOP, vec![rec::STOP_F12]);
     b.take(W_SCREEN);
-    b.says(W_SCREEN, want());
-    b.says(W_SCREEN, want()); // G once more, before history has answered
+    b.says(W_SCREEN, want(0));
+    b.says(W_SCREEN, want(0)); // G once more, before history has answered
     assert_eq!(b.logs, std::slice::from_ref(&go));
     assert_eq!(b.take(W_SCREEN), Vec::<Vec<u8>>::new());
     // F12 before GO is on the disk: the record gets a STOP, and the gate stays closed.
-    b.on(In::Gate {
-        open: false,
-        stops: 1,
-    });
+    b.on(shut(1));
     assert_eq!(b.logs, [go.clone(), stop.clone()]);
     b.last_log -= 1;
     b.logged();
-    assert!(!b.take(W_SCREEN).contains(&Put::new(screen::GOOK, 0).done()));
+    assert!(!b.take(W_SCREEN).contains(&gook(0)));
     // F12 after GOOK, before the screen has called GO.
     b.logs.clear();
-    b.says(W_SCREEN, want());
+    b.says(W_SCREEN, want(0)); // a G from before that F12
+    assert_eq!(b.logs, []);
+    b.says(W_SCREEN, want(1));
     b.logged();
-    assert_eq!(
-        b.take(W_SCREEN).pop(),
-        Some(Put::new(screen::GOOK, 0).done())
-    );
-    b.on(In::Gate {
-        open: false,
-        stops: 2,
-    });
-    b.on(In::Gate {
-        open: false,
-        stops: 3,
-    }); // F12 again: nothing new
+    assert_eq!(b.take(W_SCREEN).pop(), Some(gook(1)));
+    b.on(shut(2));
+    b.on(shut(3)); // F12 again: nothing new
     assert_eq!(b.logs, [go.clone(), stop.clone()]);
     // And now it runs, and stops.
     b.logs.clear();
     b.go(3);
-    b.says(W_SCREEN, want());
+    b.says(W_SCREEN, want(3));
     assert_eq!(b.logs, []);
-    b.on(In::Gate {
-        open: false,
-        stops: 4,
-    });
+    b.on(shut(4));
     assert_eq!(b.logs, [stop]);
 }
 
 #[test]
 fn without_room_for_go_the_gate_stays_closed() {
     let b = &mut Bench::after(first_records());
-    b.says(W_SCREEN, Put::new(screen::WANTGO, 0));
+    b.says(W_SCREEN, Put::new(screen::WANTGO, 0).u32(0));
     let m = Put::new(history::FAILED, b.last_log).u8(2).u16(0);
     b.history_says(m.str(b"THE RECORD IS FULL").done());
     assert_eq!(alert(b), "THE RECORD IS FULL");
@@ -973,6 +963,9 @@ fn without_room_for_go_the_gate_stays_closed() {
 
 #[test]
 fn the_record_code_and_how_full_it_is() {
+    // Right after a start, before anything is written.
+    let b = &mut Bench::after(first_records());
+    assert_eq!(b.one(W_SCREEN)[17..33], *b"\x04\0\0\0\0\0\0\0at-start");
     let b = &mut Bench::new();
     let full = |full: [u8; 3]| {
         let m = Put::new(history::SAVED, 0).u8(0).u32(1).u64(5).u32(9);

@@ -76,10 +76,13 @@ struct First {
     files: usize,
 }
 
-fn first(number: usize, world: &World, worldsys: &[u8]) -> Result<First, String> {
+fn first(number: usize, world: &World, worldsys: &[u8]) -> Result<Option<First>, String> {
     let say = |e: String| format!("world {number}: {e}");
-    let show = world.files.display();
-    let files = tree::read_folder(&world.files)
+    let Some(folder) = &world.files else {
+        return Ok(None);
+    };
+    let show = folder.display();
+    let files = tree::read_folder(folder)
         .map_err(|e| say(format!("cannot read the folder {show}: {e}")))?;
     let mut memory = Memory::new(world.pages);
     let (wire, name) = (abi::W_WORLD + number as u32, world.name.as_bytes());
@@ -88,11 +91,11 @@ fn first(number: usize, world: &World, worldsys: &[u8]) -> Result<First, String>
     let regs = &raw const regs;
     // SAFETY: `WorldRegs` is plain numbers without gaps; its bytes are copied while it lives.
     let regs = unsafe { std::slice::from_raw_parts(regs.cast::<u8>(), size_of::<WorldRegs>()) };
-    Ok(First {
+    Ok(Some(First {
         memory,
         regs: regs.to_vec(),
         files: files.len(),
-    })
+    }))
 }
 
 /// Writes the sizes of the worlds into the boot file, behind its mark.
@@ -138,14 +141,20 @@ fn random<const N: usize>() -> Result<[u8; N], String> {
 }
 
 /// Makes `out/disk.img`, and `out/BOOTX64.EFI` with the world sizes in it.
-pub fn make(config: &Config, boot: &Path, worldsys: &Path, out: &Path) -> Result<String, String> {
+/// `worldsys` is the world kernel; only a disk without a world needs none.
+pub fn make(
+    config: &Config,
+    boot: &Path,
+    worldsys: Option<&Path>,
+    out: &Path,
+) -> Result<String, String> {
     let mut boot_file = read(boot)?;
     put_world_sizes(&mut boot_file, &config.worlds)
         .map_err(|e| format!("{}: {e}", boot.display()))?;
-    let kernel = read(worldsys)?;
+    let kernel = worldsys.map_or(Ok(Vec::new()), read)?;
     let worlds = config.worlds.iter().enumerate();
     let worlds = worlds.map(|(number, world)| first(number, world, &kernel));
-    let worlds = worlds.collect::<Result<Vec<First>, String>>()?;
+    let worlds = worlds.collect::<Result<Vec<Option<First>>, String>>()?;
 
     let show = |what: &str, path: &Path, e: std::io::Error| {
         format!("cannot {what} {}: {e}", path.display())
@@ -169,13 +178,16 @@ pub fn make(config: &Config, boot: &Path, worldsys: &Path, out: &Path) -> Result
         config.record_mb
     );
     for (number, (world, first)) in config.worlds.iter().zip(&worlds).enumerate() {
-        text += &format!(
-            "\nworld {number} {:?}: {} MB, moment 0 has {} pages, with {} files, folders and links",
-            world.name,
-            world.pages as u64 / BLOCKS_PER_MB,
-            first.memory.filled(),
-            first.files
-        );
+        let mb = world.pages as u64 / BLOCKS_PER_MB;
+        text += &format!("\nworld {number} {:?}: {mb} MB, ", world.name);
+        text += &match first {
+            None => String::from("nothing of it is on the disk"),
+            Some(first) => format!(
+                "moment 0 has {} pages, with {} files, folders and links",
+                first.memory.filled(),
+                first.files
+            ),
+        };
     }
     let places = config.places.len();
     text += &format!(
@@ -186,7 +198,12 @@ pub fn make(config: &Config, boot: &Path, worldsys: &Path, out: &Path) -> Result
 }
 
 /// Writes the whole disk to the file `half`, and reads it again.
-fn fill(config: &Config, half: &Path, boot: &Path, worlds: &[First]) -> Result<Code, String> {
+fn fill(
+    config: &Config,
+    half: &Path,
+    boot: &Path,
+    worlds: &[Option<First>],
+) -> Result<Code, String> {
     let file = disk::make(
         half,
         config.disk_mb,
@@ -217,7 +234,10 @@ fn fill(config: &Config, half: &Path, boot: &Path, worlds: &[First]) -> Result<C
     history
         .log(now, abi::WHO_FLOOR, &recs)
         .map_err(disk_fails)?;
-    for (number, First { memory, regs, .. }) in (0u8..).zip(worlds) {
+    for (number, first) in (0u8..).zip(worlds) {
+        let Some(First { memory, regs, .. }) = first else {
+            continue;
+        };
         let why = rec::WHY_FIRST;
         let saved = history.save(now, number, why, 0, regs, &memory.written, memory, &[], b"");
         saved.map_err(disk_fails)?;
@@ -241,13 +261,16 @@ pub fn show_code(code: &Code) -> String {
 }
 
 /// Reads the new disk as a PC would, and compares it with what was wanted.
-fn check(partition: Partition, worlds: &[First]) -> Result<(), String> {
+fn check(partition: Partition, worlds: &[Option<First>]) -> Result<(), String> {
     let wrong =
         |what: String| format!("the new disk is wrong, which is a mistake in this tool: {what}");
     let mut layer = crate::look::Layer::new(partition);
     let opened = History::open(&mut layer);
     let (mut history, _) = opened.map_err(|e| wrong(format!("open: {e:?}")))?;
     for (number, world) in (0u8..).zip(worlds) {
+        let Some(world) = world else {
+            continue;
+        };
         let mut memory = Memory::new(world.memory.count());
         let loaded = history.load(0, number, &mut memory);
         let loaded = loaded.map_err(|e| wrong(format!("world {number}: {e:?}")))?;

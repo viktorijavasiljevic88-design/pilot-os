@@ -3,7 +3,8 @@
 //!
 //! ```text
 //! image CONFIG.json --boot BOOTX64.EFI --worldsys FILE --out DIR [--keys DIR]
-//!     writes DIR/disk.img, and DIR/BOOTX64.EFI: the boot file with the world sizes in it
+//!     writes DIR/disk.img, and DIR/BOOTX64.EFI: the boot file with the world sizes in it.
+//!     For a disk without a world --worldsys may be left out
 //! image --look DISK [--all]
 //!     checks the disk with histfmt and prints its moments and its record
 //! ```
@@ -66,18 +67,19 @@ fn work(mut words: Words) -> Result<String, String> {
         words.rest(0)?;
         return look::look(&disk, all);
     }
-    let mut need = |name: &str| {
-        words
-            .value(name)?
-            .ok_or(format!("{name} is missing\n{USAGE}"))
-    };
-    let (boot, worldsys, out) = (need("--boot")?, need("--worldsys")?, need("--out")?);
+    let missing = |name: &str| format!("{name} is missing\n{USAGE}");
+    let worldsys = words.value("--worldsys")?;
+    let boot = words.value("--boot")?.ok_or_else(|| missing("--boot"))?;
+    let out = words.value("--out")?.ok_or_else(|| missing("--out"))?;
     let keys = words.value("--keys")?.unwrap_or("bench/keys".into());
     let file = PathBuf::from(words.rest(1)?.remove(0));
     let config = config::read(&make::read(&file)?, &keys);
     let config = config.and_then(|config| make::check_room(&config).map(|()| config));
     let config = config.map_err(|e| format!("{}: {e}", file.display()))?;
-    make::make(&config, &boot, &worldsys, &out)
+    if worldsys.is_none() && config.worlds.iter().any(|world| world.files.is_some()) {
+        return Err(missing("--worldsys"));
+    }
+    make::make(&config, &boot, worldsys.as_deref(), &out)
 }
 
 fn main() -> ExitCode {

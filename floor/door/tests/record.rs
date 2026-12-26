@@ -15,7 +15,6 @@ use abi::{
     LOOK_BROKEN, LOOK_PAUSED, LOOK_RUNNING, W_HISTORY, W_PORT, W_SCREEN, W_WORLD, WorldLook,
 };
 use door::doorcore::{Door, In, Out};
-use histfmt::Rec;
 use play::common::{Shared, image};
 use play::{Calls, Fake, SECOND, State};
 use rt::{Get, Put};
@@ -52,20 +51,6 @@ fn new_disk() -> Shared {
     shared
 }
 
-/// One RECORDS: was it the last, and its records.
-fn records(m: &[u8]) -> (bool, Vec<Rec>) {
-    let (what, id, mut get) = Get::open(m).unwrap();
-    assert_eq!((what, id), (history::RECORDS, 0));
-    let (last, count) = (get.u8().unwrap() == 1, get.u16().unwrap());
-    let one = |_| Rec {
-        no: get.u64().unwrap(),
-        time: get.u64().unwrap(),
-        kind: get.u16().unwrap(),
-        body: get.str(65_536).unwrap().to_vec(),
-    };
-    (last, (0..count).map(one).collect())
-}
-
 impl Pc {
     /// The start of the PC, up to the first G and the HELLO of both worlds.
     fn start(disk: &Shared, starts: u64) -> Pc {
@@ -75,13 +60,7 @@ impl Pc {
         let mut door = Door::new();
         let all = Put::new(history::REPLAY, 0).u64(1).u32(0).done();
         keeper.message(&all, &mut Vec::new());
-        loop {
-            let (last, records) = records(&keeper.more().unwrap());
-            records.iter().for_each(|record| door.replay(record));
-            if last {
-                break;
-            }
-        }
+        while !door.replay(&keeper.more().unwrap()).unwrap() {}
         let mut out = Vec::new();
         let now = fake.now();
         door.begin(now, starts, &sizes, &mut out);
@@ -105,7 +84,7 @@ impl Pc {
     }
 
     fn go(&mut self) {
-        let m = Put::new(screen::WANTGO, 0).done();
+        let m = Put::new(screen::WANTGO, 0).u32(self.stops).done();
         self.on(In::Msg {
             wire: W_SCREEN,
             m: &m,
@@ -152,8 +131,9 @@ impl Pc {
                         .push((ok, moment, String::from_utf8(text).unwrap()));
                 }
                 W_SCREEN if m[..2] == screen::GOOK.to_le_bytes() => {
+                    let stops = Get::open(&m).and_then(|(_, _, mut get)| get.u32()).unwrap();
+                    assert_eq!(stops, self.stops);
                     self.open = true;
-                    let stops = self.stops;
                     self.on(In::Gate { open: true, stops });
                 }
                 W_SCREEN => self.strip = m,

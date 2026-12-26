@@ -20,8 +20,8 @@ use rt::{Get, Put};
 
 /// A world that ran is saved so long after its last save (9.3).
 const SAVE_EVERY: u64 = 10_000_000_000;
-/// What a message with records has room for: head, `last` and count are not in it.
-const RECORDS_MOST: usize = MSG_MAX - 8 - 1 - 2;
+/// What a message with records has room for: head, `last`, count and the end (`end`) are not in it.
+const RECORDS_MOST: usize = MSG_MAX - 8 - 1 - 2 - (8 + 8 + 3);
 
 /// What only history may ask the kernel for (section 7), and the memory of the worlds.
 pub trait Kernel {
@@ -311,7 +311,7 @@ impl<D: Disk, K: Kernel> Keeper<D, K> {
         }
     }
 
-    /// The end of LOGGED, SAVED and BACKED: the record code, and how full the record is.
+    /// The end of LOGGED, SAVED, BACKED and RECORDS: the record code, and how full the record is.
     fn end(&self, m: Put) -> Vec<u8> {
         let (code, full) = match &self.disk {
             Ok(disk) => (disk.code(), disk.full()),
@@ -501,7 +501,7 @@ impl<D: Disk, K: Kernel> Keeper<D, K> {
                     });
                 }
                 let m = Put::new(kind::RECORDS, id).u8(last as u8).u16(count);
-                return Some(m.raw(&list.done()[8..]).done());
+                return Some(self.end(m.raw(&list.done()[8..])));
             }
             Err(fail) => fail,
         };

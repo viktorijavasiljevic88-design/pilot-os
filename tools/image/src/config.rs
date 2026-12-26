@@ -21,7 +21,9 @@ pub struct Config {
 pub struct World {
     pub name: String,
     pub pages: u32,
-    pub files: PathBuf,
+    /// None: nothing of this world is on the disk, so it stays Empty. For
+    /// tests with a program in the place of history that puts it in.
+    pub files: Option<PathBuf>,
 }
 
 /// A place as in 10.1, ready for its RULE record.
@@ -216,11 +218,9 @@ pub fn read(text: &[u8], keys: &Path) -> Go<Config> {
     let disk_mb = all.number("disk_mb", 1, 1 << 24, None)?;
     let record_mb = all.number("record_mb", 1, 1 << 24, None)?;
     let worlds = all.list("worlds")?;
-    if worlds.is_empty() || worlds.len() > WORLDS as usize {
-        return Err(format!(
-            "\"worlds\" must be a list of 1 to {WORLDS} worlds, not {}",
-            worlds.len()
-        ));
+    if !all.map.contains_key("worlds") || worlds.len() > WORLDS as usize {
+        // A disk without any world is for tests of the floor and the kernel.
+        return all.wrong("worlds", &format!("a list of 0 to {WORLDS} worlds"));
     }
     let worlds = (0..).zip(worlds).map(world).collect::<Go<Vec<World>>>()?;
     let list = all.list("places")?;
@@ -252,9 +252,13 @@ fn world((i, value): (usize, &Value)) -> Go<World> {
     Ok(World {
         name: part.text("name", None, "a text of 1 to 32 bytes", short)?,
         pages: (part.number("mb", 1, most, None)? * PAGES_PER_MB) as u32,
-        files: part
-            .text("files", None, "the path of a folder", plain)?
-            .into(),
+        files: match part.map.get("files") {
+            Some(Value::Null) => None,
+            _ => Some(
+                part.text("files", None, "the path of a folder", plain)?
+                    .into(),
+            ),
+        },
     })
 }
 

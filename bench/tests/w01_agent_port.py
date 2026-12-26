@@ -1,15 +1,16 @@
 """W01 "an agent works": an MCP client on this computer is root in world 0.
 
 The image out/agent-slice/ holds the kernel, the screen, world 0 with
-BusyBox, the real port, and stand-ins for history (moments in RAM, no disk)
-and the door (no rules, no places, no way out). The agent is the official
-Python MCP client, through bench/bridge.py, in a process of its own
-(_mcp_client.py). No AI model takes part. One numbered check for each point:
+BusyBox, history, the port, and a door that has no rules and no places yet, so
+there is no way out. The agent is the official Python MCP client, through
+bench/bridge.py, in a process of its own (_mcp_client.py). No AI model takes
+part. One numbered check for each point:
 
     1  While the PC is stopped the port gives no answer for 3 s. After the key
        G, initialize works, and tools/list names exactly the seven tools.
     2  run "id -u" gives 0, a file is written and read again, every answer
-       ends with its moment, and a command with exit code 3 says so.
+       ends with its moment and the record code, and a command with exit code
+       3 says so.
     3  A file that is missing gives an error of exactly four lines. By hand
        over the socket: a line that is not JSON, an unknown method, wrong
        arguments and a line of 64,001 bytes give the numbers of section 12,
@@ -75,7 +76,7 @@ CONNECT = 15.0          # from G to an initialized client
 CALL = 30.0             # one tool; they take well under 1 s
 BACK_WITHIN = 10.0      # check 6: the world is back
 
-MOMENT = re.compile(r"\n?\[moment (\d+), no record yet\]\Z")
+MOMENT = re.compile(r"\n?\[moment (\d+), record (\d+-[0-9a-f]{16})\]\Z")
 
 
 def find_client():
@@ -106,6 +107,7 @@ class Agent:
     def __init__(self, pc, python):
         self.pc = pc
         where = str(pc.run / "agent0.sock")
+        self.code = None                                # the record code of the newest answer
         self.log = open(pc.run / "mcp_client.log", "ab")
         self.process = subprocess.Popen([python, str(BENCH / "tests" / "_mcp_client.py"), str(BENCH / "bridge.py"), where],
                                         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=self.log, preexec_fn=die_with_parent)
@@ -165,6 +167,7 @@ class Agent:
         found = MOMENT.search(text)
         if not found:
             raise Failed(f"the answer of {tool} does not end with its moment: {text!r}")
+        self.code = found.group(2)
         return text[:found.start()], False, int(found.group(1))
 
     def call(self, tool, limit=CALL, **arguments):
@@ -426,8 +429,9 @@ def shows_the_steps(t, pc, agent):
     screen, _ = pc.wait_screen(shown_problem, 5.0)
     # Two examples by hand, so that the test does not only compare the door with itself.
     text = "\n".join(screen.text(row, 0, 127) for row in range(2, 47))
-    for pattern in (r"step 1 +moment 1 +exit 0 +run id -u", r"step 4 +moment 4 +exit 3 +run echo out; echo err >&2; exit 3",
-                    r"broke +exception \d+ .* Put back", r"back +\(before: moment \d+\) W01"):
+    for pattern in (r"step 1 +moment \d+ +exit 0 +run id -u", r"step 4 +moment \d+ +exit 3 +run echo out; echo err >&2; exit 3",
+                    r"broke +exception \d+ at 0x", r"put back +\(before: moment \d+\) the world broke",
+                    r"back +\(before: moment \d+\) W01"):
         if not re.search(pattern, text):
             raise Failed(f"the screen must show the line {pattern!r}, but rows 2 to 46 are:\n{text}")
     strip = screen.text(0, 30, 78).rstrip()
@@ -435,8 +439,8 @@ def shows_the_steps(t, pc, agent):
     step = newest.group(1) if newest else r"\d+"
     if not re.fullmatch(rf"world 0 running step {step} moment {moment} saved \d+ s ago", strip):
         raise Failed(f"the strip must show world 0 running with step {step}, moment {moment} and its age, but it shows {strip!r}")
-    if screen.text(1, 0, 31).rstrip() != "no record yet":
-        raise Failed(f"the strip must say that there is no record yet, but it says {screen.text(1, 0, 31).rstrip()!r}")
+    if (code := screen.text(1, 0, 31).rstrip()) != f"record {agent.code}":
+        raise Failed(f"the strip must show the record code {agent.code} of the last answer, but it shows {code!r}")
     t.say(f"rows 2 to {len(wanted) + 1} show the {len(wanted)} newest lines of the tool steps; the strip: {strip!r}")
     return screen
 

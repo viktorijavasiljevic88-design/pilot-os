@@ -1,12 +1,14 @@
 //! The keyboard table (scan code set 1, US layout), and what the view does
-//! with a key: G while stopped asks for GO, nothing else does anything yet.
+//! with a key: G while stopped asks the door, nothing else does anything yet.
 
 mod common;
 #[path = "../../../crates/abi/tests/dice/mod.rs"]
 mod dice;
 
+use abi::kinds::screen::{GOOK, WANTGO};
 use common::*;
 use dice::Dice;
+use rt::Put;
 use screen::keys::{Key, Keyboard};
 
 // The codes of the keys that the tests press.
@@ -287,29 +289,48 @@ fn no_random(_: &mut [u8]) {
     panic!("the view asked for random bytes");
 }
 
-/// FIRST SLICE: there is no door, so G asks for GO at once. Section 13.1
-/// wants WANTGO first, and `Do::Go` only when GOOK has come. Whoever builds
-/// that changes this test and the two after it.
+/// WANTGO (section 11): the door is to write GO into the record.
+fn want_go(stops: u32) -> Do {
+    Do::Msg(Put::new(WANTGO, 0).u32(stops).done())
+}
+
+/// "G does not open the gate by itself" (13.1): it asks the door.
 #[test]
-fn g_while_stopped_asks_for_go_with_the_stops_of_that_key() {
+fn g_while_stopped_asks_the_door_with_the_stops_of_that_key() {
     let mut view = view();
-    assert_eq!(pressed(&mut view, &[G], 0), [Do::Go(0)]);
+    assert_eq!(pressed(&mut view, &[G], 0), [want_go(0)]);
     // The key going up asks for nothing.
     assert_eq!(pressed(&mut view, &[G | UP], 0), []);
-    assert_eq!(pressed(&mut view, &[G, G | UP], 7), [Do::Go(7)]);
+    assert_eq!(pressed(&mut view, &[G, G | UP], 7), [want_go(7)]);
     assert_eq!(
         pressed(&mut view, &[G, G | UP], u32::MAX),
-        [Do::Go(u32::MAX)]
+        [want_go(u32::MAX)]
     );
     // Capital or small: it is the same key.
     assert_eq!(
         pressed(&mut view, &[LEFT_SHIFT, G, LEFT_SHIFT | UP], 3),
-        [Do::Go(3)]
+        [want_go(3)]
     );
     assert_eq!(
         pressed(&mut view, &[CAPS_LOCK, CAPS_LOCK | UP, G], 4),
-        [Do::Go(4)]
+        [want_go(4)]
     );
+}
+
+/// "Then `View::msg` gives `Do::Go`" (13.1), with the number of GOOK.
+#[test]
+fn only_a_good_gook_asks_for_go() {
+    let mut view = view();
+    let mut asks = |m: Put| {
+        let mut out = Vec::new();
+        view.msg(&m.done(), &mut out);
+        out
+    };
+    let gook = || Put::new(GOOK, 0);
+    assert_eq!(asks(gook().u32(7)), [Do::Go(7)]);
+    assert_eq!(asks(gook().u32(0)), [Do::Go(0)]);
+    assert_eq!(asks(gook()), []);
+    assert_eq!(asks(gook().u32(7).u8(0)), []);
 }
 
 #[test]
@@ -319,7 +340,7 @@ fn g_while_running_does_nothing() {
     assert_eq!(pressed(&mut view, &[G, G | UP], 0), []);
     // After the gate has closed again, G works again.
     view.gate(false);
-    assert_eq!(pressed(&mut view, &[G], 1), [Do::Go(1)]);
+    assert_eq!(pressed(&mut view, &[G], 1), [want_go(1)]);
 }
 
 #[test]
@@ -334,7 +355,7 @@ fn no_other_key_does_anything_yet() {
                 let is_g = code == G && prefix != [0xE0] && !open;
                 assert_eq!(
                     out,
-                    if is_g { vec![Do::Go(5)] } else { vec![] },
+                    if is_g { vec![want_go(5)] } else { vec![] },
                     "code {code:#04x} after {prefix:?}, gate open: {open}"
                 );
             }
@@ -369,8 +390,8 @@ fn bottom_row_names_the_keys_that_work() {
 }
 
 #[test]
-fn random_codes_ask_only_for_go_and_only_while_stopped() {
-    let mut dice = Dice::new("random_codes_ask_only_for_go_and_only_while_stopped", 5);
+fn random_codes_ask_only_the_door_and_only_while_stopped() {
+    let mut dice = Dice::new("random_codes_ask_only_the_door_and_only_while_stopped", 5);
     let mut view = view();
     // What the test knows about the keyboard: the gate, and whether the next
     // code belongs to a longer one.
@@ -402,7 +423,7 @@ fn random_codes_ask_only_for_go_and_only_while_stopped() {
             !was_extended
         };
         let want = if plain && code == G && !open {
-            vec![Do::Go(stops)]
+            vec![want_go(stops)]
         } else {
             vec![]
         };

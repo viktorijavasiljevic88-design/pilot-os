@@ -207,8 +207,13 @@ impl Pc {
                     body,
                 });
             }
+            let code = get.u64().unwrap();
+            get.raw(8 + 3).unwrap();
             get.end().unwrap();
+            assert!(all.last().is_none_or(|newest| newest.no <= code));
             if last == 1 {
+                let whole = count == 0 && !all.is_empty();
+                assert!(!whole || all.last().unwrap().no == code);
                 assert!(self.keeper.more().is_none());
                 return all;
             }

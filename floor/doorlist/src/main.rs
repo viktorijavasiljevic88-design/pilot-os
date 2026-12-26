@@ -1,4 +1,5 @@
-//! A stand-in in the place of door, for the image "world-slice" (test W00). NOT A DOOR.
+//! A stand-in in the place of door, for the images "first-light" (test T00)
+//! and "world-slice" (test W00). NOT A DOOR.
 //!
 //! The door of the agent image is floor/door. This program plays an agent
 //! with a fixed list of commands, so that W00 can watch a world without an
@@ -6,6 +7,9 @@
 //! and nothing can leave through it: it has no wire to a sender that anybody
 //! answers, and every ASK of a world gets END with "never left". What it does:
 //!
+//! - It answers the key G of the owner at once (WANTGO, GOOK, 13.1). The real
+//!   door writes GO into the record first. In an image without a world this
+//!   is all that it does.
 //! - It answers HELLO of world 0 with an empty PLACES (section 11).
 //! - It plays an agent with a fixed list of commands (`LIST`): it sends each
 //!   as a CALL of the tool `run`, waits for DONE, and says the result.
@@ -14,8 +18,8 @@
 //!   world as it is (SAVE) and later to put it back (BACK).
 //!
 //! An agent sits behind the gate, so the list starts when the gate opens for
-//! the first time, and no command starts while it is closed. Before that the
-//! door does not look at the world's wire at all.
+//! the first time, and no command starts while it is closed. Before that it
+//! does not look at the world's wire at all.
 //!
 //! What it says, for the test bench/tests/w00_world_runs.py (NAME is the
 //! first word of an entry of `LIST`):
@@ -47,10 +51,10 @@ fn main() {}
 
 #[cfg(target_os = "none")]
 mod stand_in {
-    use abi::kinds::{history, tool, world};
+    use abi::kinds::{history, screen, tool, world};
     use abi::{
-        BROKE, GATE, GATE_OPEN, LOOK, LOOK_BROKEN, LOOK_GATE, NO_LIMIT, UNTIL, W_HISTORY, W_WORLD,
-        WORLDS, WorldLook, msg,
+        BROKE, GATE, GATE_OPEN, LOOK, LOOK_BROKEN, LOOK_GATE, NO_LIMIT, UNTIL, W_HISTORY, W_SCREEN,
+        W_WORLD, WORLDS, WorldLook, msg,
     };
     use alloc::format;
     use alloc::string::String;
@@ -130,6 +134,13 @@ mod stand_in {
     }
 
     pub fn main() -> ! {
+        if rt::info().world_pages[0] == 0 {
+            rt::say("STAND-IN, not the real door: it only answers the key G, for test T00.");
+            loop {
+                rt::wait(msg(W_SCREEN), NO_LIMIT);
+                answer_g(&mut Vec::new());
+            }
+        }
         rt::say("STAND-IN, not the real door: it plays an agent with a fixed list, for test W00.");
         rt::say(
             "Nothing can leave through it. When the gate opens it runs a fixed list of commands in world 0.",
@@ -147,7 +158,8 @@ mod stand_in {
             buffer: Vec::new(),
         };
         while !gate().0 {
-            rt::wait(GATE, NO_LIMIT);
+            rt::wait(GATE | msg(W_SCREEN), NO_LIMIT);
+            answer_g(&mut door.buffer);
         }
         let all = LIST
             .iter()
@@ -186,21 +198,37 @@ mod stand_in {
         (look.state == GATE_OPEN, look.vector)
     }
 
+    /// "The door gives this number back in GOOK" (13.1). Here nothing is recorded.
+    fn answer_g(buffer: &mut Vec<u8>) {
+        while rt::recv(W_SCREEN, buffer).is_ok() {
+            if let Some((screen::WANTGO, _, mut get)) = Get::open(buffer)
+                && let Some(stops) = get.u32()
+            {
+                let gook = Put::new(screen::GOOK, 0).u32(stops).done();
+                let _ = rt::send(W_SCREEN, &gook);
+            }
+        }
+    }
+
     impl Door {
         // --- the wires ------------------------------------------------------
 
         /// Sleeps until something happens or the time `until` has come, and takes all of it.
         fn look(&mut self, until: u64) {
-            let mask = msg(W_WORLD) | msg(W_HISTORY) | BROKE | GATE | UNTIL;
+            let mask = msg(W_SCREEN) | msg(W_WORLD) | msg(W_HISTORY) | BROKE | GATE | UNTIL;
             let news = rt::wait(mask, until);
             let mut buffer = core::mem::take(&mut self.buffer);
+            answer_g(&mut buffer);
             while rt::recv(W_WORLD, &mut buffer).is_ok() {
                 if self.world_says(&buffer).is_none() {
                     self.dropped += 1; // section 11: dropped and counted
                 }
             }
             while rt::recv(W_HISTORY, &mut buffer).is_ok() {
-                self.from_history = Some(buffer.clone());
+                // What history says unasked has the id 0: it saves by its own timer.
+                if Get::open(&buffer).is_some_and(|(_, id, _)| id != 0) {
+                    self.from_history = Some(buffer.clone());
+                }
             }
             self.buffer = buffer;
             if news & BROKE != 0 {

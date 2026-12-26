@@ -57,11 +57,6 @@ pub(super) struct Known {
 }
 
 impl Door {
-    /// Every record once, from number 1 on, at the start.
-    pub fn replay(&mut self, r: &Rec) {
-        self.learn(r);
-    }
-
     /// A body that does not fit its kind changes nothing: its sum was right,
     /// so somebody has made this disk by hand.
     pub(super) fn learn(&mut self, r: &Rec) {
@@ -110,7 +105,13 @@ impl Door {
                 // With a DONE it is in the group of its moment. Of tool 0 only the number is known.
                 let ended = exit > rec::EXIT_NO_ANSWER && tool != 0;
                 known.breaks = if ended { 0 } else { known.breaks };
-                let what = describe(tool, args).map_or(Vec::new(), |(what, _)| what);
+                let what = match describe(tool, args) {
+                    Some((what, _)) => what,
+                    None if tool == 0 => {
+                        Vec::from("not known: the PC went off while this step ran")
+                    }
+                    None => Vec::new(),
+                };
                 let moment = ended.then_some(known.moment);
                 known.ends(number, moment, &tell::how(tool, exit), what);
             }

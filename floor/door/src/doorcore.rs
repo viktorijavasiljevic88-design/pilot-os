@@ -234,8 +234,8 @@ pub struct Door {
     stops: u32,
     /// GO is in the record or on its way there, and no STOP after it.
     went: bool,
-    /// The LOG with GO that history has not answered yet.
-    going: Option<u32>,
+    /// The LOG with GO that history has not answered yet, and the `stops` of its WANTGO.
+    going: Option<(u32, u32)>,
     /// `older` of the last BOOT (9.5), and `full` as history has said it last (9.6).
     older: u8,
     full: [u8; 3],
@@ -280,6 +280,27 @@ impl Door {
             shows: None,
             dropped: 0,
         }
+    }
+
+    /// One RECORDS at the start; together they hold every record once, from
+    /// number 1 on. True: it was the last one. None: it is something else.
+    pub fn replay(&mut self, m: &[u8]) -> Option<bool> {
+        let (history::RECORDS, 0, mut get) = Get::open(m)? else {
+            return None;
+        };
+        let (last, count) = (get.u8()? != 0, get.u16()?);
+        let one = |_| {
+            Some(Rec {
+                no: get.u64()?,
+                time: get.u64()?,
+                kind: get.u16()?,
+                body: get.str(MSG_MAX)?.to_vec(),
+            })
+        };
+        let records = (0..count).map(one).collect::<Option<Vec<_>>>()?;
+        self.end(get)?;
+        records.iter().for_each(|record| self.learn(record));
+        Some(last)
     }
 
     /// Once, after the last `replay`: how often this PC has started, and the
@@ -722,8 +743,8 @@ impl Door {
                 self.end(get)?;
                 // GO is on the disk, and nobody has pressed F12 since: now the
                 // screen may open the gate. The kernel looks once more.
-                if self.going.take_if(|going| *going == id).is_some() {
-                    self.to.send(W_SCREEN, Put::new(screen::GOOK, 0));
+                if let Some((_, stops)) = self.going.take_if(|going| going.0 == id) {
+                    self.to.send(W_SCREEN, Put::new(screen::GOOK, 0).u32(stops));
                 }
             }
             history::SAVED => {
@@ -769,7 +790,7 @@ impl Door {
                 let text = one_line(get.str(MSG_MAX)?);
                 get.end()?;
                 let asks = |world: &World| world.asked.as_ref().is_some_and(|asked| asked.0 == id);
-                if id == 0 || self.going.take_if(|going| *going == id).is_some() {
+                if id == 0 || self.going.take_if(|going| going.0 == id).is_some() {
                     // Without a GO in the record the gate never opens again.
                     self.lost = Some(text);
                 } else if let Some(w) = self.worlds.iter().position(asks) {
@@ -782,7 +803,7 @@ impl Door {
         Some(())
     }
 
-    /// The end of LOGGED, SAVED and BACKED: the record code, and how full the record is.
+    /// The end of LOGGED, SAVED, BACKED and RECORDS: the record code, and how full the record is.
     fn end(&mut self, mut get: Get) -> Option<()> {
         let code = (get.u64()?, get.raw(8)?.try_into().ok()?);
         let full = get.raw(3)?.try_into().ok()?;
@@ -959,9 +980,11 @@ impl Door {
                 self.page.clear();
             }
             screen::WANTGO => {
+                let stops = get.u32()?;
                 get.end()?;
-                if !self.open && self.going.is_none() {
-                    self.going = Some(self.log(WHO_FLOOR, rec::GO, Vec::new()));
+                // A G from before the last F12 counts no more.
+                if !self.open && self.going.is_none() && stops == self.stops {
+                    self.going = Some((self.log(WHO_FLOOR, rec::GO, Vec::new()), stops));
                 }
             }
             _ => return None,

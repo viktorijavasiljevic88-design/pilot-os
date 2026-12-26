@@ -1,21 +1,24 @@
 """W00 "a world runs": BusyBox, unchanged, in world 0 on our own kernel.
 
-The image out/world-slice/ holds the kernel, the screen, world 0 (the world
-kernel worldsys and the files of seed/busybox) and two stand-ins: one for
-history, without disk and record, and one for the door, which plays an agent
-with a fixed list of commands. floor/doorlist/src/main.rs has that list and
-says what the lines of the door look like. One numbered check for each point:
+The image out/world-slice/ holds the kernel, the screen, history, world 0
+(the world kernel worldsys and the files of seed/busybox) and a stand-in for
+the door, which plays an agent with a fixed list of commands.
+floor/doorlist/src/main.rs has that list and says what the lines of the door
+look like. One numbered check for each point:
 
-    1  The image starts, the strip shows STOPPED, the stand-ins say what they
-       are, and for 3 s nothing from the world appears on COM1.
+    1  The image starts, the strip shows STOPPED, the stand-in says what it
+       is, history has loaded world 0 from the disk, and for 3 s nothing from
+       the world appears on COM1.
     2  After the key G: "echo hello" gives exit 0 and hello; "uname -r" gives
        6.6.0-pilot.
     3  The shell test of appendix B gives exit 0 and exactly its 111 bytes.
     4  "sleep 1" takes at least 1.0 s; 200 forks in a row work and no process
        is left over.
     5  F12 while a shell loop counts: at most one more line, none later than
-       1 s after the key and none in the 3 s after that. In these 3 s not one
-       byte of world memory changes, and the clock in the bottom row goes on.
+       1 s after the key and none in the 3 s after that. In these 3 s world
+       memory stands still. The one exception: history may save the world once
+       more, and then the registers of the program that was running go into
+       their frame, at most two pages. The clock in the bottom row goes on.
        After G the loop goes on where it was and ends well.
     6  A moment is taken while a loop counts, the loop runs on, the world is
        put back, and the loop goes on from the count of the moment.
@@ -56,13 +59,15 @@ SHELL_TEST_SHA256 = "3482ae9b7bffff5dadec67e50e9352f5c555d83cbf4e8616da3b9210fec
 # Time limits, in seconds. The strip, the clock and the start come from T00.
 QUIET = 3.0             # checks 1 and 5: so long nothing may come from the world
 STOP_LIMIT = 1.0        # check 5: from the key F12 until the world stands still
+LOOK_EVERY = 0.5        # check 5: so often it looks at world memory while the gate is closed
+FRAME_PAGES = 2         # a frame (contract, section 7) is shorter than a page, but it may lie across two
 COMMAND_LIMIT = 30.0    # so long one command may take; they take less than 2 s
 COUNT_LIMIT = 20.0      # so long a count may take to get where it must be
 
-# The first lines of the two stand-ins, which come without any world.
+# The first lines of the stand-in for the door, which come without any world.
 OWN_WORDS = pilot.said("door", r"(STAND-IN, not the real door.*|Nothing can leave through it.*)")
 FROM_WORLD = re.compile(r"^door: ")
-MOMENT_0 = pilot.said("history", r"world 0: put in its first moment, (\d+) of (\d+) pages.*")
+MOMENT_0 = pilot.said("history", r"world 0: it is at moment 0")
 
 
 class Door:
@@ -152,16 +157,15 @@ def starts_stopped(t, pc, x):
     screen = t00.start(t, pc, x, starts=1)
     if "world 0" not in pc.mem_lines():
         raise Failed("the kernel names no memory for world 0")
-    for program in ("history", "door"):
-        has_said(pc, pilot.said(program, "STAND-IN, not the real .*"), 5.0, f"that the {program} of this image is a stand-in")
-    found = has_said(pc, MOMENT_0, 5.0, "that history has put in the first moment of world 0")
+    has_said(pc, pilot.said("door", "STAND-IN, not the real .*"), 5.0, "that the door of this image is a stand-in")
+    has_said(pc, MOMENT_0, 10.0, "that history has loaded the first moment of world 0")
     before, began = t00.clock_of(pc.screenshot(), x), time.monotonic()
     pc.sleep(QUIET)
     said = [line for line in pc.com1.since(0, FROM_WORLD) if not OWN_WORDS.search(line.text)]
     if said:
         raise Failed(f'{len(said)} lines came from the world although the gate was never opened. The first: "{said[0].text}"')
     t00.clock_must_move(before, pc.screenshot(), x, time.monotonic() - began)
-    t.say(f"world 0 begins with {found.group(1)} of {found.group(2)} pages; nothing came from it in {QUIET:g} s")
+    t.say(f"world 0 was loaded from the disk; nothing came from it in {QUIET:g} s")
     return screen
 
 
@@ -222,22 +226,27 @@ def stops_and_goes_on(t, pc, x, door):
     pc.sleep(max(0.0, pressed + STOP_LIMIT - time.monotonic()))
     memory_at, memory_len = pc.mem_lines()["world 0"]
     began = time.monotonic()
-    memory = pc.memory(memory_at, memory_len)
-    pc.sleep(max(0.0, began + QUIET - time.monotonic()))
+    memory, changes = pc.memory(memory_at, memory_len), []
+    while time.monotonic() < began + QUIET:
+        pc.sleep(LOOK_EVERY)
+        before_it, memory = memory, pc.memory(memory_at, memory_len)
+        if changed := pages_that_differ(before_it, memory):
+            changes.append(changed)
     after_key = [line for line in pc.com1.since(key_mark, FROM_WORLD) if line.after >= pc.key_sent]
     late = [line for line in after_key if line.after > pressed + STOP_LIMIT]
     if late or len(after_key) > 1:
         first = (late or after_key[1:])[0]
         raise Failed(f'{len(after_key)} lines came from the world after F12, {len(late)} of them later than {STOP_LIMIT:g} s after it. '
                      f'For example "{first.text}", at least {first.after - pc.key_sent:.2f} s after the key. The gate did not stop the world')
-    changed = pages_that_differ(memory, pc.memory(memory_at, memory_len))
-    if changed:
-        raise Failed(f"{len(changed)} pages of world memory changed while the gate was closed, for example page {changed[0]}. The world was still running")
+    if len(changes) > 1 or any(len(changed) > FRAME_PAGES for changed in changes):
+        raise Failed(f"world memory changed {len(changes)} times in {QUIET:g} s while the gate was closed, by {[len(pages) for pages in changes]} pages, "
+                     f"for example page {changes[0][0]}. The world was still running")
     last = pc.screenshot()
     if problem := t00.strip_problem(last, x, "STOPPED", 1):
         raise Failed(f"the strip does not show STOPPED any more: {problem}")
     clock_after = t00.clock_must_move(clock, last, x, time.monotonic() - pressed)
-    t.say(f"no byte of its {memory_len >> 20} MB changed in {time.monotonic() - began:.1f} s; the clock went from {clock} to {clock_after}")
+    saved = f"but for page {', '.join(map(str, changes[0]))}, when history saved it, " if changes else ""
+    t.say(f"its {memory_len >> 20} MB {saved}stood still for {time.monotonic() - began:.1f} s; the clock went from {clock} to {clock_after}")
 
     # The door asked once more before or after the key. That question waits
     # on the wire, and the world answers it first when it runs again.

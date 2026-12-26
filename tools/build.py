@@ -20,23 +20,24 @@
     python3 tools/build.py world-slice [--bad NAME]
         The image out/world-slice/ in which world 0 (64 MB) runs: the world
         kernel (world/build.py makes it) with the files of seed/busybox, the
-        screen, the stand-in for history, and a door that plays an agent with
+        screen, history, and a stand-in for the door that plays an agent with
         a fixed list of commands. Needs the files that "python3 seed/fetch.py"
-        fetches.
+        fetches. The disk is the one of images/disk.json.
 
     python3 tools/build.py agent-slice [--bad NAME]
         The image out/agent-slice/: the same world, and an MCP client on this
-        computer can work in it as root, through COM2 (bench/bridge.py). The
-        door and history are still stand-ins: no rules, no way out, no disk.
+        computer can work in it as root, through COM2 (bench/bridge.py). What
+        it did is on the disk and is there after the next start. The door has
+        no rules and no places yet, so nothing can leave.
 
     python3 tools/build.py devtest NAME screen=hello port=ticker [--world FILE]
         An image for the kernel's own tests (kernel/devtests): the real boot
         program and kernel, but with small test programs from
         kernel/testprogs in the named places of BootInfo.programs (screen,
         history, door, sender, net, port). The result goes to out/devtest-NAME/.
-        With --world, the stand-in for history is in it too, and world 0
-        begins with FILE as its world kernel and with no other files. With a
-        test program in the place of history, world 0 is there and Empty.
+        With --world, history is in it too, and world 0 begins with FILE as
+        its world kernel and with no other files. With a test program in the
+        place of history, world 0 is there and Empty.
 
     python3 tools/build.py selftest
         Checks the checks of this tool. Needs no cargo and takes a second.
@@ -46,12 +47,12 @@
       --target-dir DIR   where cargo keeps its files (default: CARGO_TARGET_DIR, else target/)
 
 The steps of a build, in this order:
-    0. first moment     only for an image with a world: the world kernel and the seed become one
-                        file (tools/firstmoment), which the stand-in for history carries inside
+    0. world kernel     only for an image with a world (world/build.py)
     1. floor programs   target x86_64-unknown-none, linked at 0x400000
     2. kernel           target x86_64-unknown-none, linked at 0xFFFFFFFF80000000
     3. boot program     target x86_64-unknown-uefi; step 1 and 2 go inside it
-    4. disk image       GPT; partition 1 FAT32 with \\EFI\\BOOT\\BOOTX64.EFI; partition 2 for history
+    4. disk image       the image tool (tools/image): partition 1 with \\EFI\\BOOT\\BOOTX64.EFI,
+                        partition 2 for history, with the first moment of each world
 """
 
 import argparse
@@ -63,8 +64,6 @@ import shutil
 import struct
 import subprocess
 import sys
-import uuid
-import zlib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -127,17 +126,19 @@ GROUPS = {
 PROGRAM_FILES = ["screen", "history", "door", "sender", "net", "port"]
 
 # Which crate of floor/ is in which place of an image. first-light is the
-# slice without worlds; `tick` stands in the place of port and only counts.
-# In world-slice, `doorlist` stands in the place of door and plays an agent
-# with a fixed list of commands. In agent-slice an agent connects from outside.
+# slice without worlds; `tick` stands in the place of port and only counts,
+# and `doorlist` in the place of door answers the key G. In world-slice
+# `doorlist` also plays an agent with a fixed list of commands. In agent-slice
+# an agent connects from outside.
 IMAGES = {
-    "first-light": {"screen": "screen", "port": "tick"},
+    "first-light": {"screen": "screen", "door": "doorlist", "port": "tick"},
     "world-slice": {"screen": "screen", "history": "history", "door": "doorlist"},
     "agent-slice": {"screen": "screen", "history": "history", "door": "door", "port": "port"},
 }
 
-# World 0 of an image with a world: 64 MB (section 15.2). World 1 is absent.
-WORLD_PAGES = [64 * 256, 0]
+# The disk of an image with the real world kernel: a file for the image tool
+# (section 15.2). The other images get theirs from `test_disk`.
+DISKS = {"world-slice": "images/disk.json", "agent-slice": "images/disk.json"}
 SEED = ROOT / "seed" / "busybox"
 
 # The four shared crates. "check" compiles them for the bare target by name,
@@ -357,35 +358,21 @@ def keep(source, to):
     return data
 
 
-def build_first_moment(target_dir, out, world_kernel, seed):
-    """Step 0: the first moment of world 0 as one file. Returns its path."""
-    tool = cargo_build(target_dir / "host", None, ["firstmoment"], None) / "firstmoment"
-    done = subprocess.run([str(tool), str(world_kernel), str(seed), str(WORLD_PAGES[0]), "0", str(out)])
-    if done.returncode != 0:
-        die("the first moment of world 0 could not be made")
-    return out
-
-
-def build_boot_file(target_dir, parts_dir, bad, programs, also_shared=False, tests=None, moment0=None):
+def build_boot_file(target_dir, parts_dir, bad, programs, also_shared=False, tests=None):
     """Builds everything up to the boot program. Returns the path of the .efi file.
 
     `programs` says which crate of floor/ goes into which place of the
     image: {"screen": "screen"}. For an image of the kernel's own tests,
-    `tests` does the same for test programs: {"screen": "hello"}. `moment0`
-    is the first moment of world 0.
+    `tests` does the same for test programs: {"screen": "hello"}.
     """
     tests = tests or {}
     crates = sorted(set(programs.values()))
     bad.must_be_part_of(crates + ["kernel", "boot"])
     parts_dir.mkdir(parents=True, exist_ok=True)
-    if moment0 is None:
-        moment0 = parts_dir / "no-moment"
-        keep(None, moment0)
     # Step 1: floor programs, and the test programs that stand in for floor programs.
     files = {}
     if programs:
-        floor = cargo_build(target_dir / "floor", BARE, (SHARED if also_shared else []) + crates, bad, bare_flags("floor"),
-                            env={"PILOT_MOMENT0": str(moment0)})
+        floor = cargo_build(target_dir / "floor", BARE, (SHARED if also_shared else []) + crates, bad, bare_flags("floor"))
         files.update({place: floor / crate for place, crate in programs.items()})
     if tests:
         built = cargo_build(target_dir / "testprogs", BARE, sorted(set(tests.values())), None,
@@ -426,91 +413,21 @@ def build_boot_file(target_dir, parts_dir, bad, programs, also_shared=False, tes
 # Step 4: the disk image
 # ---------------------------------------------------------------------------
 
-SECTOR = 512
-ESP_TYPE = "c12a7328-f81f-11d2-ba4b-00a0c93ec93b"    # what UEFI starts from
-PILOT_TYPE = "50494c4f-5448-4953-544f-525900000001"  # history's partition (section 9)
-ESP_MIB = 64                                          # section 9: partition 1 is FAT32, 64 MB
 OVMF_VARS = "/usr/share/OVMF/OVMF_VARS_4M.fd"         # section 15.3
 
 
-def gpt(sectors, partitions, disk_id):
-    """A partition table (GPT) for a disk of `sectors` sectors.
+def make_disk(target_dir, out, config, boot_file, worldsys=None):
+    """Writes out/disk.img, and out/BOOTX64.EFI: the boot file with the world sizes in it.
 
-    `partitions` is a list of (type, id, first sector, last sector, name).
-    Returns the bytes for the start of the disk (34 sectors) and for its end
-    (33 sectors): the table is kept twice.
+    `config` is a file like those in images/ (contract, section 15.2). Its
+    paths count from the root of the repository.
     """
-    entries = b""
-    for kind, ident, first, last, name in partitions:
-        entries += uuid.UUID(kind).bytes_le + uuid.UUID(ident).bytes_le
-        entries += struct.pack("<QQQ", first, last, 0) + name.encode("utf-16-le").ljust(72, b"\0")
-    entries = entries.ljust(128 * 128, b"\0")
-
-    def head(here, other, entries_at):
-        fields = (b"EFI PART", 0x10000, 92, 0, 0, here, other, 34, sectors - 34, uuid.UUID(disk_id).bytes_le, entries_at, 128, 128, zlib.crc32(entries))
-        raw = struct.pack("<8sIIIIQQQQ16sQIII", *fields)
-        raw = raw[:16] + struct.pack("<I", zlib.crc32(raw)) + raw[20:]
-        return raw.ljust(SECTOR, b"\0")
-
-    # Sector 0 says to old tools: this whole disk is taken.
-    guard = bytearray(SECTOR)
-    guard[446:462] = struct.pack("<B3sB3sII", 0, b"\x00\x02\x00", 0xEE, b"\xff\xff\xff", 1, min(sectors - 1, 0xFFFFFFFF))
-    guard[510:512] = b"\x55\xaa"
-    return bytes(guard) + head(1, sectors - 1, 2) + entries, entries + head(sectors - 1, 1, sectors - 33)
-
-
-def gpt_problems(disk):
-    """What is wrong with the partition table at the start of a disk image. Used by the selftest."""
-    head = disk[SECTOR:SECTOR + 92]
-    if head[:8] != b"EFI PART":
-        return ["no GPT"]
-    problems = []
-    if zlib.crc32(head[:16] + b"\0\0\0\0" + head[20:]) != struct.unpack_from("<I", head, 16)[0]:
-        problems.append("the sum of the head is wrong")
-    if zlib.crc32(disk[2 * SECTOR:34 * SECTOR]) != struct.unpack_from("<I", head, 88)[0]:
-        problems.append("the sum of the entries is wrong")
-    return problems
-
-
-def run_tool(command):
-    # A fixed date and time zone, so that the same files give the same image.
-    environment = dict(os.environ, SOURCE_DATE_EPOCH="1767225600", TZ="UTC", MTOOLS_SKIP_CHECK="1")
-    try:
-        done = subprocess.run(command, env=environment, capture_output=True, text=True)
-    except FileNotFoundError:
-        die(f"{command[0]} is not installed (it is part of mtools)")
-    if done.returncode != 0:
-        die(f"{' '.join(command)} failed:\n{done.stdout}{done.stderr}")
-
-
-def make_disk(image, boot_file, history_mib):
-    """Writes the disk image: GPT, partition 1 with the boot program, partition 2 empty."""
-    first = MIB // SECTOR                                 # partition 1 starts at 1 MB
-    middle = first + ESP_MIB * MIB // SECTOR              # partition 2 starts here
-    sectors = middle + history_mib * MIB // SECTOR + MIB // SECTOR   # and 1 MB is left free at the end
-    name = image.parent.name
-    partitions = [
-        (ESP_TYPE, str(uuid.uuid5(uuid.NAMESPACE_DNS, f"boot.{name}.pilot-os")), first, middle - 1, "Pilot OS boot"),
-        (PILOT_TYPE, str(uuid.uuid5(uuid.NAMESPACE_DNS, f"history.{name}.pilot-os")), middle, sectors - first - 1, "Pilot OS history"),
-    ]
-    start, end = gpt(sectors, partitions, str(uuid.uuid5(uuid.NAMESPACE_DNS, f"disk.{name}.pilot-os")))
-
-    image.parent.mkdir(parents=True, exist_ok=True)
-    with open(image, "wb") as disk:
-        disk.truncate(sectors * SECTOR)                   # all zero; takes no room until written
-        disk.write(start)
-        disk.seek((sectors - 33) * SECTOR)
-        disk.write(end)
-
-    # Partition 1: FAT32 with one file. One sector per cluster, because FAT32
-    # needs at least 65,525 clusters and 64 MB has only 131,072 sectors.
-    inside = f"{image}@@{first * SECTOR}"
-    run_tool(["mformat", "-i", inside, "-F", "-c", "1", "-T", str(ESP_MIB * MIB // SECTOR), "-h", "255", "-s", "63",
-              "-H", str(first), "-N", "50494C4F", "-v", "PILOT", "::"])
-    run_tool(["mmd", "-i", inside, "::/EFI", "::/EFI/BOOT"])
-    run_tool(["mcopy", "-i", inside, str(boot_file), "::/EFI/BOOT/BOOTX64.EFI"])
-    # Partition 2 stays empty for now. The image tool will write history's format into it.
-    return sectors * SECTOR
+    tool = cargo_build(target_dir / "host", None, ["image"], None) / "image"
+    command = [str(tool), str(config), "--boot", str(boot_file), "--out", str(out)]
+    if worldsys:
+        command += ["--worldsys", str(worldsys)]
+    if subprocess.run(command, cwd=ROOT).returncode != 0:
+        die("the image tool could not make the disk")
 
 
 # ---------------------------------------------------------------------------
@@ -520,15 +437,6 @@ def make_disk(image, boot_file, history_mib):
 def target_dir_of(args):
     chosen = args.target_dir or os.environ.get("CARGO_TARGET_DIR") or str(ROOT / "target")
     return Path(chosen).resolve()
-
-
-def put_world_sizes(boot, pages):
-    """Writes the sizes of the worlds into the finished boot file, behind its mark (section 15.2; boot/src/start.rs)."""
-    mark = b"PILOT WORLD SIZE"
-    if boot.count(mark) != 1:
-        die(f"the boot file has {boot.count(mark)} places for the world sizes, not one")
-    at = boot.index(mark) + len(mark)
-    return boot[:at] + struct.pack(f"<{len(pages)}I", *pages) + boot[at + 4 * len(pages):]
 
 
 def command_check(args):
@@ -585,7 +493,6 @@ def build_image(args, name, programs, tests=None, world_kernel=None):
         die(f"{OVMF_VARS} is missing (it comes with the package ovmf)")
     target_dir, parts = target_dir_of(args), out / "parts"
     parts.mkdir(parents=True, exist_ok=True)
-    moment0 = None
     if world_kernel == "worldsys":
         folder = out / "world"
         command = [sys.executable, str(ROOT / "world" / "build.py"), "--only-worldsys", "--out", str(folder.relative_to(ROOT)),
@@ -595,19 +502,28 @@ def build_image(args, name, programs, tests=None, world_kernel=None):
             folder = folder.with_name(f"world-{bad.name}")          # world/build.py puts a broken file there
         if subprocess.run(command).returncode != 0:
             die("world/build.py could not build the world kernel")
-        moment0 = build_first_moment(target_dir, parts / "moment0", folder / "worldsys", SEED)
-    elif world_kernel:
+        world_kernel, config = folder / "worldsys", ROOT / DISKS[name]
+    else:
+        config = parts / "disk.json"
+        config.write_text(json.dumps(test_disk(parts, world_kernel, tests or {}), indent=1) + "\n")
+    boot_file = build_boot_file(target_dir, parts, bad, programs, tests=tests)
+    make_disk(target_dir, out, config, boot_file, world_kernel)
+    shutil.copyfile(OVMF_VARS, out / "vars.fd")
+    shown, size = out.relative_to(ROOT), (out / "disk.img").stat().st_size
+    say(f"built {shown}/disk.img ({size // MIB} MB) and {shown}/vars.fd" + (f" with {bad.name} in {', '.join(sorted(bad.used_in))}" if bad.name else ""))
+
+
+def test_disk(parts, world_kernel, tests):
+    """The disk of an image that has no file in images/: without a world, or with a small one for a test."""
+    if not world_kernel and "history" not in tests:
+        return {"disk_mb": 96, "record_mb": 16, "worlds": [], "places": []}
+    # A test program in the place of history puts world 0 in by itself.
+    files = None
+    if world_kernel:
         no_files = parts / "no-files"
         no_files.mkdir(exist_ok=True)
-        moment0 = build_first_moment(target_dir, parts / "moment0", world_kernel, no_files)
-    boot_file = build_boot_file(target_dir, parts, bad, programs, tests=tests, moment0=moment0)
-    has_world = world_kernel or "history" in (tests or {})
-    (out / "BOOTX64.EFI").write_bytes(put_world_sizes(boot_file.read_bytes(), WORLD_PAGES if has_world else [0, 0]))
-    # History's partition is small here: nothing uses it before the image tool exists.
-    size = make_disk(out / "disk.img", out / "BOOTX64.EFI", history_mib=16)
-    shutil.copyfile(OVMF_VARS, out / "vars.fd")
-    shown = out.relative_to(ROOT)
-    say(f"built {shown}/disk.img ({size // MIB} MB) and {shown}/vars.fd" + (f" with {bad.name} in {', '.join(sorted(bad.used_in))}" if bad.name else ""))
+        files = str(no_files)
+    return {"disk_mb": 512, "record_mb": 16, "worlds": [{"name": "test", "mb": 64, "files": files}], "places": []}
 
 
 def command_selftest(args):
@@ -633,29 +549,12 @@ def command_selftest(args):
         if (expected is None) != (not problems) or (expected and not any(expected in p for p in problems)):
             die(f"selftest: {what}: expected {expected or 'no problem'}, got {problems or 'no problem'}")
 
-    sectors = 8 * MIB // SECTOR
-    start, end = gpt(sectors, [(ESP_TYPE, str(uuid.UUID(int=1)), 2048, 4095, "a"), (PILOT_TYPE, str(uuid.UUID(int=2)), 4096, 8191, "b")], str(uuid.UUID(int=3)))
-    if len(start) != 34 * SECTOR or len(end) != 33 * SECTOR or gpt_problems(start):
-        die(f"selftest: a fresh partition table is not accepted: {gpt_problems(start)}")
-    # Section 9 gives the type of partition 2 as text. On the disk its first three groups are turned round.
-    if start[2 * SECTOR + 128:][:16] != bytes.fromhex("4f4c4950" "4854" "5349" "544f" "525900000001"):
-        die("selftest: the type of partition 2 is not the one of section 9")
-    if struct.unpack_from("<QQ", start, 2 * SECTOR + 128 + 32) != (4096, 8191):
-        die("selftest: partition 2 is not where it was put")
-    for at in (SECTOR + 40, 2 * SECTOR + 5):  # one changed byte in the head, one in the entries
-        changed = bytearray(start)
-        changed[at] ^= 1
-        if not gpt_problems(bytes(changed)):
-            die(f"selftest: a partition table with a changed byte at {at} was accepted")
-
     for name in ("", "bad_", "strip", "bad_Strip", "bad_x;y", "bad_x --ship"):
         if BAD_NAME.fullmatch(name):
             die(f"selftest: {name!r} was taken as the name of a broken build")
     if not BAD_NAME.fullmatch("bad_strip"):
         die("selftest: bad_strip was not taken as the name of a broken build")
-    if put_world_sizes(b"abPILOT WORLD SIZE" + bytes(8) + b"yz", [16384, 1]) != b"abPILOT WORLD SIZE\0\x40\0\0\1\0\0\0yz":
-        die("selftest: the world sizes do not go where they belong")
-    say(f"selftest passed: {len(cases)} program files, the partition table, the names of broken builds")
+    say(f"selftest passed: {len(cases)} program files, the names of broken builds")
 
 
 def main():

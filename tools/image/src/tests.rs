@@ -287,8 +287,12 @@ fn wrong_files_are_refused_with_a_sentence() {
         ),
         (r#"{"disk_mb": 1.5, "record_mb": 1}"#, "not 1.5"),
         (
-            r#"{"disk_mb": 9, "record_mb": 1, "worlds": []}"#,
-            "a list of 1 to 2 worlds, not 0",
+            r#"{"disk_mb": 9, "record_mb": 1}"#,
+            "\"worlds\" is missing. It must be a list of 0 to 2 worlds",
+        ),
+        (
+            r#"{"disk_mb": 9, "record_mb": 1, "worlds": [1, 2, 3]}"#,
+            "a list of 0 to 2 worlds, not [1,2,3]",
         ),
         (
             r#"{"disk_mb": 9, "record_mb": 1, "worlds": [{"name": "w", "files": "x"}]}"#,
@@ -394,15 +398,19 @@ fn the_partition_table_is_whole() {
     }
 }
 
-/// Makes a small disk. Gives the folder with everything in it and the text of the tool.
-fn small_disk(folder: &Folder) -> String {
-    folder.put("seed/bin/tool", &[0x55; 9_000]);
-    folder.put("seed/etc/empty", b"");
+fn boot_file(folder: &Folder) -> PathBuf {
     let mut boot = b"MZ, a boot file".to_vec();
     boot.extend(b"PILOT WORLD SIZE");
     boot.extend([0xFF; 8]);
     boot.extend(b"the rest");
-    let boot = folder.put("boot.efi", &boot);
+    folder.put("boot.efi", &boot)
+}
+
+/// Makes a small disk. Gives the folder with everything in it and the text of the tool.
+fn small_disk(folder: &Folder) -> String {
+    folder.put("seed/bin/tool", &[0x55; 9_000]);
+    folder.put("seed/etc/empty", b"");
+    let boot = boot_file(folder);
     let worldsys = folder.put(
         "worldsys",
         &test_elf(&[0x90; 5_000], 8_000, &[("start", 0x4010_0000, 16)]),
@@ -415,7 +423,34 @@ fn small_disk(folder: &Folder) -> String {
     );
     let config = read(text.as_bytes(), &keys(folder)).unwrap();
     make::check_room(&config).unwrap();
-    make::make(&config, &boot, &worldsys, &folder.0.join("out")).unwrap()
+    make::make(&config, &boot, Some(&worldsys), &folder.0.join("out")).unwrap()
+}
+
+/// For tests of the floor and the kernel: no world, or one that is Empty.
+#[test]
+fn a_disk_without_a_moment() {
+    let folder = Folder::new("none");
+    let (boot, out) = (boot_file(&folder), folder.0.join("out"));
+    let config = |disk: u64, worlds: &str| {
+        let text = format!(r#"{{"disk_mb": {disk}, "record_mb": 1, "worlds": [{worlds}]}}"#);
+        read(text.as_bytes(), Path::new("keys")).unwrap()
+    };
+    let sizes = || fs::read(folder.0.join("out/BOOTX64.EFI")).unwrap();
+    let empty = config(110, r#"{"name": "w", "mb": 4, "files": null}"#);
+    let text = make::make(&empty, &boot, None, &out).unwrap();
+    assert!(text.contains("\"w\": 4 MB, nothing of it is on the disk"));
+    assert!(sizes().ends_with(b"PILOT WORLD SIZE\0\x04\0\0\0\0\0\0the rest"));
+
+    assert!(make::check_room(&config(67, "")).is_err());
+    let config = config(68, "");
+    make::check_room(&config).unwrap();
+    make::make(&config, &boot, None, &out).unwrap();
+    let seen = look::look(&folder.0.join("out/disk.img"), true).unwrap();
+    assert!(
+        seen.contains("FORMAT") && !seen.contains("MOMENT"),
+        "{seen}"
+    );
+    assert!(sizes().ends_with(b"PILOT WORLD SIZE\0\0\0\0\0\0\0\0the rest"));
 }
 
 #[test]
