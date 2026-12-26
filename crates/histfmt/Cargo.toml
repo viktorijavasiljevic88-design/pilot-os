@@ -1,0 +1,29 @@
+[package]
+name = "histfmt"
+description = "The disk of Pilot OS: its format, saving a world, going back, the record (contract sections 9 and 14.2)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+# No kernel call and no memory of its own beyond `alloc`: history, the image
+# tool and floorsim use the same code.
+[dependencies]
+abi = { workspace = true }
+checks = { workspace = true }
+sha2 = { workspace = true }
+
+# Broken builds (contract 15.8). Each feature removes exactly one protection,
+# so that its test can be seen to fail. tools/floorsim/broken.py builds every
+# one of them and shows that the simulation finds a fault.
+[features]
+bad_flush1 = []       # no flush between the pages and the record (T10)
+bad_flush2 = []       # no flush before a record is confirmed (T10)
+bad_early_free = []   # the blocks of dropped moments are used before THIN is on disk (T10)
+bad_sum = []          # the sums of pages are not compared (T09)
+bad_middle = []       # every bad record block counts as the end of the record (T09)
+bad_starts = []       # the start counters are not compared (T09)
+bad_newer = []        # records of an unknown kind are skipped (T09)
+bad_room = []         # no moment is dropped before a save (T24)
+bad_share = []        # a world may use the whole record area (T24)
+bad_code = []         # the code is the one of the block before the last (T01)

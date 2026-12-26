@@ -11,8 +11,9 @@ What works today:
 - An MCP client on your PC, for example Claude Code, can connect and work in that inner computer as root: run commands, read and write files. No AI model has been tried in it yet, only the official MCP test client.
 - After each step the whole inner computer is saved, running programs included, and the agent can go back to an earlier step. If it wrecks its own system, the last good moment comes back by itself. The moments are kept in memory only.
 - In the test bench only: unchanged Node 22 and npm 10 run in an inner computer. `npm install` and `npm test` of a small project give the same files as on Linux. The test bench runs our Linux layer as a normal program on Linux, not on our own kernel.
+- In a simulation only: the disk. More than 30,000 simulated power cuts at random moments, and nothing that was confirmed got lost. A changed bit or an old copy is noticed. The running system does not use this disk yet.
 
-Not there yet: a disk, the record, the rules for what may leave, and the network. Two parts are stand-ins that say so. Nothing can leave this computer. Node and npm do not run on our own kernel yet; git and Python are not finished in the test bench either.
+Not there yet: the disk and the record in the running system, the rules for what may leave, and the network. Two parts are stand-ins that say so. Nothing can leave this computer. Node and npm do not run on our own kernel yet; git and Python are not finished in the test bench either.
 
 ## The idea
 
@@ -73,6 +74,13 @@ python3 seed/fetch_npm.py              fetches Node and npm and checks them
 python3 bench/mirror.py --record       once: saves the answers of the npm registry
 python3 world/build.py
 python3 world/test.py N20              runs npm install and npm test inside, and compares every file with Linux
+```
+
+The disk, in a simulation (needs only Rust, and Python 3 for the second command):
+
+```
+cargo run --release -p floorsim -- cuts --runs 400 --seed 1    about 3,000 power cuts, each at a random moment
+python3 tools/floorsim/broken.py                               leaves out one protection at a time: the simulation must notice
 ```
 
 ## What is in this repository

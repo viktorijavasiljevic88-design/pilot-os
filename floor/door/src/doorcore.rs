@@ -775,7 +775,7 @@ impl Door {
             history::SAVED => {
                 let (_world, moment, _no) = (get.u8()?, get.u32()?, get.u64()?);
                 let (_pages, _code_no) = (get.u32()?, get.u64()?);
-                get.raw(8 + 2)?;
+                get.raw(8 + 3)?;
                 get.end()?;
                 let world = &mut self.worlds[w];
                 if !matches!(world.asked, Some((_, Asked::Save))) {
@@ -787,7 +787,7 @@ impl Door {
             history::BACKED => {
                 let (_world, to, kept_as, _no) = (get.u8()?, get.u32()?, get.u32()?, get.u64()?);
                 let _code_no = get.u64()?;
-                get.raw(8 + 2)?;
+                get.raw(8 + 3)?;
                 get.end()?;
                 let world = &mut self.worlds[w];
                 let back = match world.asked.take() {

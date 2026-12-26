@@ -92,7 +92,7 @@ mod stand_in {
 
     /// The fields that end SAVED and BACKED: code_no, code and full. All 0: there is no record (section 11).
     fn no_code(m: Put) -> Vec<u8> {
-        m.u64(0).raw(&[0; 8]).raw(&[0; 2]).done()
+        m.u64(0).raw(&[0; 8]).raw(&[0; 3]).done()
     }
 
     pub fn main() -> ! {

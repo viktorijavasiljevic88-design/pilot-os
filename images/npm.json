@@ -1,0 +1,6 @@
+{ "disk_mb": 8192, "record_mb": 1024,
+  "worlds": [ {"name": "world 0", "mb": 1024, "files": "seed/npm"},
+              {"name": "world 1", "mb": 64, "files": "seed/busybox"} ],
+  "places": [
+    {"place": 1, "name": "npm", "host": "registry.npmjs.org", "addr": "10.0.2.2:9445", "pin": "mirror",
+     "read": "free", "send": "closed"} ] }

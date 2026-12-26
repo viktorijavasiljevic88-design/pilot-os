@@ -160,10 +160,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "floorsim"
+version = "0.1.0"
+dependencies = [
+ "abi",
+ "histfmt",
+ "sha2",
+]
+
+[[package]]
 name = "fontdump"
 version = "0.1.0"
 dependencies = [
  "spleen-font",
+]
+
+[[package]]
+name = "histfmt"
+version = "0.1.0"
+dependencies = [
+ "abi",
+ "checks",
+ "sha2",
 ]
 
 [[package]]
@@ -181,6 +199,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "bddab54b28b8a2c2c8b5c976a5a325b3f166910cf5b0f64f0a415e9317072a89"
 dependencies = [
  "typenum",
+]
+
+[[package]]
+name = "image"
+version = "0.1.0"
+dependencies = [
+ "abi",
+ "histfmt",
+ "serde_json",
+ "sha2",
 ]
 
 [[package]]

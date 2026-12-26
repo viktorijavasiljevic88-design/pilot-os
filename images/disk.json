@@ -1,0 +1,3 @@
+{ "disk_mb": 1024, "record_mb": 64,
+  "worlds": [ {"name": "world 0", "mb": 64, "files": "seed/busybox"} ],
+  "places": [] }

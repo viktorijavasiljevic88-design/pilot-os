@@ -150,12 +150,12 @@ impl Bench {
 
     fn saved(&mut self, id: u32, moment: u32) {
         let m = Put::new(history::SAVED, id).u8(0).u32(moment).u64(0).u32(9);
-        self.history_says(m.u64(0).raw(&[0; 10]).done());
+        self.history_says(m.u64(0).raw(&[0; 11]).done());
     }
 
     fn backed(&mut self, id: u32, to: u32, kept_as: u32) {
         let m = Put::new(history::BACKED, id).u8(0).u32(to).u32(kept_as);
-        self.history_says(m.u64(0).u64(0).raw(&[0; 10]).done());
+        self.history_says(m.u64(0).u64(0).raw(&[0; 11]).done());
     }
 
     fn replies(&mut self) -> Vec<Reply> {

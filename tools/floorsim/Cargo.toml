@@ -1,0 +1,15 @@
+[package]
+name = "floorsim"
+description = "The floor without hardware: today the disk library on a disk that loses writes when the power fails (contract section 15.5)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+# A tool for the workbench, never part of Pilot OS. The door, the screen and
+# the port join it later. `sha2` is here because the tool checks the disk
+# with a reader of its own, written from section 9 and not with histfmt.
+[dependencies]
+abi = { workspace = true }
+histfmt = { path = "../../crates/histfmt" }
+sha2 = { workspace = true }

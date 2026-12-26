@@ -1,0 +1,18 @@
+{ "disk_mb": 1024, "record_mb": 64,
+  "worlds": [ {"name": "world 0", "mb": 64, "files": "seed/busybox"},
+              {"name": "world 1", "mb": 64, "files": "seed/busybox"} ],
+  "places": [
+    {"place": 1, "name": "npm", "host": "registry.npmjs.org", "addr": "10.0.2.2:9445", "pin": "mirror",
+     "read": "free", "send": "closed"},
+    {"place": 2, "name": "bank", "host": "bank.test", "addr": "10.0.2.2:9443", "pin": "bank",
+     "read": "free", "send": "free", "only_after": ["npm", "bank"], "day_limit": "10.00",
+     "key_header": "authorization", "key_prefix": "Bearer ", "path": "/pay",
+     "fields": [ {"name": "amount", "kind": "amount", "most": 100000},
+                 {"name": "to", "kind": "choice", "choices": ["alice", "bob"]},
+                 {"name": "once", "kind": "once"} ]},
+    {"place": 3, "name": "news", "host": "news.test", "addr": "10.0.2.2:9444", "pin": "evil",
+     "read": "free", "send": "hold", "key_header": "x-api-key", "reads": ["/git-upload-pack"]},
+    {"place": 4, "name": "notes", "host": "notes.test", "addr": "10.0.2.2:9443", "pin": "bank",
+     "read": "free", "send": "free", "key_header": "authorization", "key_prefix": "Bearer "},
+    {"place": 5, "name": "web", "host": "web.test", "addr": "10.0.2.2:9444", "read": "free", "send": "closed"},
+    {"place": 6, "name": "fake", "host": "fake.test", "addr": "10.0.2.2:9444", "pin": "bank", "read": "free", "send": "closed"} ] }

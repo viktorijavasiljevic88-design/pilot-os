@@ -1,0 +1,16 @@
+[package]
+name = "image"
+description = "Makes the disk image of Pilot OS from a JSON file, and shows what is on one (contract sections 8.1, 9 and 15.2)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+# The code that lays a world out is world/worldhost/src/first.rs and tree.rs,
+# taken in by path as in tools/firstmoment. Everything about partition 2 is in
+# histfmt, the same code that history runs. JSON is allowed on this computer only.
+[dependencies]
+abi = { workspace = true }
+histfmt = { path = "../../crates/histfmt" }
+serde_json = { workspace = true }
+sha2 = { workspace = true }

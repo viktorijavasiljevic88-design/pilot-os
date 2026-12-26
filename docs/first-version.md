@@ -216,7 +216,7 @@ RAM: 1,024 MB for the test image (two worlds of 64 MB), 2,048 MB for the npm ima
 
 Everything is made at start. Nothing is created or destroyed later, so the kernel needs no general memory allocator.
 
-Version 1 has two worlds. Code takes that number from the constant `WORLDS`. In records, `world` is a u8 slot number. These places are fixed for exactly two worlds in ABI 1 and change with the next ABI number: the first argument of LOOK (2 and 3 are not worlds), wires 3 and 4, `full [2]` in three messages (section 11), the two views of world memory in history (5.2), the record shares of 9.6, the two agent ports (section 12) and the two columns of the strip (13.1).
+Version 1 has two worlds. Code takes that number from the constant `WORLDS`. In records, `world` is a u8 slot number. These places are fixed for exactly two worlds in ABI 1 and change with the next ABI number: the first argument of LOOK (2 and 3 are not worlds), wires 3 and 4, `full [3]` in three messages (section 11), the two views of world memory in history (5.2), the record shares of 9.6, the two agent ports (section 12) and the two columns of the strip (13.1).
 
 ```rust
 enum Who { Program(u8), World(u8) }
@@ -591,7 +591,7 @@ pub struct Ref { pub block: u64, pub sum: [u8; 24] }   // block 0 = all zero; su
 pub struct Node { pub refs: [Ref; 128] }
 ```
 
-**The record area** is a chain. Blocks are only ever added at the end. Each block holds the sum of the block before it. A *group* is one or more blocks, from flag 1 to flag 2. Its data bytes, put together, are records: `RecHead`, then the body, one after another. `no` starts at 1 and grows by 1 for every record.
+**The record area** is a chain. Blocks are only ever added at the end. Each block holds the sum of the block before it. A *group* is 1 to 1,024 blocks, from flag 1 to flag 2; the search in 9.5 looks no further. Its data bytes, put together, are records: `RecHead`, then the body, one after another. `no` starts at 1 and grows by 1 for every record.
 
 **The page area** holds world pages and tree nodes. The tree of one moment has three levels of 128 entries:
 
@@ -633,6 +633,7 @@ Kinds 20 and above are kept for later versions.
 
 - Moments and steps are counted per world and never reused: moments from 0, steps from 1. Reads and sends are counted over all worlds, from 1.
 - `why` of a moment: 0 first, 1 end of a step, 2 timer, 3 before going back. Its `step` is 0 unless `why` is 1.
+- `parent` of moment 0 is 0. `pages_written` counts the pages that are other than in the parent.
 - `by`: 1 agent, 2 owner, 3 floor after a break, 4 start. `kept_as` = all ones if nothing had to be kept.
 - `step` of an ASK: the step whose command asked; 0 = the agent's `send` tool. `verdict`: 1 go, 2 hold, 3 answered from send `other`, 4 refused because it looks like send `other` or, with `other` = 0, because 32 requests wait already.
 - Only verdicts 1 and 2 make a new send. With 3, 4, or a 2 for send `other` that still waits, `send` is 0 and `request` is empty. Such a 2 or 4 is recorded once per step.
@@ -672,33 +673,36 @@ Before every write, history asks `checks::may_write`. Block 0 is never written, 
 5 PUT the registers, RUN
 ```
 
-If a block is damaged: put the pages of step 1 back, answer `Damaged`, change nothing else. If the power fails before step 4 is on disk, the world starts again from the moment kept in step 1, as if nobody had asked.
+If a block is damaged: put the pages of step 1 back, answer `Damaged`, change nothing else. If they cannot be read again either, answer `Io`; then this world stays stopped. If step 1 found no room to save, a refused put-back loses what was not saved, and the world must go back to another moment before it runs again. If the power fails before step 4 is on disk, the world starts again from the moment kept in step 1, as if nobody had asked.
 
 ### 9.5 Opening the disk
 
+First of all FLUSH. After a reset without a power cut the disk can show blocks that are not safe yet, and nothing may be built on them. Opening writes nothing.
+
 1. Check the superblock.
-2. Read record blocks from 0 as long as magic, `n`, `prev` and `sum` are right. The record ends at the last block with flag 2; call the next block `e`. A power cut leaves only pieces of **one** unfinished group from `e` on. So look at the 1,024 blocks after `e`: if one of them is whole by itself (magic, `n`, `sum`) and has flag 1, this is not a cut end but damage in the middle. Then write nothing, run nothing, and show `THE RECORD IS DAMAGED AT BLOCK n`. Otherwise new groups start at `e`.
+2. Read record blocks from 0 as long as magic, `n`, `prev` and `sum` are right. The record ends at the last block with flag 2; call the next block `e`. A power cut leaves only pieces of **one** unfinished group from `e` on. So look at the 1,024 blocks after `e`: if one of them is whole by itself (magic, `n`, `sum`) and has flag 1, this is not a cut end but damage in the middle. Then write nothing, run nothing, and show `THE RECORD IS DAMAGED AT BLOCK n`; `n` is the first record block with which the chain does not go on. Otherwise new groups start at `e`.
 3. The present state of a world is its last `MOMENT`, or the `to` of its last `BACK` if that came later.
 4. Used blocks = all blocks reached from all kept moments. Everything else is free.
 5. Load each world's present moment and check **every** sum. If something is damaged, use the newest whole moment and say so on the strip. Moments share pages, so one bad page can spoil them all. Then this world stays empty and stopped, the strip says `WORLD 0 IS DAMAGED`, and the other world runs. Version 1 repairs nothing.
 6. If there is a BOOT record, the PC's counter `starts` must be exactly 1 more than in the last one. If it is higher, show `THIS DISK IS OLDER THAN THIS PC EXPECTS`. If it is lower, show `THIS DISK WAS LAST USED ON ANOTHER PC`. Write `older` = 0, 1 or 2 into the new BOOT record: 0 if the counter fits or there is no BOOT record yet, 1 with the first warning, 2 with the second. (A start that failed before it wrote BOOT also gives the first warning.)
-7. If a record has a kind that this version does not know, the disk was written by a newer version. Write nothing, run nothing, and show `THIS DISK WAS WRITTEN BY A NEWER PILOT OS`.
+7. If a record has a kind that this version does not know, the disk was written by a newer version. Write nothing, run nothing, and show `THIS DISK WAS WRITTEN BY A NEWER PILOT OS`. A superblock with a higher `version` and a WORLD with more than 3 levels say the same.
 
 ### 9.6 Making room
 
-**Moments.** `keep` is a pure function. It keeps: the first moment, the present one, the newest 20, the newest 100 ends of steps (why 1), the newest of every 10 minutes for 24 hours, and the newest of every day. history thins a world when `keep` would drop at least 100 moments.
+**Moments.** `keep` is a pure function. It keeps: the first moment, the present one, the newest 20, the newest 100 ends of steps (why 1), the newest of every 10 minutes for 24 hours, and the newest of every day. The 10 minutes and the days are counted from 1970. "Newest" means the highest number, because a clock can be set back. No world keeps more than 10,000 moments; a save at that limit first drops one, as if the share were full. history thins a world when `keep` would drop at least 100 moments.
 
 Each world has its own share of the page area, as large as its part of all world memory. So one world cannot take the room of the other. Before every save, the blocks for the written pages and their nodes must be free in the share. If they are not, history drops moments until a whole world fits: those of the timer first, then the others, the oldest first; never the first one, the present one, or the one it is going back to. The image tool refuses a disk on which a share holds less than five whole worlds.
 
 First log `THIN`. Only after that is on disk are the blocks free. A block is free only when no kept moment of **any** world reaches it. Moments may share blocks and whole tree nodes, also between worlds, and `check.py` accepts that. A shared block counts in the share of every world that reaches it. The image tool of version 1 makes no shared blocks between its worlds.
 
-**The record** never gets shorter, so it can fill up. Each world may use 45% of the record area. The rest is for what the floor and the owner do: BOOT, GO, STOP, KEY, CLEAR, the owner's DECIDE, and BACK by 2 or 4. history counts the blocks per world (`who`).
+**The record** never gets shorter, so it can fill up. Each world may use 45% of the record area. The rest is for what the floor and the owner do: BOOT, GO, STOP, KEY, CLEAR, the owner's DECIDE, and BACK by 2 or 4. The floor may also use what the worlds have left free. A THIN counts in the share of its world. history counts the blocks per world (`who`).
 
 - At 90% of its share a world gets no new reads or sends.
 - At 100% it stops for good: its next save finds no room, and without a save it does not run. The owner can still put it back, but what it did since its last moment is then lost. An answer that finds no room counts as unclear.
 - The other world and the next start are not touched by this.
+- When the floor's part is used up too, no start works any more: BOOT finds no room. Then nothing runs, and the strip says `THE RECORD IS FULL`. The disk can still be read with `check.py`. A start takes at most 3 blocks, so the last 10% of a record of 64 MB are enough for more than 500 starts.
 
-LOGGED, SAVED and BACKED tell the door how full each share is, in percent (`full`). From 70% on the strip warns.
+LOGGED, SAVED and BACKED tell the door how full the shares of world 0 and world 1 and the floor's part are, in percent (`full`). The third number stays 0 until no more than the floor's own 10% are left. From 70% on the strip warns.
 
 ### 9.7 The checker
 
@@ -726,11 +730,11 @@ Body of a `RULE` record. Up to 63 places, numbered 1 to 63, so a set of places f
 | addr | str | empty = look the name up; else `10.0.2.2:9443` |
 | trust, pin | u8, [32] | 1 = the public web certificates; 2 = SHA-256 of the server's public key (SubjectPublicKeyInfo) |
 | read, send | u8, u8 | 0 closed, 1 hold, 2 free |
-| only_after | u64 | places that may have been read if a free send shall stay free; all ones = any |
+| only_after | u64 | places that may have been read if a free send shall stay free: place p is bit p; all ones = any |
 | day_limit | u64 | cents in any 24 hours for free sends; all ones = none |
 | key_header, key_prefix | str, str | `authorization`, `Bearer `; empty = no key. `x-api-key` with an empty prefix works the same way |
 | path | str | set = this place takes a form, always sent as `POST path` |
-| fields | list of (name str, kind u8, most u32, choices str) | kinds: 1 amount, 2 text, 3 choice, 4 once |
+| fields | list of (name str, kind u8, most u32, choices str) | kinds: 1 amount, 2 text, 3 choice, 4 once. `most`: cents for an amount, bytes for a text, 0 for the others. `choices`: with a line break between them, else empty |
 | reads | list of str | endings of paths whose POST only reads, for example `/git-upload-pack` |
 
 A read is GET, HEAD, or a POST whose path ends with an entry of `reads`. For that check the path is cut at `?`. What is left must consist of letters, digits and `/ . _ ~ -` only, without `..`. **Everything else is a send.**
@@ -876,11 +880,11 @@ An old id must never fit a new question. So the door counts its ids from `starts
 | Kind | Name | From | Fields |
 |---|---|---|---|
 | 0101 | LOG | door | who u8 (9.6), list of (kind u16, body str) |
-| 0181 | LOGGED | history | first_no u64, code_no u64, code [8], full [2] |
+| 0181 | LOGGED | history | first_no u64, code_no u64, code [8], full [3] |
 | 0102 | SAVE | door | world u8, why u8, step u32, note str, list of (kind u16, body str) |
-| 0182 | SAVED | history | world u8, moment u32, no u64, pages u32, code_no u64, code [8], full [2]. With id 0: a timer save |
+| 0182 | SAVED | history | world u8, moment u32, no u64, pages u32, code_no u64, code [8], full [3]. With id 0: a timer save |
 | 0103 | BACK | door | world u8, to u32, by u8, note str |
-| 0183 | BACKED | history | world u8, to u32, kept_as u32, no u64, code_no u64, code [8], full [2] |
+| 0183 | BACKED | history | world u8, to u32, kept_as u32, no u64, code_no u64, code [8], full [3] |
 | 0104 | LIST | door | world u8 |
 | 0184 | MOMENTS | history | list of (moment u32, no u64, time u64, why u8, step u32), newest 1,000 |
 | 0105 | REPLAY | door | from u64, count u32 (0 = all to the end) |
@@ -1189,7 +1193,7 @@ pub mod checks {    // crates/checks: the four checks, pure functions, no memory
     pub fn may_write(sb: &SuperBlock, next_record: u64, page_in_use: bool, is_record: bool, block: u64) -> bool;
 }
 pub mod histfmt {   // crates/histfmt: the disk format, used by history, the image tool and floorsim
-    pub enum Fail { Io, Full, Damaged(u64), NoSuchMoment, BadFormat }
+    pub enum Fail { Io, Full, Damaged(u64), NoSuchMoment, BadFormat, Newer }       // Newer: 9.5, point 7
     pub trait Disk {
         fn blocks(&self) -> u64;
         fn read(&mut self, block: u64, to: &mut [u8; 4096]) -> Result<(), Fail>;
@@ -1206,6 +1210,7 @@ pub mod histfmt {   // crates/histfmt: the disk format, used by history, the ima
     pub struct Code { pub no: u64, pub start: [u8; 8] }
     pub struct Moment { pub moment: u32, pub no: u64, pub time: u64, pub why: u8, pub step: u32 }
     pub struct Opened { pub last_starts: Option<u64> }                             // None = no BOOT record yet
+    impl Opened { pub fn older(&self, starts: u64) -> u8; }                        // BOOT.older for a PC with this counter (9.5, point 6)
     pub struct Loaded { pub moment: u32, pub skipped: Vec<u32>, pub regs: Vec<u8> }  // skipped = damaged moments
     pub struct Saved { pub moment: u32, pub code: Code, pub pages: u32 }
     pub struct History<D: Disk> { disk: D }
@@ -1214,7 +1219,7 @@ pub mod histfmt {   // crates/histfmt: the disk format, used by history, the ima
         pub fn open(disk: D) -> Result<(Self, Opened), Fail>;
         pub fn log(&mut self, now: u64, who: u8, recs: &[Body]) -> Result<Code, Fail>;   // safe on disk when it returns
         pub fn save(&mut self, now: u64, world: u8, why: u8, step: u32, regs: &[u8], dirty: &[u64],
-                    pages: &dyn Pages, with: &[Body], note: &[u8]) -> Result<Saved, Fail>;
+                    pages: &dyn Pages, with: &[Body], note: &[u8]) -> Result<Saved, Fail>;     // with why 3 `step` is the moment it goes back to: 9.6 spares it
         pub fn back(&mut self, now: u64, world: u8, to: u32, kept_as: u32, by: u8, note: &[u8],
                     pages: &mut dyn Pages) -> Result<Vec<u8>, Fail>;              // steps 2 to 4 of 9.4; returns the registers
         pub fn load(&mut self, now: u64, world: u8, pages: &mut dyn Pages) -> Result<Loaded, Fail>;   // at start, into zeroed memory; logs BACK by 4; Damaged = no whole moment
@@ -1222,8 +1227,12 @@ pub mod histfmt {   // crates/histfmt: the disk format, used by history, the ima
         pub fn moments(&self, world: u8) -> Vec<Moment>;
         pub fn replay(&mut self, from: u64, each: &mut dyn FnMut(&Rec) -> bool) -> Result<(), Fail>;   // until each says false
         pub fn code(&self) -> Code;
-        pub fn full(&self) -> [u8; 2];                 // percent of its record share that each world has used
+        pub fn full(&self) -> [u8; 3];                 // percent of its record share that each world has used, then the floor's part (9.6)
     }
+    pub fn keep(moments: &[Moment], present: u32, now: u64) -> Vec<bool>;         // which of them stay (9.6); the oldest first
+    pub fn room_needed(pages: &[u32]) -> Option<u64>;                             // blocks for pages, so that each share holds five whole worlds; None = a world is too big
+    pub struct Put(Vec<u8>);                           // builds the body of a record; the functions of rt's Put for fields
+    pub struct Get<'a>(pub &'a [u8]);                  // reads one; None on any mistake
 }
 pub mod doorcore {  // floor/door: everything the door decides, without any kernel call
     pub enum In<'a> { Msg { wire: u32, m: &'a [u8] }, Broke { world: u8, look: WorldLook }, Gate { open: bool, stops: u32 }, Fresh { wire: u32 }, Time }
@@ -1420,7 +1429,10 @@ python3 tools/build.py npm                  images/npm.json, 2,048 MB of RAM
 python3 tools/build.py test --bad bad_map   the same with one protection removed
 python3 tools/build.py test --ship          refuses every test feature
 cargo test                                  all libraries, on the host
-cargo run -p floorsim -- cuts --runs 400 --seed 1
+cargo run --release -p floorsim -- cuts --runs 400 --seed 1
+cargo run --release -p floorsim -- damage --runs 20 --seed 1
+python3 tools/floorsim/broken.py            the broken builds that floorsim must notice
+target/release/image --look DISK            the moments and the record of a disk
 python3 world/build.py                      worldsys and worldhost
 python3 world/test.py W19 N20 diff          a shell, Node and npm in worldhost, compared with Linux
 python3 bench/run.py T01 T12                tests on the normal build
@@ -1450,7 +1462,7 @@ The image tool reads one JSON file:
     {"place": 6, "name": "fake", "host": "fake.test", "addr": "10.0.2.2:9444", "pin": "bank", "read": "free", "send": "closed"} ] }
 ```
 
-What is missing means the careful choice: `read` and `send` on hold, `only_after` only the place itself, `day_limit` 0, `port` 443, `addr` empty, no `pin` = the public web certificates. A `pin` is the name of a test server's key in `bench/keys`.
+What is missing means the careful choice: `read` and `send` on hold, `only_after` only the place itself, `day_limit` 0, `port` 443, `addr` empty, no `pin` = the public web certificates. `"only_after": "any"` means any place, `"day_limit": "none"` means no limit. A `pin` NAME is the test server's public key `bench/keys/NAME.pub`, as `openssl pkey -pubout` writes it. `disk_mb` is the size of the whole file. A word that the tool does not know is refused, not skipped.
 
 The tool puts the world sizes into the boot file, makes the FAT partition with `mformat` and `mcopy`, leaves the record area as zeros, and never writes a key. The disk file is sparse, so big areas cost nothing until they are used. The npm image has `disk_mb` 8192 and `record_mb` 1024 (9.6).
 
