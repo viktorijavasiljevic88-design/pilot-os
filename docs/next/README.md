@@ -22,7 +22,11 @@ This file decides nothing. It tells you which file answers which question, what 
 
 **[changes-to-v1.md](changes-to-v1.md): what version 1 must change.** Nine small changes to the build plan of version 1, so that the later plan stays possible; three of them are needed now. Then advice for the builders, new wording for design.md and the README, and a list of what belongs to later stages.
 
-## The five most important changes against design.md
+**State on 26 December 2026.** Decisions 10, 16, 17 and 30 are taken: no patent, everything is published, and design.md and the README have the new wording. A comparison with NVIDIA's open-source tools ([rivals-nvidia.md](../rivals-nvidia.md)) made the claims smaller once more and added one line of work: the door as an add-on for OpenShell (road.md, N19).
+
+## The five most important changes against the first design.md
+
+*These five changes are now in design.md. The quotes below are from its first version.*
 
 **1. Linux programs: a tested list, not "yes".** design.md says "Yes. npm runs unchanged." The evidence allows this much: npm is the first test, and after it comes a public list of tested programs that grows with every release. No system that is not Linux runs every Linux program. A browser without a window is planned on our own layer. Docker with all its features needs a real Linux inside a world. That needs a PC with an Intel processor, it will not work when Pilot OS itself runs on Windows or on a Mac, and by today's estimates its code does not fit into the protected layer next to everything else.
 
@@ -38,10 +42,10 @@ This file decides nothing. It tells you which file answers which question, what 
 
 All are in [decisions-for-the-owner.md](decisions-for-the-owner.md), with options and with what happens if nothing is decided. In the order in which they are needed:
 
-**Before anything more is pushed to the public repository**
+**Taken on 26 December 2026**
 
-- **10. A patent, yes or no?** Pushing is a publication and cannot be undone. The plan's default: nothing new is pushed for 7 days after this was seen, then everything.
-- **30, 16, 17. The new wording of design.md and the README**, the name of the last stage ("Rival of Linux" or "A base for others"), and whether approval by phone comes later or is dropped.
+- **10. A patent:** no. Everything is published.
+- **30, 16, 17. The new wording of design.md and the README** is in place. The last stage keeps the name "Rival of Linux", and approval by phone is in no stage.
 
 **Now, because a loss could not be repaired later**
 

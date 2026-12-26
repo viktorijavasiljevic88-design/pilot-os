@@ -12,7 +12,7 @@
 
 Free tools from others already give root, going back and hidden keys on a PC. Ours is only the join in one small layer, and only as a design.
 
-**Which did you see?** [GCPU](https://github.com/Generated-Computers/GCPU) runs on NVIDIA cards but is [not NVIDIA's](https://github.com/Generated-Computers/GCPU/blob/main/NOTICE); it sits [on top of Linux](https://github.com/Generated-Computers/GCPU/blob/main/docs/SECURITY_DEPLOYMENT.md).
+**A name that causes mix-ups:** [GCPU](https://github.com/Generated-Computers/GCPU) runs on NVIDIA cards but is [not NVIDIA's](https://github.com/Generated-Computers/GCPU/blob/main/NOTICE); it sits [on top of Linux](https://github.com/Generated-Computers/GCPU/blob/main/docs/SECURITY_DEPLOYMENT.md).
 
 ## 2. The parts
 
@@ -57,7 +57,7 @@ Free tools from others already give root, going back and hidden keys on a PC. Ou
 - version 1 in the emulator: the join under attack tests, and a public write-up;
 - the door as a plug-in (way 1), the fastest test of demand.
 
-**The small floor on a real PC is another matter.** It needs a paid review, test PCs and about two years. Others may add door and record to Linux tools first. Go that way only if the owner pays for it and people whose agents pay or post ask for record and hold (test D2). Count on no fame or partners.
+**The small floor on a real PC is another matter.** It needs a paid review, test PCs and about two years. Others may add door and record to Linux tools first. Go that way only if there is money for it and people whose agents pay or post ask for record and hold (test D2). Count on no fame or partners.
 
 **Stop or change direction when**
 
@@ -67,4 +67,4 @@ Free tools from others already give root, going back and hidden keys on a PC. Ou
 
 Then: plug-in only, or publish and pause.
 
-**Texts to change:** [design.md](design.md), [claims.md](next/claims.md) and road.md must not say "Linux cannot easily copy it", "NVIDIA has no root" or "nobody else approves the exact action".
+**Decided on 26 December 2026:** both small forms, version 1 as a demonstration and the door as an add-on. [design.md](design.md), [claims.md](next/claims.md) and [road.md](next/road.md) were corrected after this comparison.

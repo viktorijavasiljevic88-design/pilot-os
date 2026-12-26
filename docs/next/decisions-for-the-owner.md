@@ -13,6 +13,12 @@
 - Every answer. They belong to the owner.
 - Prices and laws for the place where the owner lives. Nobody looked them up, on purpose: no search may carry anything that points to the owner.
 
+**Taken so far**
+
+- 26 December 2026, decision 10: option A. No patent; everything is published.
+- 26 December 2026, decision 30: the new wording of design.md and the README is in place. With it the last stage keeps the name "Rival of Linux" (decision 16), and approval by phone is in no stage (decision 17).
+- 26 December 2026, the direction after the comparison with NVIDIA's tools ([rivals-nvidia.md](../rivals-nvidia.md)): version 1 is finished as a demonstration, and the door is also tried as an add-on for OpenShell (road.md, N19).
+
 **This is information, not legal advice.** The agents that wrote it are not lawyers. A lawyer is needed before these steps: choosing a licence if money or a partner is near (1); filing a trade mark (2); founding a company or taking money (3, 11); shipping other makers' agent programs, ready-made settings or set-up steps for them (14); the rules and the payment of a prize (7); a patent (10); counting users (13); shipping other people's programs in the image (28); the first public release and any paid offer in the European Union.
 
 ## Overview
@@ -28,7 +34,7 @@
 | 7 | A break-in prize: how large, which rules? | stage 3 | no challenge |
 | 8 | Dated notes of the owner's own design decisions? | now | the only record is the history of the coding sessions |
 | 9 | A second copy of the repository? | now | GitHub holds the only lasting copy that this project knows of |
-| 10 | A patent, yes or no? | anything that is not yet public is pushed | nothing new is pushed for 7 days after the owner has seen this; then everything is pushed, which is option A |
+| 10 | A patent, yes or no? **Taken: no** | anything that is not yet public is pushed | nothing new is pushed for 7 days after the owner has seen this; then everything is pushed, which is option A |
 | 11 | What may cost money, and in which order? | stage 2 (test computer), stage 3 (review) | only free ways are used; then there is no outside review, and the road ends at stage 3 |
 | 12 | A second person: who, and for what first? | stage 3 (review), stage 6 (signed start) | no outside review; the status line stays "not checked", stage 3 cannot pass, and the first real PC is not started |
 | 13 | How are users counted? | the first public release | downloads are counted and people are asked |
@@ -47,7 +53,7 @@
 | 26 | The first limits of a new model place? | workflow N3 | closed, 0 calls and 0 bytes, until numbers are set |
 | 27 | May a world hold a subscription sign-in? | step VB3 of any-ai.md | no: only API keys |
 | 28 | Other people's programs in the release image: shipped by us, or fetched by the user's computer? | workflow N6 | fetched and built on the user's computer |
-| 30 | The new wording of design.md and the README? | those files are pushed again | the present text stays, with the faults that changes-to-v1.md names |
+| 30 | The new wording of design.md and the README? **Taken: yes** | those files are pushed again | the present text stays, with the faults that changes-to-v1.md names |
 
 ## 1. Which licence?
 

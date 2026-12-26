@@ -1,6 +1,6 @@
 # Pilot OS: what the later plan asks of version 1
 
-*Pilot OS is a working name. Written on 24 December 2026. This is a list of requests. None of them is applied: nobody in this workflow edited design.md, first-version.md, the README, the build notes or any code.*
+*Pilot OS is a working name. Written on 24 December 2026 as a list of requests. **State on 26 December 2026: applied.** CH-01 to CH-18, CH-24 and CH-25 are in first-version.md. CH-20 to CH-23 and CH-26 are in design.md and the README, in shorter words and corrected once more after the comparison in [rivals-nvidia.md](../rivals-nvidia.md). L-01 to L-12 belong to later stages. The text below is kept as it was written.*
 
 **What this file decides**
 

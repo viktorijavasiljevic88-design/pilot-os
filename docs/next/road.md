@@ -194,7 +194,7 @@ Nothing large is built until three questions have answers: does it hold against 
 | V1 Outside review | One person from outside with kernel or security experience reads the floor at a named commit: boot, kernel, history with histfmt, door, screen, sender, and the shared parts abi, checks, rt and seal. They may also attack it | Their report is public with every finding. It says for each outside library of the floor "reviewed", "not reviewed" or "replaced"; the sender's encryption library is one of them (Q5). Each serious finding is fixed or stands in the release as open |
 | D1 Weekly users | Count for 12 weeks from the release day | 25 different people ran it in each of four weeks in a row (the number is from design.md). What counts depends on decision 13: with named testers, 25 of them report in each of four weeks; with a count that users switch on, the count; with downloads only, D1 cannot be checked and is not a gate, and the raw download counts are published |
 | D2 Talks | Ask 10 to 20 people who let agents work alone today the same questions (research-2, companies, open questions). The questions and the answers are published without names | At least 5 name a job for which they keep using it and agree to be asked about it by others. A foundation such as CNCF asks for 5 to 7 such adopters (research-2, companies, finding 7) |
-| D3 Fair comparison | One task set, fixed in the repository before the release, picked from a public source by an agent that did not build Pilot OS. Run it on Pilot OS and on Linux with: a virtual machine whose snapshots include memory; TimeTravelContainer; Docker's sandbox tool. The model is named, or it is the test server; tool time is reported apart from model time. Both sides are compared on both lists: the points of section 4, and what the other side is strong in (programs that run, hosts, set-up time, speed) | "We clearly win" is defined in numbers before the run (proposals): at least two points of section 4 that no tool on the other side shows, and that at least 5 people in D2 named as their reason; every task that passes on Linux passes here; the tool time of the set is at most 1.5 times Linux's, measured with the test server, so that the model's time cannot hide it. If one of the three fails, D3 fails |
+| D3 Fair comparison | One task set, fixed in the repository before the release, picked from a public source by an agent that did not build Pilot OS. Run it on Pilot OS and on Linux with: a virtual machine whose snapshots include memory (smolvm or microsandbox); OpenShell; TimeTravelContainer; Docker's sandbox tool. The model is named, or it is the test server; tool time is reported apart from model time. Both sides are compared on both lists: the points of section 4, and what the other side is strong in (programs that run, hosts, set-up time, speed) | "We clearly win" is defined in numbers before the run (proposals): at least two points of section 4 that no tool on the other side shows, and that at least 5 people in D2 named as their reason; every task that passes on Linux passes here; the tool time of the set is at most 1.5 times Linux's, measured with the test server, so that the model's time cannot hide it. If one of the three fails, D3 fails |
 
 C1 to C3 show that the challenge can be won and is counted. They are not proof that the system is safe, and neither is C4 (claims.md, rule F9).
 
@@ -275,6 +275,7 @@ The rules of the challenge, as a proposal for decision 7: the target is a secret
 | N16 | Signed start | N13; a company | I2 | not estimated |
 | N17 | A record that can be closed and continued in a new area | N3 | a world outlives its first record share | not designed; no plan file has it yet |
 | N18 | Files that load from disk; worlds larger than memory | N4 | UL1 to UL5 of linux-programs.md | 700 to 1,100; the design is open |
+| N19 | The door as an add-on for OpenShell | `doorcore` of version 1 | one held send, one yes, one request in the log | 0 |
 
 N2 and N4 can run side by side: N2 changes only the world kernel, N4 the kernel, history and door. N7 and N9 can start as soon as version 1 has passed.
 
@@ -339,6 +340,8 @@ N2 and N4 can run side by side: N2 changes only the world kernel, N4 the kernel,
 
 **N13 to N16** are the stages 4 to 6. They get their own plan when stage 3 has passed. **N17 and N18** are named so that they are not forgotten: no file designs N17 yet, and the design of N18 is open (linux-programs.md, 3.5).
 
+**N19. The door as an add-on for OpenShell** (decided on 26 December 2026, next to the stages). Builds: a small service behind OpenShell's supervisor middleware. It refuses a request until a person has seen its exact bytes, lets the same bytes pass after the yes, keeps a record, counts amounts against a limit, and does not let the same send leave twice by accident. It uses `doorcore`, the library of version 1's door, so that work is done once. Cost: no trusted lines. Limits: the answer must come within 30 seconds, so the agent asks again after the yes; the interface is still changing; it trusts the computer below (../rivals-nvidia.md, section 4). Test: OpenShell's released version with one agent program and a test server: one held send, one yes, one request in the server's log. Drop rule (a proposal): if nobody outside the project uses it within eight weeks of its release, it is not carried further.
+
 ## 4. Rivals, and the gap
 
 **What is already there, mostly for free.**
@@ -346,7 +349,9 @@ N2 and N4 can run side by side: N2 changes only the world kernel, N4 the kernel,
 | Who | What it gives today | What the research did not find in it |
 |---|---|---|
 | Docker Sandboxes (free tool for macOS, Windows, Linux) | One small virtual machine per agent; the real keys stay on the host and are added outside; outgoing traffic refused by default; names Claude Code, Copilot CLI, Codex, OpenCode, Kiro | going back; it trusts the host system. Whether it keeps a record was not looked for (research-2, companies, finding 6 and checker's added facts; from search summaries) |
-| NVIDIA OpenShell (Apache-2.0, a CNCF project) | Rules enforced outside the agent; the agent gets placeholders for keys | going back; it trusts the host system (same) |
+| NVIDIA OpenShell (Apache-2.0, a CNCF project) | Rules enforced outside the agent; the agent gets placeholders for keys; much used. Root for the agent in a virtual machine is under review; snapshots are planned, for pausing | going back to an earlier moment; a hold on one request; a record that is tied to saved states; it trusts the host system (../rivals-nvidia.md) |
+| smolvm, microsandbox, quicksand (free) | Root in a small virtual machine on an ordinary PC, put back with its memory and running programs; hidden keys (smolvm, microsandbox) | a hold with the exact bytes, amounts and limits; a record tied to the saved states; they trust the host system (../rivals-nvidia.md) |
+| NOCA (NVIDIA, 16 December 2026) | A person approves the exact tool call; it is not done twice | anything below root; going back (../rivals-nvidia.md) |
 | Microsoft MXC (MIT; Windows 11 since October 2026, also Linux and macOS) | Agent isolation as a system feature | undo or snapshots (research.md, agents, finding 8; other systems, checker's additions) |
 | Qubes OS | Full root inside each compartment, a hypervisor below, the network driver in its own virtual machine | anything made for agents: record, door, going back (research.md, agents, checker's additions) |
 | Airlock (a research system of November 2026) | Policy, credentials, tamper-proof records and all network and storage traffic in a separate partner virtual machine; it ran an unmodified Claude Code | going back with running programs; a product (research.md, agents, checker's additions) |
@@ -364,13 +369,13 @@ N2 and N4 can run side by side: N2 changes only the world kernel, N4 the kernel,
 **The gap.** We found no shipped product, and nothing from a large company, that has these together in one small layer below a full-root agent (research-2, companies, finding 6 and checker's remark 1). Research systems and test versions come close: Airlock, FrankenOS, AaOS. Keys below root are not on the list: Docker and NVIDIA already do that.
 
 1. One record of what came in, what changed and what went out, which does not go back when the world goes back. Nothing is hidden and nothing is sent twice (T13, T16, T17). Restoring a snapshot twice sent a payment twice in one study, and Firecracker's own documents call it insecure (research.md, agents, finding 11).
-2. Going back with running programs, on the person's own machine, below root (T11).
+2. Going back with running programs, below root (T11). On the person's own machine as such it is not new: smolvm and microsandbox do it.
 3. A hold on what leaves, with the exact bytes and one total for all worlds and copies (T12, T14, W6). For model calls the exact bytes are kept only as long as the owner's rule says; after that their length and sum stay (any-ai.md, DP8).
 4. A stop key that root cannot delay, and no run without a record (T07, T08).
 5. A floor small enough to count, with a broken build for every protection, so that each test is shown to be able to fail (T22, T23).
 6. From stage 4: all of this on a real PC with nothing above the floor, its libraries, the firmware and the processor.
 
-**What must be shown first, and in public:** points 1 to 5, as tests that anyone can run again, in the release of stage 2 and under attack in stage 3. If Docker adds going back, or Microsoft or Linux ships a layer below root for PCs, the gap closes (research-2, companies, open questions). A lead that nobody has seen is no lead.
+**What must be shown first, and in public:** points 1 to 5, as tests that anyone can run again, in the release of stage 2 and under attack in stage 3. If someone joins a hold and a record to the free virtual-machine tools, or OpenShell ships root and snapshots and someone adds a hold with limits, the gap closes and the direction changes (../rivals-nvidia.md, section 5). A lead that nobody has seen is no lead.
 
 ## 5. The odds
 
@@ -498,7 +503,7 @@ The messages between door and history for copies are not named yet; 0107 to 010F
 |---|---|---|
 | T01 to T24 | tests of version 1 | first-version.md, section 16 |
 | R, W1 to W8, C, V, D, K, M, G, I | tests that end the stages | this file |
-| N0a to N18 | build workflows | this file |
+| N0a to N19 | build workflows | this file |
 | Q1 to Q8 | open questions | this file |
 | B1 to B17, S1 to S4, X1 to X3, W9 to W14, CP1 to CP5 | benchmark rows, speed tests, experiments, copy tests, build steps of copies | speed.md |
 | UB, UC, UD, UP, UV, UF, UL, UR; GV0 to GV3; H0 to H5 | tests of the Linux rungs and of the world kernel; the gVisor trial; steps of the guest | linux-programs.md |
