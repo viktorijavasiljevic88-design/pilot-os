@@ -135,8 +135,8 @@ fn section_11_message_kinds() {
         .collect();
     assert_eq!(
         wanted.len(),
-        43,
-        "the tables of section 11 no longer have 43 kinds"
+        41,
+        "the tables of section 11 no longer have 41 kinds"
     );
     // The two kinds of wire 2 stand in a sentence: "0681 `TOOL` from port ... 0601 `REPLY`".
     for name in ["TOOL", "REPLY"] {
@@ -170,8 +170,6 @@ fn kinds_are_all_different() {
         history::SAVED,
         history::BACK,
         history::BACKED,
-        history::LIST,
-        history::MOMENTS,
         history::REPLAY,
         history::RECORDS,
         history::HOLD,
@@ -210,7 +208,7 @@ fn kinds_are_all_different() {
         port::REPLY,
         port::TOOL,
     ];
-    assert_eq!(all.len(), 45);
+    assert_eq!(all.len(), 43);
     let mut sorted = all.to_vec();
     sorted.sort();
     sorted.dedup();

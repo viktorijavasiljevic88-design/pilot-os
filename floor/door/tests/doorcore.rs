@@ -5,8 +5,12 @@
 //! must: `cargo test -p door --features bad_noreturn`.
 
 use abi::kinds::{history, port, screen, tool, world as kind};
-use abi::{LOOK_BROKEN, LOOK_RUNNING, NO_LIMIT, W_HISTORY, W_PORT, W_SCREEN, W_WORLD, WorldLook};
+use abi::{
+    LOOK_BROKEN, LOOK_RUNNING, NO_LIMIT, W_HISTORY, W_PORT, W_SCREEN, W_WORLD, WHO_FLOOR,
+    WorldLook, rec,
+};
 use door::doorcore::{Door, In, Out};
+use histfmt::Rec;
 use rt::{Get, Put};
 use std::collections::BTreeMap;
 
@@ -18,34 +22,100 @@ struct Bench {
     now: u64,
     /// What the door has sent and nobody has looked at yet, for each wire.
     sent: BTreeMap<u32, Vec<Vec<u8>>>,
+    /// The records of its LOGs: who, kind, body.
+    logs: Vec<(u8, u16, Vec<u8>)>,
+    last_log: u32,
+}
+
+/// The body of a record.
+fn body() -> histfmt::Put {
+    histfmt::Put::new()
+}
+
+/// What the record of a new disk says of a world, and of the first start.
+fn first_records() -> Vec<(u16, Vec<u8>)> {
+    let moment = body().u8(0).u32(0).u32(0).u8(rec::WHY_FIRST).u32(0);
+    let boot = body().u64(1).raw(&[0; 32]).u8(0);
+    let back = body().u8(0).u32(0).u32(u32::MAX).u8(rec::BY_START);
+    vec![
+        (rec::FORMAT, vec![]),
+        (rec::MOMENT, moment.done()),
+        (rec::BOOT, boot.done()),
+        (rec::BACK, back.str(b"").done()),
+    ]
 }
 
 /// A REPLY: its id, ok, the moment, the text.
 type Reply = (u32, u8, u32, String);
 
 impl Bench {
-    /// A door after the first G, and a world that has said its first HELLO.
-    fn new() -> Bench {
+    /// A door that has read these records, before the first G.
+    fn after(records: Vec<(u16, Vec<u8>)>) -> Bench {
         let mut bench = Bench {
             door: Door::new(),
             now: SECOND,
             sent: BTreeMap::new(),
+            logs: Vec::new(),
+            last_log: 0,
         };
+        for (no, (kind, body)) in (1..).zip(records) {
+            let time = SINCE_1970;
+            bench.door.replay(&Rec {
+                no,
+                time,
+                kind,
+                body,
+            });
+        }
         let mut out = Vec::new();
         let now = (bench.now, SINCE_1970 + bench.now);
-        bench.door.begin(now, 3, &[LOOK_RUNNING, 0], &mut out);
+        bench.door.looked(0, LOOK_RUNNING);
+        bench.door.begin(now, 3, &[512, 0], &mut out);
         bench.sort(out);
-        bench.on(In::Gate {
-            open: true,
-            stops: 0,
-        });
+        bench
+    }
+
+    /// The owner presses G.
+    fn go(&mut self, stops: u32) {
+        self.says(W_SCREEN, Put::new(screen::WANTGO, 0));
+        assert_eq!(self.logs.pop(), Some((WHO_FLOOR, rec::GO, vec![])));
+        self.logged();
+        let gook = self.take(W_SCREEN).pop();
+        assert_eq!(gook, Some(Put::new(screen::GOOK, 0).done()));
+        self.on(In::Gate { open: true, stops });
+    }
+
+    /// The answer to the last LOG.
+    fn logged(&mut self) {
+        let m = Put::new(history::LOGGED, self.last_log).u64(9);
+        self.history_says(m.u64(0).raw(&[0; 11]).done());
+    }
+
+    /// A door after the first G, and a world that has said its first HELLO.
+    fn new() -> Bench {
+        let mut bench = Bench::after(first_records());
+        bench.go(0);
         bench.hello(&[]);
         bench
+    }
+
+    fn says(&mut self, wire: u32, m: Put) {
+        let m = m.done();
+        self.on(In::Msg { wire, m: &m });
     }
 
     fn sort(&mut self, out: Vec<Out>) {
         for what in out {
             match what {
+                Out::Msg { wire: W_HISTORY, m } if m[..2] == history::LOG.to_le_bytes() => {
+                    let (_, id, mut get) = Get::open(&m).unwrap();
+                    let (who, one, kind) = (get.u8(), get.u16(), get.u16());
+                    assert_eq!(one, Some(1), "the door logs one record at a time");
+                    let body = get.str(65_536).unwrap().to_vec();
+                    get.end().unwrap();
+                    self.logs.push((who.unwrap(), kind.unwrap(), body));
+                    self.last_log = id;
+                }
                 Out::Msg { wire, m } => self.sent.entry(wire).or_default().push(m),
                 Out::Reset { .. } => panic!("this door resets nobody"),
             }
@@ -194,8 +264,8 @@ impl Bench {
 fn read_reply(m: &[u8]) -> Reply {
     let (what, id, mut get) = Get::open(m).unwrap();
     assert_eq!(what, port::REPLY);
-    let (ok, moment, code_no) = (get.u8().unwrap(), get.u32().unwrap(), get.u64().unwrap());
-    assert_eq!((code_no, get.raw(8).unwrap()), (0, &[0u8; 8][..]));
+    let (ok, moment) = (get.u8().unwrap(), get.u32().unwrap());
+    get.raw(8 + 8).unwrap(); // the record code: `the_record_code_and_how_full_it_is`
     let text = String::from_utf8(get.str(65_536).unwrap().to_vec()).unwrap();
     get.end().unwrap();
     assert!(text.len() <= 7_900, "{} bytes", text.len());
@@ -234,11 +304,12 @@ fn the_way_of_a_step() {
     b.done(call, 3, 0, "hi\n");
     let (what, asked, fields) = b.asked();
     assert_eq!(what, history::SAVE);
-    // World 0, why 1 = the end of a step, step 1, no note, no records.
-    assert_eq!(
-        fields,
-        Put::new(0, 0).u8(0).u8(1).u32(1).str(b"").u16(0).done()[8..]
-    );
+    // World 0, why 1 = the end of a step, step 1, no note, and one record: STEP
+    // with the step, the world, the tool, its arguments, `exit`, and `out_len`.
+    let step = body().u32(1).u8(0).u8(tool::RUN).str(&args).u32(3).u64(3);
+    let wanted = Put::new(0, 0).u8(0).u8(1).u32(1).str(b"").u16(1);
+    let wanted = wanted.u16(rec::STEP).str(&step.done()).done();
+    assert_eq!(fields, wanted[8..]);
     assert_eq!(b.replies(), []); // nobody hears of a result before its moment is kept
     b.saved(asked, 58);
     assert_eq!(b.reply(), (5, 1, 58, "exit 3, 1.2 s, 3 bytes\nhi\n".into()));
@@ -259,7 +330,7 @@ fn a_command_that_runs_on_becomes_a_job() {
         "{text}"
     );
     b.tool(2, tool::STATUS, |m| m);
-    assert!(b.reply().3.contains("jobs that go on: 1\n"));
+    assert!(b.reply().3.contains("Still running here: job 1.\n"));
 
     b.tool(3, tool::JOB, |m| m.u32(1).u32(5).u8(1));
     let (call, tool, step, _) = b.call();
@@ -269,7 +340,7 @@ fn a_command_that_runs_on_becomes_a_job() {
     b.saved(asked, 2);
     assert_eq!(b.reply().3, "job 1 stop: exit 137, 4 bytes\nend\n");
     b.tool(4, tool::STATUS, |m| m);
-    assert!(b.reply().3.contains("jobs that go on: none\n"));
+    assert!(b.reply().3.contains("No job runs here.\n"));
 }
 
 #[test]
@@ -369,7 +440,7 @@ fn one_step_at_a_time_and_sixteen_wait() {
     b.tool(19, tool::STEPS, |m| m.u32(0).u32(20));
     assert_eq!(
         b.reply().3,
-        "step 1     -            running        run echo 0"
+        "-          moment 0     start\nstep 1     -            running        run echo 0"
     );
     for id in 0..17 {
         let (call, _, step, _) = b.call();
@@ -403,6 +474,11 @@ fn a_world_that_does_not_answer() {
     let (next, ..) = b.call();
     b.done(call, 0, 0, "late\n");
     assert_eq!((b.replies(), b.take(W_HISTORY)), (vec![], vec![]));
+    // The record has the step too, so its number is not used again.
+    let args = Put::new(0, 0).str(b"true").str(b"").u32(2).done();
+    let step = body().u32(1).u8(0).u8(tool::RUN).str(&args[8..]);
+    let step = step.u32(rec::EXIT_NO_ANSWER as u32).u64(0).done();
+    assert_eq!(b.logs, [(0, rec::STEP, step)]);
     b.done(next, 0, 0, "");
     assert_eq!(b.asked().0, history::SAVE);
 }
@@ -578,7 +654,7 @@ fn a_broken_world_goes_back_by_itself() {
         "{steps}"
     );
     assert!(
-        steps.contains("-          moment 1     broke          exception 14"),
+        steps.contains("-          -            broke          exception 14 at 0x40100000, address 0x10\n-          moment 1     put back       (before: moment 2) the world broke"),
         "{steps}"
     );
 }
@@ -618,12 +694,11 @@ fn after_three_breaks_the_world_stays_stopped() {
 
     b.back(6, 1);
     b.breaks(); // history has not done it yet
-    let asked = b.take(W_HISTORY);
-    assert_eq!(asked.len(), 2);
-    assert_eq!(asked[0][..2], history::HOLD.to_le_bytes());
-    assert_eq!(asked[0][8..], [0, 0]); // on 0: it may run again
-    let id = Get::open(&asked[1]).unwrap().1;
+    let (what, id, _) = b.asked();
+    assert_eq!(what, history::BACK);
     b.backed(id, 1, 8);
+    let (what, _, fields) = b.asked();
+    assert_eq!((what, &fields[..]), (history::HOLD, &[0u8, 0][..])); // on 0: it may run again
     b.hello(&[]);
     assert_eq!(b.reply().1, 1);
     assert_eq!(b.whole_step(7, "works", 9).1, 1);
@@ -788,9 +863,9 @@ fn the_screen_gets_the_strip_and_the_steps() {
     let page = b.one(W_SCREEN);
     let (what, _, mut get) = Get::open(&page).unwrap();
     assert_eq!(what, screen::PAGE);
-    // View 1, from line 0 on, 1 line in all, 1 line here: world 0, moment 1, the text.
+    // View 1, from line 0 on, 2 lines in all, 2 lines here: world 0, moment 1, the text.
     let head = (get.u8(), get.u32(), get.u32(), get.u16());
-    assert_eq!(head, (Some(1), Some(0), Some(1), Some(1)));
+    assert_eq!(head, (Some(1), Some(0), Some(2), Some(2)));
     assert_eq!((get.u8(), get.u32()), (Some(0), Some(1)));
     // The bytes of the command stay as they are: the screen shows what cannot be seen.
     let line = get.str(999).unwrap();
@@ -821,6 +896,350 @@ fn a_world_that_this_pc_does_not_have() {
         m: &m,
     });
     assert!(b.reply().3.contains("why: this PC has no world 1"));
+}
+
+/// The text of the last STRIP: its last field, for warnings.
+fn alert(b: &mut Bench) -> String {
+    let strip = b.take(W_SCREEN).pop().expect("no STRIP");
+    let (what, _, mut get) = Get::open(&strip).unwrap();
+    assert_eq!(what, screen::STRIP);
+    get.raw(8 + 1 + 8 + 8 + 2).unwrap();
+    let worlds = get.u16().unwrap() as usize;
+    get.raw(worlds * (1 + 4 + 4 + 8)).unwrap();
+    assert_eq!(get.str(99), Some(&b""[..])); // the totals
+    let text = String::from_utf8(get.str(99).unwrap().to_vec()).unwrap();
+    assert!(text.len() < 48, "it does not fit into its field: {text}");
+    text
+}
+
+/// 10.4: "the gate opens | GO". And STOP is recorded afterwards.
+#[test]
+fn the_gate_opens_only_when_go_is_on_the_disk() {
+    let b = &mut Bench::after(first_records());
+    let want = || Put::new(screen::WANTGO, 0);
+    let go = (WHO_FLOOR, rec::GO, vec![]);
+    let stop = (WHO_FLOOR, rec::STOP, vec![rec::STOP_F12]);
+    b.take(W_SCREEN);
+    b.says(W_SCREEN, want());
+    b.says(W_SCREEN, want()); // G once more, before history has answered
+    assert_eq!(b.logs, std::slice::from_ref(&go));
+    assert_eq!(b.take(W_SCREEN), Vec::<Vec<u8>>::new());
+    // F12 before GO is on the disk: the record gets a STOP, and the gate stays closed.
+    b.on(In::Gate {
+        open: false,
+        stops: 1,
+    });
+    assert_eq!(b.logs, [go.clone(), stop.clone()]);
+    b.last_log -= 1;
+    b.logged();
+    assert!(!b.take(W_SCREEN).contains(&Put::new(screen::GOOK, 0).done()));
+    // F12 after GOOK, before the screen has called GO.
+    b.logs.clear();
+    b.says(W_SCREEN, want());
+    b.logged();
+    assert_eq!(
+        b.take(W_SCREEN).pop(),
+        Some(Put::new(screen::GOOK, 0).done())
+    );
+    b.on(In::Gate {
+        open: false,
+        stops: 2,
+    });
+    b.on(In::Gate {
+        open: false,
+        stops: 3,
+    }); // F12 again: nothing new
+    assert_eq!(b.logs, [go.clone(), stop.clone()]);
+    // And now it runs, and stops.
+    b.logs.clear();
+    b.go(3);
+    b.says(W_SCREEN, want());
+    assert_eq!(b.logs, []);
+    b.on(In::Gate {
+        open: false,
+        stops: 4,
+    });
+    assert_eq!(b.logs, [stop]);
+}
+
+#[test]
+fn without_room_for_go_the_gate_stays_closed() {
+    let b = &mut Bench::after(first_records());
+    b.says(W_SCREEN, Put::new(screen::WANTGO, 0));
+    let m = Put::new(history::FAILED, b.last_log).u8(2).u16(0);
+    b.history_says(m.str(b"THE RECORD IS FULL").done());
+    assert_eq!(alert(b), "THE RECORD IS FULL");
+}
+
+#[test]
+fn the_record_code_and_how_full_it_is() {
+    let b = &mut Bench::new();
+    let full = |full: [u8; 3]| {
+        let m = Put::new(history::SAVED, 0).u8(0).u32(1).u64(5).u32(9);
+        m.u64(77).raw(b"abcdefgh").raw(&full).done()
+    };
+    b.history_says(full([69, 100, 0]));
+    assert_eq!(alert(b), "WORLD 1 HAS USED 100% OF ITS RECORD");
+    b.history_says(full([70, 0, 0]));
+    assert_eq!(alert(b), "WORLD 0 HAS USED 70% OF ITS RECORD");
+    b.history_says(full([99, 100, 71]));
+    assert_eq!(alert(b), "THE LAST PART OF THE RECORD IS 71% FULL");
+    b.history_says(full([0, 0, 0]));
+    let strip = b.one(W_SCREEN);
+    assert_eq!(strip[17..33], *b"\x4d\0\0\0\0\0\0\0abcdefgh");
+    b.tool(1, tool::STATUS, |m| m);
+    let reply = b.one(W_PORT);
+    assert_eq!(reply[13..29], *b"\x4d\0\0\0\0\0\0\0abcdefgh");
+}
+
+/// 9.3: the timer of history saves too, and a break then goes back to that moment.
+#[test]
+fn a_timer_save_is_the_new_present_moment() {
+    let b = &mut Bench::new();
+    b.whole_step(1, "one", 1);
+    b.run(2, "long", 60);
+    let call = b.call().0;
+    b.saved(0, 2);
+    b.tool(3, tool::STATUS, |m| m);
+    let status = b.reply().3;
+    assert!(status.contains("\nmoment 2, saved 0 s ago; newest step 2\nrunning now: step 2"));
+    b.breaks();
+    let (what, asked, fields) = b.asked();
+    assert_eq!(
+        (what, &fields[..5]),
+        (history::BACK, &[0u8, 2, 0, 0, 0][..])
+    );
+    b.backed(asked, 2, 3);
+    let text = b.reply().3;
+    assert!(text.contains("If this step ran at that moment already, it goes on there as a job"));
+    b.hello(&[2]);
+    b.done(call, 0, 0, "late");
+    // To the moment before, and from there to the one of the timer.
+    b.back(4, 1);
+    let asked = b.asked().1;
+    b.backed(asked, 1, 4);
+    b.hello(&[]);
+    assert!(
+        b.reply().3.contains("\nNo step is undone."),
+        "step 2 never ended"
+    );
+    b.back(5, 2);
+    let asked = b.asked().1;
+    b.backed(asked, 2, u32::MAX);
+    b.hello(&[2]);
+    assert!(
+        b.reply()
+            .3
+            .starts_with("You are at moment 2 (saved while it ran). ")
+    );
+    b.back(6, 4);
+    let asked = b.asked().1;
+    b.backed(asked, 4, u32::MAX);
+    b.hello(&[]);
+    assert!(
+        b.reply()
+            .3
+            .starts_with("You are at moment 4 (kept before a put-back). ")
+    );
+}
+
+/// 9.6: "at 100% it stops for good".
+#[test]
+fn a_world_without_room_in_the_record_stops() {
+    let b = &mut Bench::new();
+    b.whole_step(1, "one", 1);
+    b.run(2, "runs", 60);
+    b.call();
+    b.run(3, "waits", 60);
+    b.history_says(Put::new(history::HELD, 0).u8(0).done());
+    let replies = b.replies();
+    assert_eq!(
+        replies.iter().map(|r| (r.0, r.1)).collect::<Vec<_>>(),
+        [(2, 0), (3, 0)]
+    );
+    assert!(
+        replies[0]
+            .3
+            .contains("why: world 0 has used up its part of the record")
+    );
+    assert!(
+        replies[1]
+            .3
+            .contains("changed: nothing. It was not started")
+    );
+    assert_eq!(alert(b), "WORLD 0 IS STOPPED: ITS RECORD IS FULL");
+    b.run(4, "refused", 60);
+    assert_eq!(b.reply().1, 0);
+
+    // The same when the save after a step finds no room.
+    let b = &mut Bench::new();
+    b.run(1, "one", 60);
+    let call = b.call().0;
+    b.done(call, 0, 0, "ok");
+    let asked = b.asked().1;
+    let m = Put::new(history::FAILED, asked).u8(2).u16(0);
+    b.history_says(
+        m.str(b"the part of world 0 in the record is used up")
+            .done(),
+    );
+    let text = b.reply().3;
+    assert!(
+        text.contains("no moment could be kept after it: the part of world 0"),
+        "{text}"
+    );
+    assert_eq!(alert(b), "WORLD 0 IS STOPPED: ITS RECORD IS FULL");
+    b.tool(2, tool::STEPS, |m| m.u32(0).u32(9));
+    assert!(
+        b.reply()
+            .3
+            .contains("step 1     -            not kept       run one")
+    );
+}
+
+/// 9.3: "nothing runs until the next start".
+#[test]
+fn when_the_disk_fails_every_step_ends() {
+    let b = &mut Bench::new();
+    b.run(1, "runs", 60);
+    b.call();
+    b.run(2, "waits", 60);
+    let m = Put::new(history::FAILED, 0).u8(1).u16(0);
+    b.history_says(m.str(b"THE DISK FAILED").done());
+    assert_eq!(b.replies().len(), 2);
+    assert_eq!(alert(b), "THE DISK FAILED");
+    b.run(3, "refused", 60);
+    let text = b.reply().3;
+    assert!(
+        text.contains("why: nothing runs any more: THE DISK FAILED"),
+        "{text}"
+    );
+    b.tool(4, tool::STATUS, |m| m);
+    assert!(
+        b.reply()
+            .3
+            .starts_with("world 0: stopped. nothing runs any more")
+    );
+}
+
+/// 10.7: a broken world whose moment is damaged can still go to another one.
+#[test]
+fn a_break_with_a_damaged_moment() {
+    let b = &mut Bench::new();
+    b.whole_step(1, "one", 1);
+    b.run(2, "wreck it", 60);
+    b.call();
+    b.breaks();
+    let asked = b.asked().1;
+    let m = Put::new(history::FAILED, asked).u8(3).u16(1).u32(0);
+    b.history_says(m.str(b"moment 1 is damaged on the disk").done());
+    let text = b.reply().3;
+    assert!(text.contains("its last good moment is damaged"), "{text}");
+    assert_eq!(alert(b), "WORLD 0 IS STOPPED: IT CANNOT GO BACK");
+    b.breaks(); // it still is
+    b.back(3, 0);
+    let asked = b.asked().1;
+    b.backed(asked, 0, 2);
+    assert_eq!(b.asked().0, history::HOLD);
+    b.hello(&[]);
+    assert_eq!((b.reply().1, b.whole_step(4, "again", 3).1), (1, 1));
+}
+
+#[test]
+fn what_the_start_says_about_the_disk() {
+    // A world without a BACK by 4: history could not load any of its moments.
+    let mut records = first_records();
+    records.pop();
+    let b = &mut Bench::after(records);
+    assert_eq!(alert(b), "WORLD 0 IS DAMAGED");
+    b.run(1, "x", 60);
+    assert!(
+        b.reply()
+            .3
+            .contains("why: world 0 is damaged on the disk: none of its moments")
+    );
+
+    // Moment 1 was damaged, and `older` is 1.
+    let mut records = first_records();
+    let moment = body().u8(0).u32(1).u32(0).u8(rec::WHY_TIMER).u32(0);
+    let back = body().u8(0).u32(0).u32(u32::MAX).u8(rec::BY_START);
+    records.extend([
+        (rec::MOMENT, moment.done()),
+        (rec::GO, vec![]),
+        (rec::BOOT, body().u64(2).raw(&[0; 32]).u8(1).done()),
+        (rec::BACK, back.str(b"").done()),
+    ]);
+    let b = &mut Bench::after(records);
+    let strip = b.take(W_SCREEN).pop().unwrap();
+    assert_eq!(strip[16], 1, "older");
+    b.sent.insert(W_SCREEN, vec![strip]);
+    assert_eq!(alert(b), "WORLD 0 IS AT 0: MOMENT 1 IS DAMAGED");
+    // The GO of the last start was ended by the start, not by an F12 of this one.
+    b.on(In::Gate {
+        open: false,
+        stops: 1,
+    });
+    assert_eq!(b.logs, []);
+}
+
+/// 10.7: three breaks count over a start too.
+#[test]
+fn a_world_that_broke_three_times_stays_stopped_after_a_start() {
+    let broke = |times| {
+        let m = body().u8(0).u32(14).u64(0).u64(0x10).u64(0x4010_0000);
+        (rec::BROKE, m.u8(times).done())
+    };
+    let start = |starts| {
+        let back = body().u8(0).u32(0).u32(u32::MAX).u8(rec::BY_START);
+        let boot = body().u64(starts).raw(&[0; 32]).u8(0).done();
+        [(rec::BOOT, boot), (rec::BACK, back.str(b"").done())]
+    };
+    let mut records = first_records();
+    records.extend([broke(1), broke(2), broke(3)]);
+    records.extend(start(2));
+    let b = &mut Bench::after(records);
+    let (what, _, fields) = b.asked();
+    assert_eq!((what, &fields[..]), (history::HOLD, &[0u8, 1][..]));
+    assert_eq!(alert(b), "WORLD 0 BROKE 3 TIMES: IT STAYS STOPPED");
+    // Two breaks before the start, and one after it.
+    let mut records = first_records();
+    records.extend([broke(1), broke(2)]);
+    records.extend(start(2));
+    let b = &mut Bench::after(records);
+    b.go(0);
+    b.hello(&[]);
+    b.breaks();
+    assert_eq!(b.asked().0, history::HOLD);
+}
+
+/// The world chooses what it says. It cannot give the door any number it likes.
+#[test]
+fn a_hello_names_at_most_one_unknown_step() {
+    let b = &mut Bench::new();
+    let numbers = |b: &mut Bench| {
+        b.tool(9, tool::STEPS, |m| m.u32(1).u32(99));
+        let text = b.reply().3;
+        let steps = text.lines().filter_map(|line| line.strip_prefix("step "));
+        let steps = steps.map(|line| line.split_once(' ').unwrap().0.to_string());
+        steps.collect::<Vec<_>>().join(" ")
+    };
+    b.whole_step(1, "one", 1);
+    // Not after a put-back: such a HELLO names nothing new.
+    b.hello(&[1, 2, 3, u32::MAX]);
+    b.whole_step(2, "two", 2);
+    assert_eq!((numbers(b).as_str(), b.logs.len()), ("1 2", 0));
+    b.back(3, 0);
+    let asked = b.asked().1;
+    b.backed(asked, 0, u32::MAX);
+    b.hello(&[2, 4, 5, u32::MAX]); // 3 would be the next one
+    b.reply();
+    assert_eq!((numbers(b).as_str(), b.logs.len()), ("1 2", 0));
+    b.back(4, 0);
+    let asked = b.asked().1;
+    b.backed(asked, 0, u32::MAX);
+    b.hello(&[3, 4, 5, u32::MAX]);
+    b.hello(&[4]);
+    b.reply();
+    assert_eq!((numbers(b).as_str(), b.logs.len()), ("1 2 3", 1));
 }
 
 /// Small, fast, and the same numbers for the same seed (xorshift64*).
@@ -858,7 +1277,9 @@ fn random_messages_never_make_it_panic() {
         history::BACKED,
         history::FAILED,
         history::HELD,
+        history::LOGGED,
         screen::SHOW,
+        screen::WANTGO,
     ];
     for _ in 0..200 {
         let b = &mut Bench::new();
@@ -881,7 +1302,7 @@ fn random_messages_never_make_it_panic() {
                 0 => b.breaks(),
                 1 => b.on(In::Gate {
                     open: random.below(2) == 0,
-                    stops: 1,
+                    stops: random.below(3) as u32,
                 }),
                 2 => b.on(In::Fresh { wire: W_PORT }),
                 3 => b.pass(random.next() % (20 * SECOND)),

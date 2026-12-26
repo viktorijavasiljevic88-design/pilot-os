@@ -13,7 +13,6 @@ pub mod history {
     pub const LOG: u16 = 0x0101;      pub const LOGGED: u16 = 0x0181;
     pub const SAVE: u16 = 0x0102;     pub const SAVED: u16 = 0x0182;
     pub const BACK: u16 = 0x0103;     pub const BACKED: u16 = 0x0183;
-    pub const LIST: u16 = 0x0104;     pub const MOMENTS: u16 = 0x0184;
     pub const REPLAY: u16 = 0x0105;   pub const RECORDS: u16 = 0x0185;
     pub const HOLD: u16 = 0x0106;     pub const HELD: u16 = 0x0186;
     pub const FAILED: u16 = 0x018F;

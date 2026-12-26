@@ -69,6 +69,9 @@ pub mod rec {
     pub const BY_AGENT: u8 = 1;   pub const BY_OWNER: u8 = 2;
     pub const BY_FLOOR: u8 = 3;   pub const BY_START: u8 = 4;
     pub const KEPT_NOTHING: u32 = u32::MAX;   // BACK.kept_as when nothing had to be kept
+    // STEP.exit when there is no exit code
+    pub const EXIT_FAILED: i32 = -1;     pub const EXIT_JOB: i32 = -2;       // `ok` was 0; the command runs on as a job
+    pub const EXIT_NO_ANSWER: i32 = -3;  pub const EXIT_UNDONE: i32 = -4;    // no DONE came: no moment belongs to this step
     // ASK.step and ASK.verdict
     pub const STEP_OF_TOOL: u32 = 0;          // not a program asked, but the agent's `send` tool
     pub const VERDICT_GO: u8 = 1; pub const VERDICT_HOLD: u8 = 2;

@@ -1,12 +1,14 @@
 //! Floor program 2, the door: the thin half.
 //!
-//! STAND-IN: it has NO RULES, NO PLACES and NO RECORD. NOT THE REAL DOOR. The
-//! real door (contract, section 10) decides what may leave. Nothing can leave
-//! through this one: there is no sender behind it, and no world hears of a
-//! place. What is real is the way of a step from an agent and back (10.8).
+//! NOT THE WHOLE DOOR YET: it has NO RULES AND NO PLACES. The whole one
+//! (contract, section 10) decides what may leave. Nothing can leave through
+//! this one: there is no sender behind it, and no world hears of a place.
+//! What is here is the way of a step from an agent and back (10.8), and the
+//! record of everything that was done.
 //!
 //! This program waits, looks, receives, asks the library `door::doorcore`,
-//! and sends. It never waits for one answer: it serves all its wires.
+//! and sends. Only at its start it waits for one answer, the whole record.
+//! After that it serves all its wires.
 #![cfg_attr(target_os = "none", no_std, no_main)]
 
 #[cfg(target_os = "none")]
@@ -20,20 +22,20 @@ fn main() {}
 mod program {
     extern crate alloc;
 
+    use abi::kinds::history;
     use abi::{
-        BROKE, FULL, GATE, GATE_OPEN, LOOK, LOOK_BROKEN, LOOK_EMPTY, LOOK_GATE, UNTIL, W_HISTORY,
-        W_PORT, W_SCREEN, WIRES, WORLDS, WorldLook, fresh, msg, room,
+        BROKE, FULL, GATE, GATE_OPEN, LOOK, LOOK_BROKEN, LOOK_GATE, MSG_MAX, NO_LIMIT, UNTIL,
+        W_HISTORY, W_PORT, W_SCREEN, WIRES, WORLDS, WorldLook, fresh, msg, room,
     };
     use alloc::collections::VecDeque;
     use alloc::format;
     use alloc::vec::Vec;
     use door::doorcore::{Door, In, Out};
+    use histfmt::Rec;
+    use rt::{Get, Put};
 
     /// So many messages of one wire at most, before the others are looked at.
     const AT_ONCE: usize = 32;
-    /// How long the door waits at its start for history to put in the worlds.
-    const START_MOST: u64 = 2_000_000_000;
-    const A_MOMENT: u64 = 10_000_000;
 
     /// LOOK at a world or at the gate.
     fn look_at(what: u64) -> WorldLook {
@@ -60,27 +62,26 @@ mod program {
     }
 
     pub fn main() -> ! {
-        rt::say("STAND-IN, not the real door: it has no rules, no places and no record.");
-        rt::say("Nothing can leave through it. An agent on COM2 can work in world 0.");
+        rt::say("this door has no rules and no places yet: nothing can leave through it.");
         let info = rt::info();
-        // Which worlds this image has is in StartInfo. History puts them in
-        // at its start; until then LOOK says Empty.
-        while (0..WORLDS as usize)
-            .any(|w| info.world_pages[w] > 0 && look_at(w as u64).state == LOOK_EMPTY)
-            && rt::now().0 < START_MOST
-        {
-            rt::wait(0, rt::now().0 + A_MOMENT);
-        }
-        let looks: Vec<u32> = (0..WORLDS).map(|w| look_at(w as u64).state).collect();
         let mut program = Program {
             door: Door::new(),
             waits: (0..WIRES).map(|_| VecDeque::new()).collect(),
             out: Vec::new(),
         };
+        let other = program.read_record();
+        let (starts, pages) = (info.starts, &info.world_pages);
         program
             .door
-            .begin(rt::now(), info.starts, &looks, &mut program.out);
+            .begin(rt::now(), starts, pages, &mut program.out);
+        if let Some(m) = other {
+            // The disk cannot be used: FAILED with id 0.
+            let wire = W_HISTORY;
+            program.on(In::Msg { wire, m: &m });
+        }
+        program.look_at_worlds();
         program.send();
+        rt::say("the record is read");
         let mut message = Vec::new();
         loop {
             let wires = program.door.reads_from();
@@ -93,11 +94,7 @@ mod program {
             }
             let news = rt::wait(mask, program.door.wake_at());
             if news & GATE != 0 {
-                let gate = look_at(LOOK_GATE);
-                program.on(In::Gate {
-                    open: gate.state == GATE_OPEN,
-                    stops: gate.vector,
-                });
+                program.look_at_gate();
             }
             if news & fresh(W_PORT) != 0 {
                 program.on(In::Fresh { wire: W_PORT });
@@ -110,6 +107,10 @@ mod program {
                         || rt::recv(wire, &mut message).is_err()
                     {
                         break;
+                    }
+                    if wire == W_SCREEN {
+                        // The key G counts from the F12 before it on.
+                        program.look_at_gate();
                     }
                     if wire == W_HISTORY {
                         // If a world broke before history saved it, that was
@@ -129,10 +130,55 @@ mod program {
         }
     }
 
+    /// One RECORDS (section 11): was it the last one, and its records.
+    fn records(m: &[u8]) -> Option<(bool, Vec<Rec>)> {
+        let (what, 0, mut get) = Get::open(m)? else {
+            return None;
+        };
+        let (last, count) = (get.u8()? != 0, get.u16()?);
+        let one = |_| {
+            Some(Rec {
+                no: get.u64()?,
+                time: get.u64()?,
+                kind: get.u16()?,
+                body: get.str(MSG_MAX)?.to_vec(),
+            })
+        };
+        let all = (0..count).map(one).collect::<Option<_>>()?;
+        (what == history::RECORDS).then_some((last, all))
+    }
+
     impl Program {
+        /// The start (section 4): the door takes the whole record from history.
+        /// `Some`: something else came in its place.
+        fn read_record(&mut self) -> Option<Vec<u8>> {
+            let all = Put::new(history::REPLAY, 0).u64(1).u32(0).done();
+            rt::send(W_HISTORY, &all).expect("the first message on this wire");
+            let mut m = Vec::new();
+            loop {
+                rt::wait(msg(W_HISTORY), NO_LIMIT);
+                if rt::recv(W_HISTORY, &mut m).is_err() {
+                    continue;
+                }
+                let Some((last, records)) = records(&m) else {
+                    return Some(m);
+                };
+                records.iter().for_each(|record| self.door.replay(record));
+                if last {
+                    return None;
+                }
+            }
+        }
+
         fn on(&mut self, i: In) {
             self.door.on(rt::now(), i, &mut self.out);
             self.send();
+        }
+
+        fn look_at_gate(&mut self) {
+            let gate = look_at(LOOK_GATE);
+            let (open, stops) = (gate.state == GATE_OPEN, gate.vector);
+            self.on(In::Gate { open, stops });
         }
 
         fn look_at_worlds(&mut self) {

@@ -126,7 +126,7 @@ Any other fault before the jump ends the same way: one line that says why, then 
 **Floor**
 
 1. history opens the disk (9.5), puts each world's current moment into memory, and writes `BOOT` and, for each world it could load, one `BACK` (by 4) into the record. For the world this is a put-back like any other: a new epoch (9.4), PUT, `PUTBACK`.
-2. door asks for the whole record and rebuilds its state from it.
+2. door asks for the whole record (REPLAY with id 0) and rebuilds its state from it. Until it has all of it, it takes no message from anybody else and sends no STRIP. Then it tells history which worlds stay stopped, because they broke three times (HOLD).
 3. screen shows `STOPPED`. Worlds, senders, net and port run only after the owner presses G. This is the same after every start, planned or not.
 
 **From boot program to kernel, and from kernel to programs** (`crates/abi/src/start.rs`):
@@ -638,6 +638,8 @@ Kinds 20 and above are kept for later versions.
 - `step` of an ASK: the step whose command asked; 0 = the agent's `send` tool. `verdict`: 1 go, 2 hold, 3 answered from send `other`, 4 refused because it looks like send `other` or, with `other` = 0, because 32 requests wait already.
 - Only verdicts 1 and 2 make a new send. With 3, 4, or a 2 for send `other` that still waits, `send` is 0 and `request` is empty. Such a 2 or 4 is recorded once per step.
 - SHOWN: `sent N` showed this send to the agent; `step` = the newest step of its world at that time. `wait N` writes it too, with `step` 0: that counts for the label (10.7), not for rule 7. It is not written again while it would say the same.
+- `exit` of a STEP is the one of DONE (section 11), or one of four numbers below 0: -1 the tool did not do its work (`ok` was 0), -2 the command runs on as a job, -3 no answer in time, -4 the world broke, stopped or was put back while the step ran. No moment belongs to a step with -3 or -4. The door writes these with LOG, `who` is the world, and `out_len` is 0. So the number of such a step is not used again after the next start. `tool` is 0 if only the number of the step is known (10.8); this one stands alone too.
+- `times` of a BROKE: how often the world has broken since its last step that ended with a DONE, or since the agent or the owner put it back; this break counts.
 - `result`: 0 complete, 1 never left, 2 unclear.
 - `args`: the arguments as in section 11, whole. A line of the agent has at most 64,000 bytes, so they always fit. `request` and `kept` up to 60,000. For reads `kept` is empty; the sum covers the whole answer.
 
@@ -655,9 +657,9 @@ Kinds 20 and above are kept for later versions.
 
 A plain record (`log`) does only steps 5 and 6. **Two flushes, never fewer.** Nothing that a kept moment uses is ever overwritten, so a power cut at any point leaves the last finished moment whole.
 
-history saves by itself when a world has run for 10 s since its last save. If `PAUSE` says it has not run, there is no save and no write; the lease is simply given again when `want` comes.
+**The timer.** history saves by itself when 10 s have passed since the last save of a world that has run since. After each save, and whenever `want` comes, a world gets a lease of 30 s, and its next save is due after 10 s. If `PAUSE` then says that it has not run, there is no save and no write. It gets RUN with a lease that is already over, and a new lease when `want` comes: that is when it wants to run again. So a world that only waits costs no write, and nobody wakes up for it. A world that is Broken by then is not saved by itself. The door hears of a timer save as SAVED with id 0.
 
-If a write or flush fails, history does not run the world again. No record, no run.
+If a write or flush fails, history does not run the world again. No record, no run. From then on no world runs, and nothing is written until the next start: which of the last writes are on the disk, nobody knows any more. The strip says `THE DISK FAILED`.
 
 A Broken world can be saved like any other; the moment gets its number. But the door never takes a moment as a good one if the world was Broken when it was saved. It goes back to the one before, and the step ends with an error.
 
@@ -702,7 +704,7 @@ First log `THIN`. Only after that is on disk are the blocks free. A block is fre
 - The other world and the next start are not touched by this.
 - When the floor's part is used up too, no start works any more: BOOT finds no room. Then nothing runs, and the strip says `THE RECORD IS FULL`. The disk can still be read with `check.py`. A start takes at most 3 blocks, so the last 10% of a record of 64 MB are enough for more than 500 starts.
 
-LOGGED, SAVED and BACKED tell the door how full the shares of world 0 and world 1 and the floor's part are, in percent (`full`). The third number stays 0 until no more than the floor's own 10% are left. From 70% on the strip warns.
+LOGGED, SAVED and BACKED tell the door how full the shares of world 0 and world 1 and the floor's part are, in percent (`full`). The third number stays 0 until no more than the floor's own 10% are left. From 70% on the strip warns: `WORLD 0 HAS USED 72% OF ITS RECORD`, and for the floor's part `THE LAST PART OF THE RECORD IS 72% FULL`.
 
 ### 9.7 The checker
 
@@ -851,8 +853,8 @@ So a command with several sends can simply run again after each yes of the owner
 
 - **Total** of a place = amounts of all sends that a rule or the owner let go in the last 24 hours, minus those that never left. They count from that decision on, so two payments at the same moment cannot both slip under the limit. The total counts all worlds and does not go down when a world goes back.
 - **Label** = all places with a READ, SENDING, ANSWER or SHOWN record, or an ASK answered from the record, since the last CLEAR. There is one label for both worlds, because the door cannot know whether one agent works in both. It also covers the agents outside, because they remember what they read. Going back does **not** shrink it. Only the owner clears it.
-- **Broken world:** LOOK, record BROKE, go back to the present moment (by 3). A step that was running ends with an error that says so. After three breaks without a finished step in between, the world stays stopped and the strip says so. The agent can still call `back` with an older moment.
-- **News.** When the owner, a break or a start has put back a world that had already done a step, the next `run` or `write` of its agent is not done. It answers with an error (12.2) that gives the news: the moment, which steps were running there and go on as jobs, what has left since, and what may have left. Without this an agent would start its last command a second time, next to the one that still runs. If the agent was waiting for a step when the world broke, the error of that step already gives the news, and the next `run` works.
+- **Broken world:** LOOK, record BROKE, go back to the present moment (by 3), or to the one before it if the world was Broken when that one was saved (9.3). A step that was running ends with an error that says so. After three breaks without a finished step in between, the world stays stopped and the strip says so. The agent can still call `back` with an older moment.
+- **News.** When the owner, a break or a start has put back a world that had already done a step, the next `run` or `write` of its agent is not done. It answers with an error (12.2) that gives the news: the moment, which steps were running there and go on as jobs, what has left since, and what may have left. Without this an agent would start its last command a second time, next to the one that still runs. The news comes when that `run` or `write` would begin, so after the HELLO of the world: it says which jobs run on. If the agent was waiting for a step when the world broke, the error of that step already gives the news, and the next `run` works.
 
 ### 10.8 One step, from the agent and back
 
@@ -869,6 +871,8 @@ port -> agent:    the result
 
 `run` and `job` have the time limit that the agent gives, `read` and `write` have 10 seconds. If the world gives no answer 5 seconds after the time limit, the agent gets an error that says so and offers `back`. One step at a time per world; up to 16 more wait in line. `status`, `steps`, `sent`, `withdraw` and `wait` are answered in between. `back` also works during a step. Whenever a world is put back, by anyone, the step that runs and those in line end with an error that says so.
 
+A step has its number from its CALL on. If the power fails while it runs, the record does not know it, but the world may: then its command runs on as a job of the last moment, and HELLO names it. So if the first HELLO after a put-back names the number after the newest step that the door knows, the door writes a STEP for it at once: `tool` 0, no `args`, `exit` -2. More than one such step cannot be missing, and a world cannot make the numbers jump.
+
 ## 11. Messages
 
 Every message: `kind u16, zero u16, id u32`, then the fields one after another without gaps. Kinds are written in hex here. An answer carries the id of its question. A message with an unknown kind, a `zero` that is not 0, a missing field or bytes left over is dropped and counted; so is an answer with an unknown id. Nobody waits for an answer without going on with other work.
@@ -882,16 +886,16 @@ An old id must never fit a new question. So the door counts its ids from `starts
 | 0101 | LOG | door | who u8 (9.6), list of (kind u16, body str) |
 | 0181 | LOGGED | history | first_no u64, code_no u64, code [8], full [3] |
 | 0102 | SAVE | door | world u8, why u8, step u32, note str, list of (kind u16, body str) |
-| 0182 | SAVED | history | world u8, moment u32, no u64, pages u32, code_no u64, code [8], full [3]. With id 0: a timer save |
+| 0182 | SAVED | history | world u8, moment u32, no u64, pages u32, code_no u64, code [8], full [3]. `no` is the number of the MOMENT record; the records that came with the SAVE follow it. With id 0: a timer save |
 | 0103 | BACK | door | world u8, to u32, by u8, note str |
-| 0183 | BACKED | history | world u8, to u32, kept_as u32, no u64, code_no u64, code [8], full [3] |
-| 0104 | LIST | door | world u8 |
-| 0184 | MOMENTS | history | list of (moment u32, no u64, time u64, why u8, step u32), newest 1,000 |
+| 0183 | BACKED | history | world u8, to u32, kept_as u32, no u64, code_no u64, code [8], full [3]. `no` is the number of the BACK record; the MOMENT of `kept_as` is the record right before it |
 | 0105 | REPLAY | door | from u64, count u32 (0 = all to the end) |
 | 0185 | RECORDS | history | last u8, list of (no u64, time u64, kind u16, body str) |
 | 0106 | HOLD | door | world u8, on u8 (1 = keep it stopped) |
-| 0186 | HELD | history | world u8 |
-| 018F | FAILED | history | why u8 (1 disk error, 2 full, 3 damaged, 4 no such moment), list of u32 (nearest moments), text str |
+| 0186 | HELD | history | world u8. With id 0: a timer save found no room, so this world has stopped (9.6) |
+| 018F | FAILED | history | why u8 (1 disk error, 2 full, 3 damaged, 4 no such moment), list of u32 (nearest moments), text str. With id 0: nothing runs until the next start, and `text` goes on the strip |
+
+The door sends REPLAY with id 0 only once, at its start. If the disk cannot be used (9.5), the answer is FAILED with id 0. A long record comes in many RECORDS; `last` is 1 in the last one.
 
 **Door and world, wires 3 and 4**
 
@@ -944,7 +948,7 @@ In DONE, `ok` is 1 if the tool did its work; if not, it is 0 and `text` says why
 
 After a SHOW the door sends a new PAGE at every change of that view, until the next SHOW. Line 0 is the newest. The `key` of a line is the moment in view 1, the send in view 2, the place in view 3, the record number in view 4. A send that waits is answered with CARD, everything else with PAGE.
 
-In STRIP the list holds the worlds in the order of their numbers, at most two. `state` is the number that LOOK gives (section 7): 0 empty, 1 paused, 2 running, 3 broken. `saved_at` counts from 1970. A `code_no` of 0 means that there is no record; only a stand-in for history says that. `older` is the number of 9.5. What else the strip must say about a world (damaged, stays stopped, record full) is text in `alert`. A STRIP with more than two worlds or with an `older` above 2 is dropped and counted.
+In STRIP the list holds the worlds in the order of their numbers, at most two. `state` is the number that LOOK gives (section 7): 0 empty, 1 paused, 2 running, 3 broken. `saved_at` counts from 1970. A `code_no` of 0 means that there is no record; only a stand-in for history says that. `older` is the number of 9.5. What else the strip must say is text in `alert`, the most important one first: the text of FAILED with id 0; `WORLD 0 IS DAMAGED` (none of its moments is whole); `WORLD 0 IS STOPPED: ITS RECORD IS FULL`; `WORLD 0 BROKE 3 TIMES: IT STAYS STOPPED`; `WORLD 0 IS STOPPED: IT CANNOT GO BACK` (it broke, and the moment it goes back to is damaged); `WORLD 0 IS AT 57: MOMENT 58 IS DAMAGED` (9.5, point 5); the two warnings of 9.6. A STRIP with more than two worlds or with an `older` above 2 is dropped and counted.
 
 **Door and port, wire 2.** 0681 `TOOL` from port: world u8, tool u8, arguments. 0601 `REPLY` from the door: ok u8, moment u32, code_no u64, code [8], text str.
 
@@ -1124,7 +1128,7 @@ Every program with real decisions is two pieces: a **library without any kernel 
 | `boot` | section 4 up to the jump | abi | prints `BootInfo` in QEMU |
 | `kernel` | sections 5, 6, 7 | abi, checks | `testworld` and the attack kit in QEMU |
 | `floor/history` | main loop, disk driver (one queue, one request at a time; reads 256 KB ahead, joins neighbouring writes); it reaches world memory only through its one `Pages` implementation | histfmt, rt | floorsim; QEMU |
-| `floor/door` | `doorcore` | checks, histfmt (only `Rec`), rt | floorsim |
+| `floor/door` | `doorcore` | checks, histfmt (only `Rec`, `Put` and `Get`), rt | floorsim; with the library of history on a disk in memory |
 | `floor/screen` | `view`, keyboard table, font | seal, rt | floorsim draws the screens as text |
 | `floor/sender` | `sendcore` | seal, rt | on the host against `bench/servers.py` |
 | `floor/net` | card, TCP/IP, names | rt | QEMU with a small test sender |
@@ -1143,7 +1147,7 @@ Every program with real decisions is two pieces: a **library without any kernel 
 
 **The root workspace.** The root `Cargo.toml` names every library of 14.4 once, with its version and settings; a crate takes one with `name = { workspace = true }`. A folder under `crates/`, `floor/` or `tools/` is a member as soon as it holds a `Cargo.toml` and a `src` folder. Write `Cargo.toml` before `src`: a folder with `src` and without `Cargo.toml` stops cargo for everybody. Each folder pattern in the root file must match at least one crate, or cargo stops too. So a new top folder gets its pattern in the root file together with its first crate. Three folders are workspaces of their own, with their own `Cargo.lock`: `world/` (worldsys and worldhost, for the host and the bare target), `kernel/testprogs/` (small programs for the kernel's own tests) and `bench/selftest/`. They stand in no pattern of the root file.
 
-**Most own lines** (not blank, not comment, not test): boot 700, kernel 4,300, history with histfmt 1,800, door 1,800, screen 1,200, sender 1,000, abi with checks, rt and seal 1,200. That is **12,000** for the trusted floor. net 1,000, port 1,200. worldsys has no limit, because nothing depends on it being right. Library lines are counted and published separately. Today they are at most 261,098 for the trusted floor: 220,456 in the sender, almost all of it encryption, and none in the kernel. If a part needs more, move work out of the floor before raising a number.
+**Most own lines** (not blank, not comment, not test): boot 700, kernel 4,100, history with histfmt 2,000, door 1,800, screen 1,200, sender 1,000, abi with checks, rt and seal 1,200. That is **12,000** for the trusted floor. (On 26 December 2026 history got 200 lines of the kernel. The disk library alone has 1,155, and with the driver of the disk and the main loop all of it is a little below 2,000. LIST and MOMENTS went away before that: the door knows all moments from the record.) net 1,000, port 1,200. worldsys has no limit, because nothing depends on it being right. Library lines are counted and published separately. Today they are at most 261,098 for the trusted floor: 220,456 in the sender, almost all of it encryption, and none in the kernel. If a part needs more, move work out of the floor before raising a number.
 
 ### 14.2 Interfaces of the floor
 
@@ -1241,7 +1245,7 @@ pub mod doorcore {  // floor/door: everything the door decides, without any kern
     impl Door {
         pub fn new() -> Door;
         pub fn replay(&mut self, r: &Rec);             // every record once, from number 1, at start
-        pub fn begin(&mut self, now: (u64, u64), starts: u64, looks: &[u32], out: &mut Vec<Out>);   // once, after the last replay; looks = LOOK of each world
+        pub fn begin(&mut self, now: (u64, u64), starts: u64, pages: &[u32], out: &mut Vec<Out>);   // once, after the last replay; pages = world_pages of StartInfo
         pub fn looked(&mut self, world: u8, state: u32);   // LOOK of a world that is not Broken
         pub fn on(&mut self, now: (u64, u64), i: In, out: &mut Vec<Out>);
         pub fn reads_from(&self) -> u64;               // wires it can take a message from now

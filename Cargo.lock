@@ -141,6 +141,8 @@ name = "door"
 version = "0.1.0"
 dependencies = [
  "abi",
+ "histfmt",
+ "history",
  "rt",
 ]
 
@@ -189,6 +191,7 @@ name = "history"
 version = "0.1.0"
 dependencies = [
  "abi",
+ "histfmt",
  "rt",
 ]
 

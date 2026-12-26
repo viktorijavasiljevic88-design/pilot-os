@@ -1,22 +1,31 @@
 [package]
 name = "history"
-description = "Floor program 1: saves worlds and puts them back, keeps the record (contract section 9)"
+description = "Floor program 1: owns the disk, saves worlds and puts them back, keeps the record (contract section 9)"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 
-# TODAY THIS IS A STAND-IN, NOT THE REAL HISTORY: it has no disk and no
-# record. It carries the first moment of world 0 inside its own file and keeps
-# moments in RAM. The real one gets `histfmt` and a disk driver.
-#
 # Two pieces, as section 14.1 asks:
-#   src/lib.rs    the library `keep`: moments in a fixed amount of memory. It
-#                 makes no kernel call and is tested on an ordinary computer.
-#   src/main.rs   the program: world memory, the calls of history, the door.
+#   src/lib.rs    the library: what history decides, and the driver of the
+#                 disk. It makes no kernel call and is tested on an ordinary
+#                 computer (tests/).
+#   src/main.rs   the program: the kernel calls, world memory, the main loop.
 [dependencies]
 abi = { workspace = true }
+histfmt = { path = "../../crates/histfmt" }
 rt = { workspace = true }
 
-# Broken builds (contract 15.8) of history get their `bad_...` features here.
+# Broken builds (contract 15.8). All of them are in histfmt; this program only
+# hands the names on, so that an image can be built with one of them.
 [features]
+bad_flush1 = ["histfmt/bad_flush1"]
+bad_flush2 = ["histfmt/bad_flush2"]
+bad_early_free = ["histfmt/bad_early_free"]
+bad_sum = ["histfmt/bad_sum"]
+bad_middle = ["histfmt/bad_middle"]
+bad_starts = ["histfmt/bad_starts"]
+bad_newer = ["histfmt/bad_newer"]
+bad_room = ["histfmt/bad_room"]
+bad_share = ["histfmt/bad_share"]
+bad_code = ["histfmt/bad_code"]
