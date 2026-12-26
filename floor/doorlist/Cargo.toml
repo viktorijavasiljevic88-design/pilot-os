@@ -1,0 +1,11 @@
+[package]
+name = "doorlist"
+description = "Stand-in in the place of door for the image world-slice: plays an agent with a fixed list of commands (test W00)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+abi = { workspace = true }
+rt = { workspace = true }

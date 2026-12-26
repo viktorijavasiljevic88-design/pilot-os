@@ -1,17 +1,23 @@
 [package]
 name = "door"
-description = "Floor program 2: rules, totals, and everything that leaves (contract section 10)"
+description = "Floor program 2: the way of a step, rules, totals, and everything that leaves (contract section 10)"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 
-# TODAY src/main.rs IS A STAND-IN, NOT THE REAL DOOR: it has no rules, no
-# places and no record, and nothing can leave through it. It lets world 0 run
-# a fixed list of commands. The real one gets `doorcore`, `checks` and `histfmt`.
+# TODAY THIS IS A STAND-IN, NOT THE REAL DOOR: it has no rules, no places and
+# no record, and nothing can leave through it. An agent can work in world 0
+# through it. The real one also gets `checks` and `histfmt`.
+#
+# Two pieces, as section 14.1 asks:
+#   src/lib.rs    the library `doorcore`. It makes no kernel call and is
+#                 tested on an ordinary computer (tests/doorcore.rs).
+#   src/main.rs   the thin program: waits, looks, receives, sends.
 [dependencies]
 abi = { workspace = true }
 rt = { workspace = true }
 
-# Broken builds (contract 15.8) of door get their `bad_...` features here.
+# Broken builds (contract 15.8). Each feature removes exactly one protection.
 [features]
+bad_noreturn = []   # the door ignores that a world broke (T03; test W01, check 6)

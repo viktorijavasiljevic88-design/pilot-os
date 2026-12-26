@@ -20,8 +20,14 @@
     python3 tools/build.py world-slice [--bad NAME]
         The image out/world-slice/ in which world 0 (64 MB) runs: the world
         kernel (world/build.py makes it) with the files of seed/busybox, the
-        screen, and the stand-ins for history and the door. Needs the files
-        that "python3 seed/fetch.py" fetches.
+        screen, the stand-in for history, and a door that plays an agent with
+        a fixed list of commands. Needs the files that "python3 seed/fetch.py"
+        fetches.
+
+    python3 tools/build.py agent-slice [--bad NAME]
+        The image out/agent-slice/: the same world, and an MCP client on this
+        computer can work in it as root, through COM2 (bench/bridge.py). The
+        door and history are still stand-ins: no rules, no way out, no disk.
 
     python3 tools/build.py devtest NAME screen=hello port=ticker [--world FILE]
         An image for the kernel's own tests (kernel/devtests): the real boot
@@ -35,7 +41,7 @@
     python3 tools/build.py selftest
         Checks the checks of this tool. Needs no cargo and takes a second.
 
-    Options for check, first-light, world-slice and devtest:
+    Options for check, first-light, world-slice, agent-slice and devtest:
       --bad NAME         switch on the cargo feature NAME (bad_...) in every crate that has it
       --target-dir DIR   where cargo keeps its files (default: CARGO_TARGET_DIR, else target/)
 
@@ -120,10 +126,15 @@ GROUPS = {
 # program gives it Range { 0, 0 }.
 PROGRAM_FILES = ["screen", "history", "door", "sender", "net", "port"]
 
-# Which floor programs are in which image. first-light is the slice without
-# worlds, with a port that only counts. world-slice has no port: an agent's
-# port that counts would only be in the way there.
-IMAGES = {"first-light": ["screen", "port"], "world-slice": ["screen", "history", "door"]}
+# Which crate of floor/ is in which place of an image. first-light is the
+# slice without worlds; `tick` stands in the place of port and only counts.
+# In world-slice, `doorlist` stands in the place of door and plays an agent
+# with a fixed list of commands. In agent-slice an agent connects from outside.
+IMAGES = {
+    "first-light": {"screen": "screen", "port": "tick"},
+    "world-slice": {"screen": "screen", "history": "history", "door": "doorlist"},
+    "agent-slice": {"screen": "screen", "history": "history", "door": "door", "port": "port"},
+}
 
 # World 0 of an image with a world: 64 MB (section 15.2). World 1 is absent.
 WORLD_PAGES = [64 * 256, 0]
@@ -358,12 +369,14 @@ def build_first_moment(target_dir, out, world_kernel, seed):
 def build_boot_file(target_dir, parts_dir, bad, programs, also_shared=False, tests=None, moment0=None):
     """Builds everything up to the boot program. Returns the path of the .efi file.
 
-    `programs` are the floor programs in the image. For an image of the
-    kernel's own tests, `tests` says which test program goes into which
-    place: {"screen": "hello"}. `moment0` is the first moment of world 0.
+    `programs` says which crate of floor/ goes into which place of the
+    image: {"screen": "screen"}. For an image of the kernel's own tests,
+    `tests` does the same for test programs: {"screen": "hello"}. `moment0`
+    is the first moment of world 0.
     """
     tests = tests or {}
-    bad.must_be_part_of(programs + ["kernel", "boot"])
+    crates = sorted(set(programs.values()))
+    bad.must_be_part_of(crates + ["kernel", "boot"])
     parts_dir.mkdir(parents=True, exist_ok=True)
     if moment0 is None:
         moment0 = parts_dir / "no-moment"
@@ -371,9 +384,9 @@ def build_boot_file(target_dir, parts_dir, bad, programs, also_shared=False, tes
     # Step 1: floor programs, and the test programs that stand in for floor programs.
     files = {}
     if programs:
-        floor = cargo_build(target_dir / "floor", BARE, (SHARED if also_shared else []) + programs, bad, bare_flags("floor"),
+        floor = cargo_build(target_dir / "floor", BARE, (SHARED if also_shared else []) + crates, bad, bare_flags("floor"),
                             env={"PILOT_MOMENT0": str(moment0)})
-        files.update({name: floor / name for name in programs})
+        files.update({place: floor / crate for place, crate in programs.items()})
     if tests:
         built = cargo_build(target_dir / "testprogs", BARE, sorted(set(tests.values())), None,
                             bare_flags("floor", TESTPROGS), workspace=TESTPROGS)
@@ -393,7 +406,8 @@ def build_boot_file(target_dir, parts_dir, bad, programs, also_shared=False, tes
     for name in PROGRAM_FILES:
         data = keep(files.get(name), parts_dir / name)
         floor_sum.update(data)
-        sizes.append(f"{name} {len(data):,}" + (f" ({tests[name]})" if tests and name in tests else ""))
+        crate = tests.get(name) or programs.get(name, name)
+        sizes.append(f"{name} {len(data):,}" + (f" ({crate})" if crate != name else ""))
 
     # Step 3: boot program. It takes the files in with include_bytes!(env!("PILOT_..."))
     # and needs none of the settings of 14.4, which are for the bare target.
@@ -520,7 +534,9 @@ def put_world_sizes(boot, pages):
 def command_check(args):
     bad = Bad(args.bad)
     target_dir = target_dir_of(args)
-    programs = [name for name in PROGRAM_FILES if (ROOT / "floor" / name / "Cargo.toml").exists()]
+    # Every place gets its own crate; the stand-ins of floor/ are compiled and checked too.
+    crates = [path.parent.name for path in sorted((ROOT / "floor").glob("*/Cargo.toml"))]
+    programs = {name if name in PROGRAM_FILES else f"({name})": name for name in crates}
     boot_file = build_boot_file(target_dir, target_dir / "check-parts", bad, programs, also_shared=True)
     # The kernel's test programs must compile and link like real floor programs.
     names = sorted(p.parent.name for p in TESTPROGS.glob("*/Cargo.toml"))
@@ -535,9 +551,10 @@ def command_first_light(args):
 
 
 def command_world_slice(args):
+    """world-slice and agent-slice: world 0 with the world kernel and the files of the seed."""
     if not (SEED / "bin" / "busybox").is_file():
         die(f"{SEED.relative_to(ROOT)} is not there: the files of world 0 come from it. Fetch them first: python3 seed/fetch.py")
-    build_image(args, "world-slice", IMAGES["world-slice"], world_kernel="worldsys")
+    build_image(args, args.command, IMAGES[args.command], world_kernel="worldsys")
 
 
 def command_devtest(args):
@@ -553,7 +570,7 @@ def command_devtest(args):
         tests[place] = crate
     if args.world and not Path(args.world).is_file():
         die(f"there is no world kernel file {args.world}")
-    build_image(args, f"devtest-{args.name}", ["history"] if args.world else [], tests, world_kernel=args.world)
+    build_image(args, f"devtest-{args.name}", {"history": "history"} if args.world else {}, tests, world_kernel=args.world)
 
 
 def build_image(args, name, programs, tests=None, world_kernel=None):
@@ -643,11 +660,12 @@ def command_selftest(args):
 
 def main():
     parser = argparse.ArgumentParser(description="The one official way to build Pilot OS.", epilog="See the top of this file for more.")
-    commands = parser.add_subparsers(dest="command", required=True, metavar="check | first-light | world-slice | devtest | selftest")
+    commands = parser.add_subparsers(dest="command", required=True, metavar="check | first-light | world-slice | agent-slice | devtest | selftest")
     for name, run, text in (
         ("check", command_check, "compile every crate for its target"),
         ("first-light", command_first_light, "build out/first-light/disk.img and vars.fd"),
         ("world-slice", command_world_slice, "build out/world-slice/: BusyBox runs in world 0"),
+        ("agent-slice", command_world_slice, "build out/agent-slice/: an MCP client works in world 0"),
         ("devtest", command_devtest, "build out/devtest-NAME/ with test programs from kernel/testprogs"),
     ):
         one = commands.add_parser(name, help=text)

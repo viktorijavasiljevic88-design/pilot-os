@@ -114,8 +114,13 @@ pub fn draw(to: &mut Grid, open: bool, starts: u64, strip: Option<&Strip>, now: 
     }
     // The record code of 9.1: the number of the last record and the first 16
     // hex digits of the sum of the last record block.
+    // CONTRACT? Section 11 has no value for a door without a record. Reading:
+    // `code_no` 0, because records count from 1 (9.1).
     let code = u64::from_be_bytes(strip.code);
-    let record = format!("record {}-{code:016x}", strip.code_no);
+    let record = match strip.code_no {
+        0 => String::from("no record yet"),
+        no => format!("record {no}-{code:016x}"),
+    };
     put(to, RECORD, record.as_bytes());
     put(to, WAITING, format!("waiting {}", strip.waiting).as_bytes());
     put(to, TOTALS, &strip.totals);

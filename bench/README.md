@@ -18,6 +18,7 @@ python3 bench/run.py T00 --image DIR      the same on another folder with disk.i
 python3 bench/run.py --broken T00         each broken build of T00 must fail at its named check
 python3 tools/build.py world-slice        build the image with a world: out/world-slice/
 python3 bench/run.py W00                  test W00 on out/world-slice/: BusyBox runs in world 0
+python3 bench/run.py W01                  test W01 on out/agent-slice/: an MCP client works in world 0
 python3 bench/run.py --broken             every broken build of every test of Pilot OS
 python3 bench/run.py selftest             the harness tests itself; needs no kernel
 python3 bench/run.py --broken selftest    the test of the test: every check of T00 must be able to fail
@@ -59,14 +60,34 @@ clock and the start from it.
 
 The image has two stand-ins, for history and for the door. The door plays an
 agent with a fixed list of commands and says the results on COM1.
-`floor/door/src/main.rs` lists its lines. So W00 cannot send a command of its
-own: that comes with the real agent port. The test presses G and F12, reads
+`floor/doorlist/src/main.rs` lists its lines. So W00 cannot send a command of
+its own: test W01 does that. The test presses G and F12, reads
 what the door says, and at check 5 compares all 64 MB of world memory at two
 moments while the gate is closed.
 
 Its broken build is `bad_stop_world`: worlds run while the gate is closed. It
 must fail at check 5 and cannot fail earlier, because the stand-in for the
 door does not look at the world's wire before the gate opens for the first time.
+
+## Test W01, "an agent works"
+
+W01 is the test of the third slice: an MCP client on this computer is root in
+world 0. It is `tests/w01_agent_port.py`; its first lines say what each of its
+seven checks looks at. The client is the official Python package `mcp`, in a
+process of its own (`tests/_mcp_client.py`), and it reaches the PC through
+`bridge.py`. No AI model takes part.
+
+It needs `mcp` 2.4.1. If the Python that runs the test does not have it, name
+one that does: `PILOT_MCP_PYTHON=/path/to/python python3 bench/run.py W01`.
+
+Its broken builds are `bad_mcp` (answers without their id: check 1) and
+`bad_noreturn` (nobody puts a broken world back: check 6).
+
+## bridge.py
+
+`python3 bench/bridge.py SOCKET` or `HOST:PORT` connects standard input and
+output to the agent port. Any MCP client can start it. How to use it with a
+running PC is in `docs/build-notes/agent-slice.md`, section 2.
 
 ## Test T00, "first light"
 

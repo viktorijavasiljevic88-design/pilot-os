@@ -317,7 +317,9 @@ fn worlds_that_the_door_does_not_name_stay_empty() {
 fn record_code_is_the_number_and_16_hex_digits() {
     let code = [0x7f, 0x3a, 0x9c, 0x21, 0xd0, 0xb4, 0xe6, 0xf8];
     for (code_no, code, text) in [
-        (0, [0; 8], "record 0-0000000000000000"),
+        // Records count from 1, so 0 means that the door has none.
+        (0, [0; 8], "no record yet"),
+        (0, code, "no record yet"),
         (1, [0, 0, 0, 0, 0, 0, 0, 1], "record 1-0000000000000001"),
         (1234, code, "record 1234-7f3a9c21d0b4e6f8"),
         (9_999_999, [0xff; 8], "record 9999999-ffffffffffffffff"),
@@ -414,7 +416,7 @@ fn newer_strip_message_replaces_the_older_one() {
         "record 1235-7f3a9c21d0b4e6f8"
     );
     assert_eq!(cells(&grid, 1, 32, 47).trim_end(), "waiting 0");
-    assert_eq!(line(&grid, DOOR_ROW), door_line(2, 0));
+    check_counts(&grid, true, 2, 0, "two good ones");
 }
 
 #[test]
@@ -447,7 +449,7 @@ fn message_that_cannot_be_read_is_dropped_and_counted() {
         refuse(&mut view, &odd, "zero is not zero");
     }
     // A kind that is not STRIP. Those of the door that are not built yet
-    // (PAGE, CARD, GOOK, SAID, PLACE) are dropped too.
+    // (CARD, GOOK, SAID, PLACE) are dropped too, and a PAGE with these fields.
     use abi::kinds::screen::{CARD, GOOK, PAGE, PLACE, RELEASE, SAID};
     for kind in [0, PAGE, CARD, GOOK, SAID, PLACE, RELEASE, 0x0101, 0xFFFF] {
         let mut other = good.clone();
@@ -485,13 +487,13 @@ fn message_that_cannot_be_read_is_dropped_and_counted() {
     tell(&mut view, &good);
     let grid = drawn(&view, 100 * SECOND);
     assert_eq!(cells(&grid, 0, 18, 29), "start 2     ");
-    assert_eq!(line(&grid, DOOR_ROW), door_line(1, dropped));
+    check_counts(&grid, true, 1, dropped, "after a good one");
     // And a bad one after it leaves the good one on the screen.
     tell(&mut view, &good[..good.len() - 1]);
     let after = drawn(&view, 100 * SECOND);
     assert_eq!(line(&after, 0), line(&grid, 0));
     assert_eq!(line(&after, 1), line(&grid, 1));
-    assert_eq!(line(&after, DOOR_ROW), door_line(1, dropped + 1));
+    check_counts(&after, true, 1, dropped + 1, "after one more bad one");
 }
 
 #[test]

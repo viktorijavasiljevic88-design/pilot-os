@@ -4,12 +4,12 @@ no door yet                                                                     
   This is the first slice of Pilot OS. It is a test build, not the whole system.
 
   Built so far:    the boot program, the kernel for programs and worlds, this screen with the strip above.
-                   One image also holds a world in which BusyBox runs, with stand-ins for history and the door.
+                   Other images also hold a world in which BusyBox runs. In one of them an agent can connect.
 
-  Not built yet:   the real history, the real door, the senders, the network program and the real port;
-                   on this screen: the views Steps, Waiting, Places and Record, the cards, typing of keys.
+  Not built yet:   the real history, the real door, the senders and the network program;
+                   on this screen: the views Waiting, Places and Record, the cards, typing of keys.
 
-  So no agent can connect, and nothing can be saved on the disk or sent out yet.
+  So no agent can connect to this image, and nothing can be saved on the disk or sent out yet.
 
   You can try the gate. G opens it: the strip turns blue, and what stands behind the gate runs. The first
   serial port shows what it says. F12 closes it: the strip turns red, and all of that stands still.

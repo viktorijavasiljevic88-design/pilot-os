@@ -4,16 +4,17 @@
 //! door, changes of the gate, codes of the keyboard. It asks the view for the
 //! screen as text and does what the view asks for in a `Do`.
 //!
-//! FIRST SLICE. Of the door's messages only STRIP is read. Of the keys of
-//! 13.1 only G does something. The rest is not built: views, cards, typing
-//! of keys.
+//! BUILT SO FAR. Of the door's messages, STRIP and PAGE of the view Steps are
+//! read. Of the keys of 13.1 only G does something. The rest is not built: the
+//! other views, moving in a view, cards, typing of keys. Before a door has
+//! spoken, the screen shows the text of the first slice (`body`).
 
-use crate::body;
+use crate::body::{self, Steps};
 use crate::keys::{Key, Keyboard};
 use crate::strip::{self, Strip};
-use abi::kinds::screen::STRIP;
+use abi::kinds::screen::{PAGE, SHOW, STRIP};
 use alloc::vec::Vec;
-use rt::Get;
+use rt::{Get, Put};
 
 /// The screen as text: 48 rows of 128 characters. Rows 0 and 1 are the strip.
 pub type Grid = [[u8; 128]; 48];
@@ -32,6 +33,7 @@ pub struct View {
     open: bool,
     keyboard: Keyboard,
     strip: Option<Strip>, // what the door said last; None = it has not spoken
+    steps: Option<Steps>, // the view Steps; None = its first page has not come
     read: u32,            // messages of the door that were read
     dropped: u32,         // and those that were dropped (section 11)
 }
@@ -47,28 +49,35 @@ impl View {
             open: false,
             keyboard: Keyboard::new(),
             strip: None,
+            steps: None,
             read: 0,
             dropped: 0,
         }
     }
 
     /// Takes one message of the door. A message that cannot be read is
-    /// dropped and counted (section 11). PAGE, CARD, GOOK, SAID and PLACE
-    /// are dropped too, because the parts that show them are not built.
+    /// dropped and counted (section 11). CARD, GOOK, SAID and PLACE are
+    /// dropped too, because the parts that show them are not built.
     ///
-    /// `out` is for GOOK, which must give `Do::Go` (13.1). No message gives
-    /// anything yet: see the key G in `key`.
+    /// The first STRIP says that there is a door. Then the view asks it once
+    /// for the newest steps (SHOW of view 1), and the door sends a new PAGE
+    /// after every change. GOOK, which must give `Do::Go` (13.1), is not built:
+    /// see the key G in `key`.
     pub fn msg(&mut self, m: &[u8], out: &mut Vec<Do>) {
-        let _ = out;
-        let strip = match Get::open(m) {
-            Some((STRIP, _, get)) => strip::read(get),
+        let read = match Get::open(m) {
+            Some((STRIP, _, get)) => strip::read(get).map(|strip| {
+                if self.strip.is_none() {
+                    // View 1 from its first line on, no line in full.
+                    let show = Put::new(SHOW, 0).u8(1).u32(0).u8(0).u32(0);
+                    out.push(Do::Msg(show.done()));
+                }
+                self.strip = Some(strip);
+            }),
+            Some((PAGE, _, get)) => body::read(get).map(|steps| self.steps = Some(steps)),
             _ => None,
         };
-        match strip {
-            Some(strip) => {
-                self.strip = Some(strip);
-                self.read = self.read.saturating_add(1);
-            }
+        match read {
+            Some(()) => self.read = self.read.saturating_add(1),
             None => self.dropped = self.dropped.saturating_add(1),
         }
     }
@@ -91,13 +100,12 @@ impl View {
         match self.keyboard.code(scancode) {
             // G: go, only while stopped (13.1).
             //
-            // FIRST SLICE, NOT WHAT THE CONTRACT WANTS. By 13.1 G does not
-            // open the gate by itself: the view sends WANTGO and keeps
-            // `stops`, the door puts the GO record on disk (10.4) and answers
-            // GOOK, and only then `msg` gives `Do::Go`. The first slice has
-            // no door and no record, so here G asks for GO at once. Whoever
-            // joins the screen to a door must build the three steps, or the
-            // gate opens without a record.
+            // NOT WHAT THE CONTRACT WANTS. By 13.1 G does not open the gate by
+            // itself: the view sends WANTGO and keeps `stops`, the door puts
+            // the GO record on disk (10.4) and answers GOOK, and only then
+            // `msg` gives `Do::Go`. No image has a record yet, so here G asks
+            // for GO at once. Whoever builds the record must build the three
+            // steps, or the gate opens without a record.
             Some(Key::Char(b'g' | b'G')) if !self.open => out.push(Do::Go(stops)),
             // Not built: 1 to 4, arrows, page up and down, Enter, Esc, B, C,
             // K, N, and the digits of a card.
@@ -114,6 +122,14 @@ impl View {
         if strip::DRAWN {
             strip::draw(to, self.open, self.starts, self.strip.as_ref(), now);
         }
-        body::draw(to, self.open, now.0, self.read, self.dropped);
+        match &self.strip {
+            None => body::draw(to, self.read, self.dropped),
+            Some(_) => body::draw_steps(to, self.steps.as_ref()),
+        }
+        let dropped = match &self.strip {
+            None => 0, // `body::draw` has said it
+            Some(_) => self.dropped,
+        };
+        body::draw_keys(to, self.open, now.0, dropped);
     }
 }

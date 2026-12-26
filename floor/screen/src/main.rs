@@ -5,8 +5,8 @@
 //! decision is in the library (lib.rs), which is tested on an ordinary
 //! computer.
 //!
-//! FIRST SLICE. There is no door yet, so nothing arrives on the wire, and
-//! the key G opens the gate without a record (see `View::key`).
+//! In the images first-light and world-slice nothing arrives on the door's
+//! wire. The key G opens the gate without a record (see `View::key`).
 #![cfg_attr(target_os = "none", no_std, no_main)]
 
 #[cfg(target_os = "none")]
@@ -128,8 +128,8 @@ mod program {
                     go(stops);
                     went = true;
                 }
-                // Nothing in the first slice makes a message. With a door,
-                // one that finds no room must wait for `room`.
+                // So far the only message is SHOW, once, into an empty wire.
+                // Whoever builds more must let a message wait for `room`.
                 Do::Msg(m) => {
                     if let Err(error) = rt::send(W_SCREEN, &m) {
                         rt::say(&format!("a message for the door is lost: error {error}"));

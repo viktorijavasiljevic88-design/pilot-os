@@ -1,20 +1,20 @@
 PILOT   RUNNING   start 2     world 0 running step 12 moment 57 saved 3 s ago  world 1 paused step 3 moment 4 saved 1 min ago
 record 1234-7f3a9c21d0b4e6f8    waiting 1       bank 12.34 of 100.00            TEST PICTURE: NO DOOR SENT THIS
+  step 12    -            running        run make
+  -          moment 57    back           (before: moment 58) the build broke after the second patch
+  step 11    moment 58    exit 1         run printf 'a\x5cn'; false\x0a# a line break in a command shows
 
-  This is the first slice of Pilot OS. It is a test build, not the whole system.
 
-  Built so far:    the boot program, the kernel for programs and worlds, this screen with the strip above.
-                   One image also holds a world in which BusyBox runs, with stand-ins for history and the door.
 
-  Not built yet:   the real history, the real door, the senders, the network program and the real port;
-                   on this screen: the views Steps, Waiting, Places and Record, the cards, typing of keys.
 
-  So no agent can connect, and nothing can be saved on the disk or sent out yet.
 
-  You can try the gate. G opens it: the strip turns blue, and what stands behind the gate runs. The first
-  serial port shows what it says. F12 closes it: the strip turns red, and all of that stands still.
 
-  Messages from the door: 1 read, 0 dropped
+
+
+
+
+
+
 
 
 

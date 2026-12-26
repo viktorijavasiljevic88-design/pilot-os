@@ -8,9 +8,10 @@ What works today:
 
 - The system starts in the emulator QEMU, a free program that imitates a PC, with its own boot program, its own kernel and the owner's screen with the stop button.
 - An unchanged BusyBox shell (the usual Linux commands) runs on our own kernel, in a computer of its own inside the system. The stop button freezes it, and it goes on where it was.
-- This inner computer can go back to an earlier moment while a program is running, and the program goes on from there. So far only one moment is kept, in memory.
+- An MCP client on your PC, for example Claude Code, can connect and work in that inner computer as root: run commands, read and write files. No AI model has been tried in it yet, only the official MCP test client.
+- After each step the whole inner computer is saved, running programs included, and the agent can go back to an earlier step. If it wrecks its own system, the last good moment comes back by itself. The moments are kept in memory only.
 
-Not there yet: a disk, the record, the rules for what may leave, the network, and the connection for an AI agent. Two parts are stand-ins that say so. npm does not run yet.
+Not there yet: a disk, the record, the rules for what may leave, and the network. Two parts are stand-ins that say so. Nothing can leave this computer. git, Python and npm do not run in it yet.
 
 ## The idea
 
@@ -53,6 +54,15 @@ python3 seed/fetch.py                  fetches BusyBox and checks it
 python3 tools/build.py world-slice     builds the image with BusyBox inside
 python3 bench/run.py W00               runs commands in it, stops it with F12, takes it back to an earlier moment
 ```
+
+With the connection for an AI agent (the test needs the Python package `mcp`):
+
+```
+python3 tools/build.py agent-slice     builds the image
+python3 bench/run.py W01               an MCP client works in it as root, goes back, wrecks it, and it comes back
+```
+
+How to connect your own client: `docs/build-notes/agent-slice.md`, section 2.
 
 ## What is in this repository
 

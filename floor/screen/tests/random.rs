@@ -124,7 +124,7 @@ fn random_strip_messages_stay_in_their_columns() {
         let grid = drawn_at(&view, now);
         let what = format!("round {round}");
         check(&grid, &what);
-        assert_eq!(line(&grid, DOOR_ROW), door_line(read, dropped), "{what}");
+        check_counts(&grid, read > 0, read, dropped, &what);
         if good {
             // Fields that always fit are there in full.
             assert_eq!(
@@ -134,11 +134,11 @@ fn random_strip_messages_stay_in_their_columns() {
             );
             if strip.code_no <= 9_999_999 {
                 let code = u64::from_be_bytes(strip.code);
-                assert_eq!(
-                    cells(&grid, 1, 0, 31).trim_end(),
-                    format!("record {}-{code:016x}", strip.code_no),
-                    "{what}"
-                );
+                let record = match strip.code_no {
+                    0 => "no record yet".to_string(),
+                    no => format!("record {no}-{code:016x}"),
+                };
+                assert_eq!(cells(&grid, 1, 0, 31).trim_end(), record, "{what}");
             }
             for (number, first) in [(0, 30), (1, 79)] {
                 let field = cells(&grid, 0, first, first + 48);

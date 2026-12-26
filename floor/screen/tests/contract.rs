@@ -125,6 +125,22 @@ fn columns_of_the_strip_are_those_of_section_13_1() {
 }
 
 #[test]
+fn page_and_show_have_the_fields_of_section_11() {
+    let contract = text::contract();
+    let section = text::section(&contract, "## 11. ");
+    for wanted in [
+        "| 0502 | PAGE | door | view u8, first u32, total u32, list of (world u8, key u32, line str) |",
+        "| 0583 | SHOW | screen | view u8, first u32, world u8, key u32 (0 = the list, else only this line, in full) |",
+        "The `key` of a line is the moment in view 1,",
+    ] {
+        assert!(
+            section.contains(wanted),
+            "section 11 no longer says: {wanted}"
+        );
+    }
+}
+
+#[test]
 fn strip_message_has_the_fields_of_section_11() {
     let contract = text::contract();
     let wanted = "| 0501 | STRIP | door | starts u64, older u8, code_no u64, code [8], waiting u16, \

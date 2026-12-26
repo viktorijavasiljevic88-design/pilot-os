@@ -6,15 +6,15 @@ edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 
-# TODAY src/main.rs IS A STAND-IN FOR TEST T00, NOT THE REAL PORT: it says
-# "tick N" about every 100 ms while it runs, and nothing else.
-#
-# What the port program needs by sections 14.1 and 14.4. The stand-in needs
-# only abi and rt; serde_json is for the real port.
+# Two pieces, as section 14.1 asks:
+#   src/lib.rs    the library `mcp`. It makes no kernel call and is tested on
+#                 an ordinary computer (tests/mcp.rs).
+#   src/main.rs   the thin program: the serial port COM2 by interrupts.
 [dependencies]
 abi = { workspace = true }
 rt = { workspace = true }
 serde_json = { workspace = true }
 
-# Broken builds (contract 15.8) of port get their `bad_...` features here.
+# Broken builds (contract 15.8). Each feature removes exactly one protection.
 [features]
+bad_mcp = []   # answers go to the agent without their id (T18; test W01, check 1)

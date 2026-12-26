@@ -38,12 +38,38 @@ pub fn drawn_at(view: &View, now: (u64, u64)) -> Box<Grid> {
     grid
 }
 
-/// Gives a view one message of the door. No message makes the view ask for
-/// anything yet: GOOK will, when G goes through the door (13.1).
+/// Gives a view one message of the door. The only thing that a message makes
+/// the view ask for is the list of steps, after the first STRIP. GOOK will
+/// ask for more, when G goes through the door (13.1).
 pub fn tell(view: &mut View, m: &[u8]) {
     let mut out = Vec::new();
     view.msg(m, &mut out);
-    assert_eq!(out, [], "a message of the door made the view ask for this");
+    if !out.is_empty() {
+        assert_eq!(
+            out,
+            [show()],
+            "a message of the door made the view ask for this"
+        );
+    }
+}
+
+/// SHOW (section 11): view 1 from its first line on, no line in full.
+pub fn show() -> Do {
+    let m = Put::new(abi::kinds::screen::SHOW, 0);
+    Do::Msg(m.u8(1).u32(0).u8(0).u32(0).done())
+}
+
+/// A PAGE of the view Steps: the world, the key (a moment) and the text of each line.
+pub fn page(lines: &[(u8, u32, &[u8])]) -> Vec<u8> {
+    let mut m = Put::new(abi::kinds::screen::PAGE, 0)
+        .u8(1)
+        .u32(0)
+        .u32(lines.len() as u32)
+        .u16(lines.len() as u16);
+    for (world, key, line) in lines {
+        m = m.u8(*world).u32(*key).str(line);
+    }
+    m.done()
 }
 
 /// One row of the grid as text.
@@ -118,8 +144,26 @@ impl Strip {
     }
 }
 
-/// The row of the first slice that counts the messages of the door.
+/// While no door has spoken, this row counts the messages of the door.
 pub const DOOR_ROW: usize = 16;
+
+/// Where the messages of the door are counted, after `read` good ones and
+/// `dropped` bad ones. `strips` = a good STRIP was one of them: then the view
+/// Steps has these rows, and the bottom row names the bad ones.
+pub fn check_counts(grid: &Grid, strips: bool, read: u32, dropped: u32, what: &str) {
+    if !strips {
+        assert_eq!(line(grid, DOOR_ROW), door_line(read, dropped), "{what}");
+        return;
+    }
+    let keys = line(grid, 47);
+    let said = format!("   {dropped} messages of the door could not be read   ");
+    assert_eq!(keys.contains(&said), dropped > 0, "{what}: {keys:?}");
+    assert_eq!(
+        keys.contains("could not be read"),
+        dropped > 0,
+        "{what}: {keys:?}"
+    );
+}
 
 /// What that row says after `read` good and `dropped` bad messages.
 pub fn door_line(read: u32, dropped: u32) -> String {

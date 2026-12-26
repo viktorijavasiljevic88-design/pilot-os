@@ -3,8 +3,8 @@
 The image out/world-slice/ holds the kernel, the screen, world 0 (the world
 kernel worldsys and the files of seed/busybox) and two stand-ins: one for
 history, without disk and record, and one for the door, which plays an agent
-with a fixed list of commands. floor/door/src/main.rs has that list and says
-what the lines of the door look like. One numbered check for each point:
+with a fixed list of commands. floor/doorlist/src/main.rs has that list and
+says what the lines of the door look like. One numbered check for each point:
 
     1  The image starts, the strip shows STOPPED, the stand-ins say what they
        are, and for 3 s nothing from the world appears on COM1.

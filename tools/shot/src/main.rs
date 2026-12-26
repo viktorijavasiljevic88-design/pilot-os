@@ -20,9 +20,9 @@
 //! The scenes:
 //! - `stopped`: after a start, before G. No door has spoken.
 //! - `running`: after G. No door has spoken.
-//! - `test-strip`: a STRIP message that this tool made up, to see every field
-//!   of the strip. No door exists yet. The warning field says so in the
-//!   picture itself.
+//! - `test-strip`: a STRIP and a PAGE that this tool made up, to see every
+//!   field of the strip and the view Steps. The warning field says in the
+//!   picture itself that no door sent them.
 //!
 //! Next to this crate lies `barehost/barehost.py`. It goes one step further:
 //! it runs the screen program as it was built for Pilot OS, on Linux, with a
@@ -53,8 +53,9 @@ fn scene(name: &str) -> Option<(Box<Grid>, bool)> {
         "stopped" => (false, 12 * SECOND),
         "running" => (true, 34 * SECOND),
         "test-strip" => {
-            // No message makes the view ask for anything yet.
+            // The view then asks for the steps. Here nobody hears it.
             view.msg(&test_strip(), &mut Vec::new());
+            view.msg(&test_page(), &mut Vec::new());
             (true, 100 * SECOND)
         }
         _ => return None,
@@ -87,6 +88,24 @@ fn test_strip() -> Vec<u8> {
         .str(b"bank 12.34 of 100.00") // totals
         .str(b"TEST PICTURE: NO DOOR SENT THIS") // alert
         .done()
+}
+
+/// A PAGE of the view Steps (section 11), in the form of floor/door.
+fn test_page() -> Vec<u8> {
+    let lines: [&[u8]; 3] = [
+        b"step 12    -            running        run make",
+        b"-          moment 57    back           (before: moment 58) the build broke after the second patch",
+        b"step 11    moment 58    exit 1         run printf 'a\\n'; false\n# a line break in a command shows",
+    ];
+    let mut m = rt::Put::new(abi::kinds::screen::PAGE, 0)
+        .u8(1) // view: Steps
+        .u32(0) // the first line of this page
+        .u32(3) // lines in all
+        .u16(3);
+    for line in lines {
+        m = m.u8(0).u32(57).str(line); // the world, the moment, the text
+    }
+    m.done()
 }
 
 /// The screen as 48 lines of text, without the spaces at their ends.

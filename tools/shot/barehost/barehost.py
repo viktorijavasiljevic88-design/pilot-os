@@ -550,7 +550,7 @@ class Rehearsal:
         print("7. Messages on the screen's wire, as a door would send them.")
         m.until(20.0)
         m.deliver(b"\x01\x05\x00")                                   # too short to be anything
-        m.deliver(struct.pack("<HHI", 0x0502, 0, 0) + bytes(3000))   # a kind that is not built, longer than rt's first buffer
+        m.deliver(struct.pack("<HHI", 0x0502, 0, 0) + bytes(3000))   # no good PAGE, and longer than rt's first buffer
         m.deliver(strip_message())
         m.until(20.5)
         screen = m.look(self.shots / "barehost-4-test-strip.png")
@@ -558,7 +558,8 @@ class Rehearsal:
               "  world 1 paused step 3 moment 4 saved 20 s ago", f"row 0: {screen.text(0).rstrip()!r}")
         check(screen.text(1).rstrip() == "record 1234-7f3a9c21d0b4e6f8    waiting 1       bank 12.34 of 100.00"
               "            TEST PICTURE: NO DOOR SENT THIS", f"row 1: {screen.text(1).rstrip()!r}")
-        check(screen.text(16).strip() == "Messages from the door: 1 read, 2 dropped", f"row 16: {screen.text(16).strip()!r}")
+        check("   2 messages of the door could not be read   " in screen.text(47), f"row 47: {screen.text(47).strip()!r}")
+        check("Steps: none yet" in screen.text(2), f"with a door the view Steps is there: {screen.text(2).strip()!r}")
         check(m.big_answers == 1, "the long message needed a second RECV with a bigger buffer")
         check(not m.screen.dead and not m.port.dead, f"both programs are alive ({m.screen.dead}, {m.port.dead})")
         print(f"        kernel calls: screen {m.screen.calls}, port {m.port.calls}, in {m.now / SECOND:.1f} s of simulated time")

@@ -1,0 +1,11 @@
+[package]
+name = "tick"
+description = "Stand-in in the place of port for the image first-light: it only counts while it runs (test T00)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+abi = { workspace = true }
+rt = { workspace = true }
