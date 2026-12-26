@@ -2,6 +2,7 @@
 //! are done: the loop that plays the kernel calls, WAIT with the door behind
 //! it, and history (one moment taken and put back, if asked for).
 
+use crate::asks::Place;
 use crate::door::{Door, News, Step};
 use crate::host::{Event, Moment, World};
 use crate::msg::Get;
@@ -10,6 +11,7 @@ use crate::sys::{self, Res};
 use crate::tree;
 use abi::{NO, NO_LIMIT, PUTBACK, UNTIL};
 use std::io::Write;
+use std::os::unix::net::UnixDatagram;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -21,6 +23,11 @@ pub struct Options {
     /// Size of the world in MB.
     pub mb: u32,
     pub steps: Vec<Step>,
+    /// The places that the world hears of, with their test servers.
+    pub places: Vec<Place>,
+    /// Take a moment before step N starts, and put the world back to it when step M has ended.
+    pub moment_step: Option<u32>,
+    pub back_step: Option<u32>,
     /// Take a moment before kernel call number N.
     pub moment_at: Option<u64>,
     /// Take a moment this many ms after the world took its first CALL.
@@ -68,6 +75,8 @@ enum WaitEnd {
 
 struct Driver<'a> {
     o: &'a Options,
+    /// The mark that this worldhost has a processor of the host for itself.
+    _processor: Option<UnixDatagram>,
     world: World,
     door: Door,
     report: Report,
@@ -113,6 +122,7 @@ impl<'a> Driver<'a> {
         let files = tree::read_folder(&o.seed)
             .map_err(|e| format!("cannot read the seed folder {}: {e}", o.seed.display()))?;
         let pages = o.mb.checked_mul(256).ok_or("the world is too big")?;
+        let processor = sys::take_processor();
         sys::start_tick()?;
         let mut report = Report::new(o.report.as_deref())?;
         let mut world = World::new(pages, abi::W_WORLD, b"world 0", &worldsys, &files)?;
@@ -130,10 +140,11 @@ impl<'a> Driver<'a> {
             ],
         );
         let mut door = Door::new(o.steps.clone());
-        door.hold = false;
+        door.asks.places = o.places.clone();
         let now = Instant::now();
         Ok(Driver {
             o,
+            _processor: processor,
             world,
             door,
             report,
@@ -175,7 +186,12 @@ impl<'a> Driver<'a> {
             self.first_taken
                 .is_some_and(|t| Instant::now() >= t + Duration::from_millis(ms))
         });
-        by_call || by_time
+        by_call || by_time || (self.is_before_moment_step() && self.door.is_idle())
+    }
+
+    /// The next step is the one before which a moment is to be taken.
+    fn is_before_moment_step(&self) -> bool {
+        self.moment.is_none() && !self.back_done && self.o.moment_step == Some(self.door.step + 1)
     }
 
     fn wants_back(&self) -> bool {
@@ -226,6 +242,7 @@ impl<'a> Driver<'a> {
     fn back(&mut self) -> Res<()> {
         self.show_log();
         let moment = self.moment.as_ref().ok_or("no moment to go back to")?;
+        let changed = self.world.changed_since(moment);
         self.world.put(
             Some(&moment.memory),
             &moment.regs,
@@ -245,6 +262,7 @@ impl<'a> Driver<'a> {
                 ("t", self.seconds()),
                 ("epoch", num(self.world.epoch)),
                 ("open_step", num(open.unwrap_or(0))),
+                ("changed_pages", num(changed as u64)),
                 ("kernel_time", num(self.world.now())),
             ],
         );
@@ -339,6 +357,13 @@ impl<'a> Driver<'a> {
                         ),
                     );
                 }
+                if !self.back_done && self.o.back_step == Some(d.step) {
+                    if self.moment.is_some() {
+                        return Flow::Back;
+                    }
+                    self.fail(EXIT_OWN_FAULT, "there is no moment to go back to");
+                    return Flow::End;
+                }
                 if self.has_triggers() && !self.back_done {
                     if self.moment.is_some() {
                         return Flow::Back;
@@ -350,7 +375,15 @@ impl<'a> Driver<'a> {
                     return Flow::End;
                 }
             }
-            News::Asked => self.report.add("asked", &[("calls", calls)]),
+            News::Asked { step, what } => self.report.add(
+                "asked",
+                &[
+                    ("step", num(step)),
+                    ("what", text(&what)),
+                    ("calls", calls),
+                    ("t", self.seconds()),
+                ],
+            ),
             News::Dropped(kind) => {
                 eprintln!("worldhost: the door dropped a message of kind {kind:#06x}");
                 self.report
@@ -373,7 +406,10 @@ impl<'a> Driver<'a> {
     fn poll(&mut self) -> Flow {
         self.last_poll = Instant::now();
         // While a put-back is still to come, no step starts after the first one.
-        self.door.hold = self.has_triggers() && !self.back_done && self.door.step >= 1;
+        self.door.hold = (self.has_triggers() && !self.back_done && self.door.step >= 1)
+            || self.is_before_moment_step()
+            // The put-back comes between the end of this step and the next one.
+            || (!self.back_done && self.o.back_step == Some(self.door.step));
         let mut all = Vec::new();
         self.door
             .poll(&mut self.world.to_door, &mut self.world.to_world, &mut all);

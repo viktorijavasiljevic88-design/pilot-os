@@ -11,11 +11,11 @@
 //! | `mem.rs`    | world pages; the memory of a process; page faults; fork | A     |
 //! | `exec.rs`   | ELF files, `#!`, start values of a program              | A     |
 //! | `files.rs`  | the file tree, the seed, open files, file numbers       | B     |
-//! | `pipes.rs`  | pipes, eventfd, epoll, poll                             | B     |
+//! | `pipes.rs`  | pipes, pairs of sockets, eventfd, epoll, poll           | B     |
 //! | `core.rs`   | main loop, threads, signals, the world's clock          | C     |
 //! | `proc.rs`   | processes, wait, futex                                  | C     |
 //! | `hand.rs`   | the agent's tools run, job, read, write (8.8)           | C     |
-//! | `http.rs`   | the network seen from inside (8.7)                      | C     |
+//! | `http.rs`   | the network seen from inside (8.7), the socket calls    | C     |
 //! | `calls.rs`  | the table from call number to function (8.4)            | C     |
 //!
 //! Shared by all, and changed only by adding: this file, `linux.rs`,

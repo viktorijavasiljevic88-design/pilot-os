@@ -372,6 +372,14 @@ impl World {
         })
     }
 
+    /// How many pages of the world hold other bytes now than in the moment. It
+    /// is what history would have to write to keep the present state too.
+    pub fn changed_since(&mut self, moment: &Moment) -> usize {
+        let now = self.mem.bytes().chunks_exact(PAGE as usize);
+        let then = moment.memory.chunks_exact(PAGE as usize);
+        now.zip(then).filter(|(a, b)| a != b).count()
+    }
+
     /// Puts a moment back, as 9.4 and PUT say: the memory; a new epoch and
     /// the number of the moment in WorldInfo; the registers, cleaned; all 256
     /// spaces empty; both queues of the wire empty; PUTBACK raised.
@@ -566,6 +574,7 @@ impl World {
             return Ok(err(BAD));
         };
         let mut entries: Vec<(u64, u32, u32)> = Vec::new();
+        let mut table = None; // the 2 MB of the entry before: its tables are counted already
         for (i, e) in raw.chunks_exact(16).enumerate() {
             let vaddr = get64(e, 0);
             let wpage = u32::from_le_bytes(e[8..12].try_into().unwrap());
@@ -578,12 +587,15 @@ impl World {
                 break;
             }
             // Page tables come from the world's own pool (5.4).
-            let needs = self.spaces[space].tables.needs(vaddr);
-            if self.frames_used + needs > self.frames_limit {
-                break;
+            if table != Some(vaddr >> 21) {
+                let needs = self.spaces[space].tables.needs(vaddr);
+                if self.frames_used + needs > self.frames_limit {
+                    break;
+                }
+                self.spaces[space].tables.add(vaddr);
+                self.frames_used += needs;
+                table = Some(vaddr >> 21);
             }
-            self.spaces[space].tables.add(vaddr);
-            self.frames_used += needs;
             entries.push((vaddr, wpage, rights));
         }
         self.frames_peak = self.frames_peak.max(self.frames_used);

@@ -25,6 +25,8 @@
 //! the call. If worldhost dies, the host kills all children (`PTRACE_O_EXITKILL`).
 
 use libc::{c_int, c_void, pid_t};
+use std::os::linux::net::SocketAddrExt;
+use std::os::unix::net::{SocketAddr, UnixDatagram};
 use std::time::Instant;
 
 pub type Res<T> = Result<T, String>;
@@ -671,6 +673,47 @@ pub fn start_tick() -> Res<()> {
         }
     }
     Ok(())
+}
+
+/// Keeps this process, and every child it makes later, on one processor of
+/// the host. worldhost, the world kernel and the programs of the world take
+/// turns; never do two of them run at once. On one processor each turn is
+/// handed over at once; on several, the host first has to wake another
+/// processor, which takes most of the time of a kernel call.
+///
+/// Several worldhosts that run side by side must not share a processor. Each
+/// takes one that no other has: the mark is a socket with a name that only one
+/// process can hold, and the host takes it back when this process ends. If
+/// none is free, nothing is changed. The mark must be kept as long as the world runs.
+pub fn take_processor() -> Option<UnixDatagram> {
+    const PROCESSORS: usize = 1024;
+    // SAFETY: plain calls with a set of the size that they are told.
+    unsafe {
+        let mut allowed: libc::cpu_set_t = std::mem::zeroed();
+        if libc::sched_getaffinity(0, size_of::<libc::cpu_set_t>(), &mut allowed) != 0 {
+            return None;
+        }
+        // Start with the one that the host has chosen for us: it was free a moment ago.
+        let here = libc::sched_getcpu().max(0) as usize;
+        for n in (here..PROCESSORS).chain(0..here.min(PROCESSORS)) {
+            if !libc::CPU_ISSET(n, &allowed) {
+                continue;
+            }
+            let name = format!("pilot-os-worldhost-processor-{n}");
+            let Ok(name) = SocketAddr::from_abstract_name(name.as_bytes()) else {
+                return None;
+            };
+            let Ok(mark) = UnixDatagram::bind_addr(&name) else {
+                continue; // another worldhost has it
+            };
+            let mut one: libc::cpu_set_t = std::mem::zeroed();
+            libc::CPU_SET(n, &mut one);
+            if libc::sched_setaffinity(0, size_of::<libc::cpu_set_t>(), &one) == 0 {
+                return Some(mark);
+            }
+        }
+    }
+    None
 }
 
 /// Random bytes from the host, for the kernel call RANDOM.

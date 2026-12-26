@@ -1,8 +1,8 @@
 # Downloaded programs never go into git (contract, section 2, rule 5).
-# fetch.py fetches them, checks their SHA-256 and builds the links.
+# fetch.py and fetch_npm.py fetch them and check their SHA-256.
 # Our own files (shell-test.sh, the files in etc/) stay in git.
 
-# The package as it was downloaded, and its copyright file.
+# The packages as they were downloaded, and the copyright file of BusyBox.
 /.cache/
 
 # seed/busybox: the BusyBox program and one link for every applet.
@@ -10,3 +10,11 @@
 /busybox/sbin/
 /busybox/usr/
 /busybox/linuxrc
+
+# seed/npm: made by fetch_npm.py from seed/busybox, Node, npm and the shared
+# libraries. Only our own files in it stay in git.
+/npm/*
+!/npm/root/
+/npm/root/*
+!/npm/root/.npmrc
+!/npm/root/demo/

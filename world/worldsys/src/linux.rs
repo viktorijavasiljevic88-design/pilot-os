@@ -45,10 +45,14 @@ pub const ENOSYS: i32 = 38;
 pub const ENOTEMPTY: i32 = 39;
 pub const ELOOP: i32 = 40;
 pub const ENOTSOCK: i32 = 88;
+pub const ENOPROTOOPT: i32 = 92;
+pub const EPROTONOSUPPORT: i32 = 93;
+pub const ESOCKTNOSUPPORT: i32 = 94;
 pub const EOPNOTSUPP: i32 = 95;
 pub const EAFNOSUPPORT: i32 = 97;
 pub const ENETUNREACH: i32 = 101;
 pub const ECONNRESET: i32 = 104;
+pub const EISCONN: i32 = 106;
 pub const ENOTCONN: i32 = 107;
 pub const ETIMEDOUT: i32 = 110;
 pub const ECONNREFUSED: i32 = 111;
@@ -109,6 +113,7 @@ pub const CALL_NAMES: &[(u64, &str)] = &[
     (72, "fcntl"),
     (74, "fsync"),
     (75, "fdatasync"),
+    (77, "ftruncate"),
     (79, "getcwd"),
     (80, "chdir"),
     (82, "rename"),
@@ -119,6 +124,7 @@ pub const CALL_NAMES: &[(u64, &str)] = &[
     (88, "symlink"),
     (89, "readlink"),
     (90, "chmod"),
+    (91, "fchmod"),
     (93, "fchown"),
     (95, "umask"),
     (96, "gettimeofday"),
@@ -156,6 +162,7 @@ pub const CALL_NAMES: &[(u64, &str)] = &[
     (262, "newfstatat"),
     (267, "readlinkat"),
     (273, "set_robust_list"),
+    (280, "utimensat"),
     (281, "epoll_pwait"),
     (288, "accept4"),
     (290, "eventfd2"),
@@ -254,6 +261,7 @@ pub const FIONBIO: u32 = 0x5421;
 
 // Bits of poll and epoll (the low ones are the same in both).
 pub const POLLIN: u32 = 1;
+pub const POLLRDHUP: u32 = 0x2000;
 pub const POLLPRI: u32 = 2;
 pub const POLLOUT: u32 = 4;
 pub const POLLERR: u32 = 8;

@@ -65,6 +65,8 @@ pub struct Fake {
     pub enters: u64,
     pub waits: u64,
     pub clears: Vec<u32>,
+    /// How often RANDOM was called.
+    pub randoms: u64,
     random_state: u64,
 }
 
@@ -85,6 +87,7 @@ impl Fake {
             enters: 0,
             waits: 0,
             clears: Vec::new(),
+            randoms: 0,
             random_state: 0x243F_6A88_85A3_08D3,
         }
     }
@@ -206,6 +209,7 @@ impl Kernel for Fake {
     }
 
     fn random(&mut self, to: &mut [u8]) {
+        self.randoms += 1;
         for b in to {
             self.random_state ^= self.random_state << 13;
             self.random_state ^= self.random_state >> 7;

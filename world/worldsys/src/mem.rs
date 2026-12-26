@@ -32,12 +32,19 @@
 //!
 //! - A page gets into a space when the program faults on it. With it go the
 //!   neighbours of the same 64 KB that need no new page (`AROUND`).
+//! - A program that fills memory without a file in order, page after page,
+//!   gets some pages ahead: as many as the run behind it has, 16 at most
+//!   (`take_ahead`). An install of npm packages then has a quarter of the faults.
+//!   CONTRACT? 8.5 says that a page is taken when it is first touched. Here a
+//!   few are taken just before that. They are never more than the pages that
+//!   the program has touched, and none are taken when the world gets full.
 //! - Each memory remembers the pages it has shown lately (`recent`). When the
 //!   kernel has emptied the space (a put-back, or the kernel just did it:
-//!   the sign is a fault on a page that the books call shown), the next
-//!   fault shows these pages again at once. Everything else comes back fault
-//!   by fault. So an emptied space costs one or two MAP calls, however big
-//!   the program is.
+//!   the sign is a fault on a page that the books call shown), these pages
+//!   are `missing`. The first fault brings a batch of them back, the newest
+//!   ones; the faults after it bring what they ask for. If the kernel empties
+//!   the space again before the program has got anywhere, the next batch is
+//!   twice as big; when the program gets on well, it shrinks again.
 //! - `epoch` counts how often the tables of a space were emptied. A chunk
 //!   notes the epoch its "shown" bits belong to, so forgetting everything
 //!   that was shown is one addition.
@@ -51,7 +58,11 @@
 //! mmap never fails for lack of pages. When no page is free for the memory
 //! of a program, the process that holds the most pages is ended with signal
 //! 9, one line goes to `/var/pilot/oom` and into the log, and the work goes
-//! on. If the process that asks is itself the biggest, it is the one that ends.
+//! on. If the process that asks is itself the biggest, it is the one that
+//! ends. It cannot end in the middle of its own Linux call or fault, because
+//! the code that serves it still needs its thread and its memory. So it is
+//! only noted (`Mems.doomed`), what it asked for fails, and the main loop
+//! ends it before it runs again (`end_doomed`).
 //!
 //! One `Memory` belongs to one space of the kernel and is named by that
 //! number. They live in `World.mem`. To use one, call `mem::with`, or the
@@ -323,6 +334,9 @@ pub struct Mems {
     lost: u64,
     /// Counts page faults; a memory notes the count of its last one (`Memory.stamp`).
     clock: u64,
+    /// Processes that must end because the world is full, but whose call or
+    /// fault was still being served. The main loop ends them (`end_doomed`).
+    doomed: Vec<Pid>,
     pub stats: Stats,
 }
 
@@ -335,6 +349,7 @@ impl Mems {
             shared: Vec::new(),
             lost: 0,
             clock: 0,
+            doomed: Vec::new(),
             stats: Stats::default(),
         }
     }
@@ -479,20 +494,34 @@ pub fn write<T: Copy>(w: &mut World, space: Space, at: u64, value: &T) -> Result
     put(w, space, at, bytes)
 }
 
+/// Ends the processes that were chosen while their own call or fault was
+/// being served (contract, 8.5: signal 9). The main loop calls this at the
+/// start of every round, so none of them runs again.
+pub fn end_doomed(w: &mut World) {
+    for pid in core::mem::take(&mut w.mem.doomed) {
+        crate::proc::end_process(w, pid, SIGKILL as i32);
+    }
+}
+
+/// True if this process ends at the start of the next round, because the world is full.
+pub fn is_doomed(w: &World, pid: Pid) -> bool {
+    w.mem.doomed.contains(&pid)
+}
+
 /// After a put-back every space of the kernel is empty (contract, PUT).
 /// Clears them once more, because the world kernel may have mapped pages
 /// between the put-back and the moment it noticed, and notes in every memory
 /// that nothing is shown. Each memory shows its last pages again at its next fault.
 pub fn after_put_back(w: &mut World) {
     w.mem.lost += 1;
-    let lost = w.mem.lost;
+    let (lost, calls) = (w.mem.lost, w.calls.made);
     for space in 0..MAX_SPACES {
         match &mut w.mem.seats[space as usize] {
             // A free space is empty in the kernel too: `Memory::end` cleared it.
             Seat::Free => continue,
             // A memory that is in use right now sees the new count itself (`Memory::look`).
             Seat::Out => {}
-            Seat::Here(m) => m.lost(lost),
+            Seat::Here(m) => m.lost(lost, calls),
         }
         w.k.clear(space);
     }
@@ -617,8 +646,17 @@ struct Slot {
 
 /// With a fault go its neighbours of the same 64 KB that need no new page.
 const AROUND: u64 = 16;
-/// So many pages a memory remembers as shown lately.
-const RECENT: usize = 512;
+/// A program that fills its memory in order gets up to so many pages ahead of its touch.
+const AHEAD: u64 = 16;
+/// So many pages a memory remembers as shown lately. A program that uses more
+/// pages than this again and again (Node uses some thousand) would come to a
+/// standstill if the kernel emptied its space often: each time it would get
+/// back what it needs last, and lose what it needs next.
+const RECENT: usize = 32_768;
+/// How many of them the first fault brings back after the space was emptied, at least.
+const BATCH: usize = 512;
+/// So many of them a child gets at fork. Most children start another program at once.
+const RECENT_FOR_CHILD: usize = 512;
 /// Beyond so many pages a change is not done page by page: the range is
 /// taken out of the kernel's tables and comes back by faults.
 const MANY: usize = 2 * MAP_MAX;
@@ -641,8 +679,14 @@ pub struct Memory {
     lost_seen: u64,
     /// The pages shown lately, oldest first. A page can be there twice or be gone meanwhile.
     recent: VecDeque<u64>,
-    /// The kernel has emptied the space and `recent` is not shown again yet.
+    /// The kernel has emptied the space: the pages of `recent` that are not
+    /// back yet, oldest first; whether the next fault brings a batch of them;
+    /// how many that are; and how many Linux calls the world had made when the
+    /// space was emptied last.
+    missing: Vec<u64>,
     reshow: bool,
+    batch: usize,
+    calls_then: u64,
     /// The kernel may hold tables for this space.
     kernel_used: bool,
     /// `Mems.clock` at its last fault.
@@ -673,7 +717,10 @@ impl Memory {
             epoch: 0,
             lost_seen: w.mem.lost,
             recent: VecDeque::new(),
+            missing: Vec::new(),
             reshow: false,
+            batch: BATCH,
+            calls_then: 0,
             kernel_used: false,
             stamp: w.mem.clock,
             peer: None,
@@ -953,16 +1000,36 @@ impl Memory {
     /// Looks whether a put-back has emptied all spaces since this memory last looked.
     fn look(&mut self, w: &World) {
         if self.lost_seen != w.mem.lost {
-            self.lost(w.mem.lost);
+            self.lost(w.mem.lost, w.calls.made);
         }
     }
 
     /// A put-back has emptied the space, and `after_put_back` has cleared it.
-    fn lost(&mut self, count: u64) {
+    fn lost(&mut self, count: u64, calls: u64) {
         self.lost_seen = count;
-        self.epoch += 1;
+        self.miss_all(calls);
         self.kernel_used = false;
+    }
+
+    /// The kernel's tables show nothing any more, and the program will want
+    /// its last pages back: from now on they are `missing`. `calls` = how many
+    /// Linux calls the world has made so far.
+    fn miss_all(&mut self, calls: u64) {
+        let mut missing = core::mem::take(&mut self.missing);
+        // Those that came back since the last time are in `recent` too.
+        missing.retain(|&vpage| !self.slot(vpage).is_some_and(|slot| slot.shown));
+        missing.extend(self.recent.drain(..));
+        let too_many = missing.len().saturating_sub(RECENT);
+        missing.drain(..too_many);
+        self.missing = missing;
+        self.batch = match calls - self.calls_then {
+            0 => (self.batch * 2).min(RECENT), // it only faulted: it needs more pages at once
+            1 | 2 => self.batch,
+            _ => (self.batch / 4 * 3).max(BATCH),
+        };
+        self.calls_then = calls;
         self.reshow = true;
+        self.epoch += 1;
     }
 
     /// Notes that the kernel's tables show nothing of this memory any more,
@@ -970,6 +1037,7 @@ impl Memory {
     pub fn forget_kernel(&mut self) {
         self.epoch += 1;
         self.kernel_used = false;
+        self.missing.clear();
         self.reshow = false;
         self.recent.clear();
     }
@@ -977,8 +1045,7 @@ impl Memory {
     /// The kernel has emptied the space, for example at a put-back. The books
     /// are kept: the next fault of the program shows its last pages again.
     pub fn kernel_lost_it(&mut self) {
-        self.epoch += 1;
-        self.reshow = true;
+        self.miss_all(self.calls_then);
     }
 
     /// Clears the tables of this space in the kernel and forgets what they showed.
@@ -991,6 +1058,11 @@ impl Memory {
     /// than all = the world's pool of page tables is used up. -1 = the kernel
     /// refused an entry, which must not happen.
     fn show(&mut self, w: &mut World, entries: &[MapEntry]) -> isize {
+        self.show_as(w, entries, true)
+    }
+
+    /// Like `show`. Without `news`, the pages stand in the list of recent pages already.
+    fn show_as(&mut self, w: &mut World, entries: &[MapEntry], news: bool) -> isize {
         let mut done = 0;
         for part in entries.chunks(MAP_MAX) {
             w.mem.stats.maps += 1;
@@ -1005,17 +1077,7 @@ impl Memory {
                 return if done > 0 { done } else { -1 };
             }
             let took = (took as usize).min(part.len());
-            for e in &part[..took] {
-                let vpage = e.vaddr / PAGE;
-                let was_shown = self.slot(vpage).is_some_and(|s| s.shown);
-                self.mark(vpage, true, e.rights & MAP_WRITE != 0);
-                if !was_shown {
-                    self.recent.push_back(vpage);
-                    if self.recent.len() > RECENT {
-                        self.recent.pop_front();
-                    }
-                }
-            }
+            self.note_shown(&part[..took], news);
             if took > 0 {
                 self.kernel_used = true;
             }
@@ -1025,6 +1087,41 @@ impl Memory {
             }
         }
         done
+    }
+
+    /// Writes into the books what MAP has just put into the kernel's tables.
+    fn note_shown(&mut self, entries: &[MapEntry], news: bool) {
+        let mut at = 0;
+        while let Some(first) = entries.get(at) {
+            // Entries of the same chunk follow each other most of the time: look it up once for them.
+            let key = first.vaddr / PAGE / CHUNK;
+            let same = entries[at..]
+                .iter()
+                .take_while(|e| e.vaddr / PAGE / CHUNK == key)
+                .count();
+            if self.chunks.contains_key(&key) {
+                self.chunk_mut(key * CHUNK); // brings its bits up to this epoch
+            }
+            let Some(chunk) = self.chunks.get_mut(&key) else {
+                at += same;
+                continue;
+            };
+            for e in &entries[at..at + same] {
+                let vpage = e.vaddr / PAGE;
+                let i = (vpage % CHUNK) as usize;
+                if chunk.page[i] == NONE {
+                    continue;
+                }
+                if news && !bit(&chunk.shown, i) {
+                    self.recent.push_back(vpage);
+                }
+                set_bit(&mut chunk.shown, i, true);
+                set_bit(&mut chunk.write, i, e.rights & MAP_WRITE != 0);
+            }
+            at += same;
+        }
+        let too_many = self.recent.len().saturating_sub(RECENT);
+        self.recent.drain(..too_many);
     }
 
     /// Shows entries of which the first is the page that a program waits
@@ -1082,42 +1179,51 @@ impl Memory {
         w.mem.stats.emptied += 1;
         // From here on the books say "nothing is shown". Make sure that this is so.
         w.k.clear(self.space);
-        self.epoch += 1;
+        self.miss_all(w.calls.made);
         self.kernel_used = false;
-        self.reshow = true;
     }
 
-    /// Shows again the pages that were shown lately, after the kernel emptied the space.
-    fn show_recent(&mut self, w: &mut World) {
+    /// Shows the newest of the pages that are missing since the kernel emptied the space.
+    fn bring_back(&mut self, w: &mut World) {
         self.reshow = false;
-        let recent = core::mem::take(&mut self.recent);
-        let mut entries = Vec::with_capacity(recent.len());
-        for vpage in recent {
-            let Some(slot) = self.slot(vpage) else {
+        let rest = self.missing.len().saturating_sub(self.batch);
+        let mut batch = self.missing.split_off(rest);
+        // They keep their place in the order in which the program came to need them.
+        self.recent.extend(&batch);
+        // Shown in the order of their addresses: neighbours need one look into
+        // the books, and one piece of the kernel's tables.
+        batch.sort_unstable();
+        batch.dedup();
+        let mut entries = Vec::with_capacity(batch.len());
+        let mut chunk: Option<(u64, &Chunk)> = None;
+        let mut area: Option<(u64, Area)> = None;
+        for vpage in batch {
+            let key = vpage / CHUNK;
+            if chunk.is_none_or(|(of, _)| of != key) {
+                chunk = self.chunks.get(&key).map(|c| (key, &**c));
+            }
+            let Some((_, c)) = chunk else { continue };
+            let Some(slot) = c.slot((vpage % CHUNK) as usize, c.epoch == self.epoch) else {
                 continue;
             };
             if slot.shown {
-                continue; // it is in the list twice
+                continue; // it came back by a fault of its own
             }
-            let Some((_, area)) = self.area_at(vpage * PAGE) else {
+            let addr = vpage * PAGE;
+            if !area.is_some_and(|(start, a)| start <= addr && addr < a.end) {
+                area = self.area_at(addr);
+            }
+            let Some((_, a)) = area.filter(|(_, a)| a.prot & RWX != 0) else {
                 continue;
             };
-            if area.prot & RWX == 0 {
-                continue;
-            }
-            let rights = rights_of(&area, &slot, w.mem.pages.holders(slot.page));
             entries.push(MapEntry {
-                vaddr: vpage * PAGE,
+                vaddr: addr,
                 wpage: slot.page,
-                rights,
+                rights: rights_of(&a, &slot, w.mem.pages.holders(slot.page)),
             });
-            self.mark(vpage, true, false); // for now, so that it is listed once
-        }
-        for e in &entries {
-            self.mark(e.vaddr / PAGE, false, false);
         }
         // If the pool is used up, the rest comes back by faults.
-        self.show(w, &entries);
+        self.show_as(w, &entries, false);
     }
 
     /// Takes `from..to` out of the kernel's tables if they show any of it.
@@ -1204,7 +1310,8 @@ impl Memory {
     /// The world is full. Ends the process that holds the most pages, with
     /// signal 9, and writes one line to /var/pilot/oom (contract, 8.5).
     /// True if another process was ended: pages may be free now. False if
-    /// the biggest is the one that asks: then its call fails, and it ends.
+    /// the biggest is the one whose call or fault is being served right now:
+    /// then what it asked for fails, and it ends in the next round (`end_doomed`).
     fn end_the_biggest(&mut self, w: &mut World) -> bool {
         // Which memories belong to a process that can be ended.
         let mut pids: Vec<(Space, Pid)> = Vec::new();
@@ -1213,7 +1320,9 @@ impl Memory {
                 pids.push((p.space, pid));
             }
         }
-        let mut biggest: Option<(u64, Space)> = None;
+        // The memory that asks, if a process lives in it (execve builds one that nobody lives in yet).
+        let of_self = pids.iter().any(|&(space, _)| space == self.space);
+        let mut biggest = of_self.then_some((self.own_pages, self.space));
         for (space, seat) in w.mem.seats.iter().enumerate() {
             if let Seat::Here(m) = seat
                 && pids.iter().any(|&(s, _)| s == space as Space)
@@ -1222,16 +1331,21 @@ impl Memory {
                 biggest = Some((m.own_pages, space as Space));
             }
         }
-        let (pages, victim) = match biggest {
-            Some((pages, space)) if pages > self.own_pages => (pages, space),
-            _ => (self.own_pages, self.space),
+        let Some((pages, victim)) = biggest else {
+            return false; // no process is there to be ended: the files hold everything
         };
         let ended: Vec<Pid> = pids
             .iter()
             .filter(|&&(space, _)| space == victim)
             .map(|&(_, pid)| pid)
             .collect();
+        // The process whose Linux call runs now, and whoever shares the memory
+        // that is in use now, cannot be taken away under the running code.
+        let busy = victim == self.space || ended.contains(&w.files.caller);
         for &pid in &ended {
+            if w.mem.doomed.contains(&pid) {
+                continue; // chosen already in this round, and written down
+            }
             let name = w
                 .procs
                 .get(pid)
@@ -1242,23 +1356,18 @@ impl Memory {
                 alloc::string::String::from_utf8_lossy(&name)
             );
             note_full(w, &line);
-        }
-        w.mem.stats.ended_for_room += 1;
-        if victim == self.space {
-            // This memory is in use right now, so its processes cannot be ended
-            // here. The signal waits for them at their next turn; the call that
-            // asked for the page fails.
-            for &pid in &ended {
-                if let Some(&t) = w.procs.get(pid).and_then(|p| p.threads.first()) {
-                    crate::core::pend(w, t, SIGKILL);
-                }
+            w.mem.stats.ended_for_room += 1;
+            if busy {
+                w.mem.doomed.push(pid);
             }
+        }
+        if busy {
             return false;
         }
         for &pid in &ended {
             crate::proc::end_process(w, pid, SIGKILL as i32);
         }
-        !ended.is_empty()
+        true
     }
 
     /// A page of shared memory without a file. Made at its first touch.
@@ -1375,8 +1484,38 @@ impl Memory {
         self.slot(vpage)
     }
 
+    /// The program has touched page `vpage` of memory without a file for the
+    /// first time. If the pages below it are there already, it fills its memory
+    /// in order: then it gets as many pages ahead as that run is long, `AHEAD`
+    /// at most. Gives the first page that it did not get.
+    fn take_ahead(&mut self, w: &mut World, vpage: u64, start: u64, area: &Area) -> u64 {
+        let lowest = start / PAGE;
+        let run = (1..=AHEAD)
+            .take_while(|n| vpage >= lowest + n && self.slot(vpage - n).is_some())
+            .count() as u64;
+        if run < 2 {
+            return vpage + 1; // one neighbour is no run yet
+        }
+        // They stay inside the area and inside the 2 MB of one page table.
+        let end = (vpage + 1 + run)
+            .min(area.end / PAGE)
+            .min((vpage / CHUNK + 1) * CHUNK);
+        for near in vpage + 1..end {
+            let plenty = w.mem.pages.free() > w.mem.pages.total() / 16;
+            if !plenty || self.slot(near).is_some() {
+                return near;
+            }
+            let Some(page) = w.mem.pages.alloc() else {
+                return near;
+            };
+            self.set_slot(near, page, false, false, true);
+        }
+        end
+    }
+
     /// Puts the page of `vpage` into the kernel's tables, and with it its
-    /// neighbours of the same 64 KB and the same area that need no new page.
+    /// neighbours of the same 64 KB and the same area that need no new page,
+    /// and those up to `ahead` that were just taken for it.
     /// `write` = the program wanted to write.
     fn show_around(
         &mut self,
@@ -1385,6 +1524,7 @@ impl Memory {
         start: u64,
         area: &Area,
         write: bool,
+        ahead: u64,
     ) -> Result<(), u32> {
         let slot = self.slot(vpage).ok_or(SIGSEGV)?;
         let mut entries = Vec::with_capacity(AROUND as usize);
@@ -1395,7 +1535,9 @@ impl Memory {
         });
         // All of them lie in the 2 MB of one page table: they need no table that the first does not need.
         let first = (vpage / AROUND * AROUND).max(start / PAGE);
-        let last = (vpage / AROUND * AROUND + AROUND).min(area.end / PAGE);
+        let last = (vpage / AROUND * AROUND + AROUND)
+            .min(area.end / PAGE)
+            .max(ahead);
         for near in (first..last).filter(|&near| near != vpage) {
             let Some(slot) = self
                 .slot(near)
@@ -1820,17 +1962,23 @@ impl Memory {
             self.emptied(w);
         }
         if self.reshow {
-            self.show_recent(w);
+            self.bring_back(w);
             if self.slot(vpage).is_some_and(|slot| had(&slot)) {
                 return Ok(());
             }
         }
+        let is_new = area.file.is_none() && area.shared.is_none() && self.slot(vpage).is_none();
         match self.page_for(w, vpage, start, &area, write) {
             Ok(_) => {}
             Err(ENOMEM) => return Err(SIGKILL),
             Err(_) => return Err(SIGBUS),
         }
-        self.show_around(w, vpage, start, &area, write)
+        let ahead = if is_new {
+            self.take_ahead(w, vpage, start, &area)
+        } else {
+            vpage + 1
+        };
+        self.show_around(w, vpage, start, &area, write, ahead)
     }
 
     /// fork: a new memory with the same content. No page is copied now. Both
@@ -1882,14 +2030,15 @@ impl Memory {
         // MAP replaces an older mapping, so write access can be taken away.
         // For a very big program one CLEAR is cheaper; its pages come back by faults.
         if read_only.len() > MANY * 2 || self.show(w, &read_only) != read_only.len() as isize {
-            let recent = core::mem::take(&mut self.recent);
-            self.clear(w);
-            self.recent = recent;
-            self.reshow = true;
+            w.k.clear(self.space);
+            self.miss_all(w.calls.made);
+            self.kernel_used = false;
         }
         // The child starts with the pages that its parent used last.
-        let mut first: Vec<MapEntry> = Vec::with_capacity(self.recent.len());
-        for &vpage in &self.recent {
+        // (If all of them are missing now, it starts with none and gets them by faults.)
+        let skipped = self.recent.len().saturating_sub(RECENT_FOR_CHILD);
+        let mut first: Vec<MapEntry> = Vec::with_capacity(self.recent.len() - skipped);
+        for &vpage in self.recent.iter().skip(skipped) {
             let Some(slot) = child.slot(vpage) else {
                 continue;
             };
@@ -2038,9 +2187,10 @@ impl Memory {
                 result = Err(EFAULT);
                 break;
             };
-            let Some((start, area)) = self.area_for(addr).filter(|(_, a)| {
-                a.prot & PROT_WRITE != 0 || (force && a.flags & MAP_SHARED == 0)
-            }) else {
+            let Some((start, area)) = self
+                .area_for(addr)
+                .filter(|(_, a)| a.prot & PROT_WRITE != 0 || (force && a.flags & MAP_SHARED == 0))
+            else {
                 result = Err(EFAULT);
                 break;
             };
@@ -2234,9 +2384,17 @@ fn note_full(w: &mut World, line: &str) {
 // The Linux calls of this file
 // ---------------------------------------------------------------------------
 
+/// The broken build of T20: memory that is writable and runnable at once is refused.
+fn refused_wx(prot: u32) -> bool {
+    cfg!(feature = "bad_wx") && prot & (PROT_WRITE | PROT_EXEC) == PROT_WRITE | PROT_EXEC
+}
+
 pub fn sys_mmap(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
     let (at, len, prot, flags, fd, offset) =
         (a[0], a[1], a[2] as u32, a[3] as u32, a[4] as i32, a[5]);
+    if refused_wx(prot) {
+        return Err(EACCES);
+    }
     if !matches!(
         flags & MAP_TYPE,
         MAP_SHARED | MAP_PRIVATE | MAP_SHARED_VALIDATE
@@ -2258,6 +2416,9 @@ pub fn sys_munmap(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
 }
 
 pub fn sys_mprotect(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
+    if refused_wx(a[2] as u32) {
+        return Err(EACCES);
+    }
     let space = w.space_of(t)?;
     with(w, space, |m, w| m.protect(w, a[0], a[1], a[2] as u32))?.map(|()| 0)
 }

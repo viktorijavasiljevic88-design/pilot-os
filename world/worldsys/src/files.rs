@@ -62,7 +62,7 @@ use alloc::vec::Vec;
 /// The root folder.
 pub const ROOT: Ino = 1;
 /// The one node behind everything that has no file of its own (eventfd,
-/// epoll, sockets), as Linux has one for all of them.
+/// epoll), as Linux has one for all of them.
 pub const ANON: Ino = 2;
 /// How many links a path may go through.
 const LINKS_MOST: u32 = 40;
@@ -76,11 +76,12 @@ const FILE_MOST: u64 = (u32::MAX as u64) * PAGE;
 /// One read or write call moves at most this much, as on Linux.
 const CALL_MOST: u64 = 0x7FFF_F000;
 
-/// The device numbers that `stat` shows for the tree, /proc, pipes and the nameless node.
+/// The device numbers that `stat` shows for the tree, /proc, pipes, the nameless node and sockets.
 const DEV_TREE: u64 = 0x10;
 const DEV_PROC: u64 = 0x11;
 const DEV_PIPE: u64 = 0x12;
 const DEV_ANON: u64 = 0x13;
+const DEV_SOCKET: u64 = 0x14;
 
 // Numbers of Linux that linux.rs does not have (kept here, so that three
 // builders do not write to that file at once).
@@ -109,6 +110,7 @@ const DT_CHR: u8 = 2;
 const DT_DIR: u8 = 4;
 const DT_REG: u8 = 8;
 const DT_LNK: u8 = 10;
+const DT_SOCK: u8 = 12;
 
 // ---------------------------------------------------------------------------
 // The tree
@@ -244,7 +246,10 @@ pub enum Kind {
     SelfLink,
     /// A pipe: its number in pipes.rs. It has no name; both ends point to it.
     Pipe(usize),
-    /// The nameless node behind eventfd, epoll and sockets (`ANON`).
+    /// A socket. It has no name; its one open file points to it, and `fstat`
+    /// shows its number. It cannot be opened through a path.
+    Socket,
+    /// The nameless node behind eventfd and epoll (`ANON`).
     Anon,
     /// `/proc/PID/cwd`: a link that leads straight to a node, whatever its path is now.
     Cwd(Pid),
@@ -263,6 +268,8 @@ pub enum Source {
     Filesystems,
     Mounts,
     CpuInfo,
+    /// `/proc/stat`: how the one processor of the world has spent its time.
+    CpuTimes,
     /// `/proc/sys/vm/overcommit_memory`: memory is promised freely (8.5).
     Overcommit,
     /// `/proc/pilot/refused`: the calls and control codes that were refused.
@@ -377,6 +384,7 @@ fn dtype(kind: &Kind) -> u8 {
         Kind::Link(_) | Kind::SelfLink | Kind::Cwd(_) => DT_LNK,
         Kind::Device(_) => DT_CHR,
         Kind::Pipe(_) => DT_FIFO,
+        Kind::Socket => DT_SOCK,
         Kind::File { .. } | Kind::Text(_) | Kind::Mem(_) | Kind::Anon => DT_REG,
     }
 }
@@ -615,6 +623,10 @@ impl Files {
             Kind::Pipe(_) => {
                 (dev, nlink) = (DEV_PIPE, 1);
                 (S_IFIFO, 0, 0, 0)
+            }
+            Kind::Socket => {
+                (dev, nlink) = (DEV_SOCKET, 1);
+                (S_IFSOCK, 0, 0, 0)
             }
             Kind::Anon => {
                 dev = DEV_ANON;
@@ -1268,6 +1280,10 @@ pub fn load_seed(w: &mut World) -> Result<(), &'static str> {
         (proc, "filesystems", Source::Filesystems, 0o444),
         (proc, "mounts", Source::Mounts, 0o444),
         (proc, "cpuinfo", Source::CpuInfo, 0o444),
+        // CONTRACT? 8.6 does not list /proc/stat. Node counts the processors
+        // with it (`os.cpus()`), and without it it finds none; programs that
+        // start one helper for each processor then start none.
+        (proc, "stat", Source::CpuTimes, 0o444),
         (pilot, "refused", Source::Refused, 0o444),
         (pilot, "missing", Source::Missing, 0o444),
         (vm, "overcommit_memory", Source::Overcommit, 0o644),
@@ -1510,6 +1526,19 @@ fn text_of(w: &mut World, source: Source) -> Vec<u8> {
         Source::CpuInfo => {
             b"processor\t: 0\nvendor_id\t: PilotOS\nmodel name\t: a world of Pilot OS\ncpu MHz\t\t: 1000.000\ncpu cores\t: 1\n\n".to_vec()
         }
+        Source::CpuTimes => {
+            // In hundredths of a second: programs, 0, 0, idle. The world kernel's own time counts as idle.
+            let now = crate::core::now(w);
+            let busy = crate::core::busy(w).min(now);
+            let (used, idle) = (busy / 10_000_000, (now - busy) / 10_000_000);
+            let start = (crate::core::wall(w) - now) / 1_000_000_000;
+            let made = w.procs.newest();
+            format!(
+                "cpu  {used} 0 0 {idle} 0 0 0 0 0 0\ncpu0 {used} 0 0 {idle} 0 0 0 0 0 0\nintr 0\nctxt 0\n\
+                 btime {start}\nprocesses {made}\nprocs_running 1\nprocs_blocked 0\n"
+            )
+            .into_bytes()
+        }
         Source::Overcommit => b"1\n".to_vec(),
         Source::Refused => crate::calls::refused_text(w).into_bytes(),
         Source::Missing => {
@@ -1723,6 +1752,10 @@ pub trait Open {
     fn epoll(&mut self) -> Option<&mut crate::pipes::Epoll> {
         None
     }
+    /// What only a socket can do, if this is one (http.rs).
+    fn socket(&mut self) -> Option<&mut dyn crate::http::Socket> {
+        None
+    }
 }
 
 impl Files {
@@ -1904,7 +1937,7 @@ fn name_of_open(w: &World, id: OpenId) -> Vec<u8> {
         .ino()
         .and_then(|ino| w.files.node(ino).ok().map(|n| (ino, n)))
     {
-        Some((ino, node)) if !matches!(node.kind, Kind::Pipe(_) | Kind::Anon) => {
+        Some((ino, node)) if !matches!(node.kind, Kind::Pipe(_) | Kind::Socket | Kind::Anon) => {
             let mut path = w.files.path_of(ino);
             if node.links == 0 {
                 path.extend_from_slice(b" (deleted)");
@@ -2463,7 +2496,7 @@ pub fn open_node(w: &mut World, ino: Ino, flags: u32) -> Result<OpenId, Errno> {
         Kind::Text(source) => What::Text(*source),
         Kind::Mem(pid) => What::Mem(*pid),
         Kind::Pipe(pipe) => What::Pipe(*pipe),
-        Kind::Anon => return Err(ENXIO),
+        Kind::Socket | Kind::Anon => return Err(ENXIO),
     };
     let truncate = matches!(what, What::File) && flags & O_TRUNC != 0;
     let open: Box<dyn Open> = match what {
@@ -2809,6 +2842,15 @@ fn read_into(w: &mut World, t: Tid, fd: i32, to: u64, count: u64, at: Option<u64
     Ok(done as i64)
 }
 
+/// What the flags of `sendto` change about one write.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct WriteHow {
+    /// Never wait, whatever the open file says.
+    pub dont_wait: bool,
+    /// No SIGPIPE when nobody reads; the error alone tells it.
+    pub no_signal: bool,
+}
+
 /// One step of a write. `Err` is what the call answers if nothing was written
 /// before: EAGAIN or WAIT for a thing that is full, EPIPE (with the signal)
 /// for a pipe that nobody reads.
@@ -2818,48 +2860,111 @@ fn put_bytes(
     id: OpenId,
     at: Option<u64>,
     from: &[u8],
+    how: WriteHow,
 ) -> Result<usize, Errno> {
     match write(w, id, at, from) {
         Io::Done(n) => Ok(n),
-        Io::Wait if flags(w, id) & O_NONBLOCK != 0 => Err(EAGAIN),
+        Io::Wait if how.dont_wait || flags(w, id) & O_NONBLOCK != 0 => Err(EAGAIN),
         Io::Wait => Err(crate::WAIT),
         Io::Fail(EPIPE) => {
-            crate::proc::signal_thread(w, t, SIGPIPE);
+            if !how.no_signal {
+                crate::proc::signal_thread(w, t, SIGPIPE);
+            }
             Err(EPIPE)
         }
         Io::Fail(e) => Err(e),
     }
 }
 
-fn write_from(w: &mut World, t: Tid, fd: i32, from: u64, count: u64, at: Option<u64>) -> Res {
-    let id = open_of(w, t, fd)?;
+/// Copies bytes out of pieces of a program's memory: `to.len()` bytes from byte `from` of all pieces together.
+fn gather(
+    w: &mut World,
+    space: crate::Space,
+    pieces: &[IoVec],
+    from: u64,
+    to: &mut [u8],
+) -> Result<(), Errno> {
+    let (mut skip, mut done) = (from, 0);
+    for piece in pieces {
+        if done == to.len() {
+            break;
+        }
+        if skip >= piece.len {
+            skip -= piece.len;
+            continue;
+        }
+        let n = (piece.len - skip).min((to.len() - done) as u64) as usize;
+        mem::get(w, space, piece.base + skip, &mut to[done..done + n])?;
+        (skip, done) = (0, done + n);
+    }
+    Ok(())
+}
+
+/// Writes pieces of memory, one after the other, to an open file.
+///
+/// The restart rule (8.2): a long write to a pipe or a socket that is full
+/// waits, and goes on until every byte is written, as on Linux. How many
+/// bytes are through already is kept in the thread's note, so the call that
+/// runs again goes on from there. If a signal ends the wait, the call gives
+/// the count so far (`core::take_signal`).
+pub(crate) fn write_pieces(
+    w: &mut World,
+    t: Tid,
+    id: OpenId,
+    pieces: &[IoVec],
+    at: Option<u64>,
+    how: WriteHow,
+) -> Res {
     let space = w.space_of(t)?;
-    let how = flags(w, id);
-    if how & O_PATH != 0 || how & O_ACCMODE == O_RDONLY {
+    let opened = flags(w, id);
+    if opened & O_PATH != 0 || opened & O_ACCMODE == O_RDONLY {
         return Err(EBADF);
     }
     check_place(w, id, at)?;
+    let mut count = 0u64;
+    for piece in pieces {
+        count = count
+            .checked_add(piece.len)
+            .filter(|&sum| sum <= i64::MAX as u64)
+            .ok_or(EINVAL)?;
+    }
     let count = count.min(CALL_MOST);
     let mut buffer = vec![0u8; (count as usize).min(CHUNK)];
-    let mut done = 0u64;
+    let mut done = w.core.thread(t).map_or(0, |thread| thread.note.value);
     loop {
-        let want = ((count - done) as usize).min(CHUNK);
-        mem::get(w, space, from + done, &mut buffer[..want])?;
-        match put_bytes(w, t, id, at.map(|at| at + done), &buffer[..want]) {
+        let want = (count.saturating_sub(done) as usize).min(CHUNK);
+        let got = gather(w, space, pieces, done, &mut buffer[..want]);
+        let place = at.map(|at| at + done);
+        let written = got.and_then(|()| put_bytes(w, t, id, place, &buffer[..want], how));
+        match written {
+            Ok(0) => break,
             Ok(n) => {
                 done += n as u64;
-                if n < want || done >= count {
+                if done >= count {
                     break;
                 }
+                // Less than asked: the next step says why (it is full, or the world has no page left).
             }
-            // A call that has already moved bytes when it must wait ends with the
-            // count so far (8.2, the restart rule). Linux does the same when a
-            // signal interrupts such a write.
+            Err(crate::WAIT) => {
+                if let Some(thread) = w.core.thread_mut(t) {
+                    thread.note.value = done;
+                }
+                return Err(crate::WAIT);
+            }
             Err(_) if done > 0 => break,
             Err(e) => return Err(e),
         }
     }
     Ok(done as i64)
+}
+
+fn write_from(w: &mut World, t: Tid, fd: i32, from: u64, count: u64, at: Option<u64>) -> Res {
+    let id = open_of(w, t, fd)?;
+    let piece = IoVec {
+        base: from,
+        len: count,
+    };
+    write_pieces(w, t, id, &[piece], at, WriteHow::default())
 }
 
 pub fn sys_read(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
@@ -2881,67 +2986,33 @@ pub fn sys_pwrite64(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
 /// `struct iovec`.
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
-struct IoVec {
-    base: u64,
-    len: u64,
+pub(crate) struct IoVec {
+    pub base: u64,
+    pub len: u64,
 }
 
-/// writev and pwritev: the pieces of memory go out one after the other.
-fn write_pieces(w: &mut World, t: Tid, fd: i32, list: u64, pieces: u64, at: Option<u64>) -> Res {
-    let id = open_of(w, t, fd)?;
-    let space = w.space_of(t)?;
-    let how = flags(w, id);
-    if how & O_PATH != 0 || how & O_ACCMODE == O_RDONLY {
-        return Err(EBADF);
-    }
-    check_place(w, id, at)?;
-    if pieces > 1024 {
+/// The list of pieces of memory that writev, recvmsg and their kin take.
+pub(crate) fn pieces_at(w: &mut World, t: Tid, list: u64, count: u64) -> Result<Vec<IoVec>, Errno> {
+    if count > 1024 {
         return Err(EINVAL);
     }
-    let mut all = Vec::with_capacity(pieces as usize);
-    let mut total = 0u64;
-    for i in 0..pieces {
-        let piece: IoVec = mem::read(w, space, list + 16 * i)?;
-        total = total
-            .checked_add(piece.len)
-            .filter(|&sum| sum <= i64::MAX as u64)
-            .ok_or(EINVAL)?;
-        all.push(piece);
-    }
-    if total <= CHUNK as u64 {
-        // Small pieces go as one write, so that a pipe takes them whole, as Linux does.
-        let mut bytes = vec![0u8; total as usize];
-        let mut filled = 0;
-        for piece in &all {
-            let len = piece.len as usize;
-            mem::get(w, space, piece.base, &mut bytes[filled..filled + len])?;
-            filled += len;
-        }
-        return put_bytes(w, t, id, at, &bytes).map(|n| n as i64);
-    }
-    let mut done = 0u64;
-    for piece in all.iter().filter(|p| p.len > 0) {
-        match write_from(w, t, fd, piece.base, piece.len, at.map(|at| at + done)) {
-            Ok(n) => {
-                done += n as u64;
-                if (n as u64) < piece.len {
-                    break;
-                }
-            }
-            Err(_) if done > 0 => break,
-            Err(e) => return Err(e),
-        }
-    }
-    Ok(done as i64)
+    let space = w.space_of(t)?;
+    (0..count)
+        .map(|i| mem::read(w, space, list + 16 * i))
+        .collect()
 }
 
 pub fn sys_writev(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
-    write_pieces(w, t, a[0] as i32, a[1], a[2], None)
+    let id = open_of(w, t, a[0] as i32)?;
+    let pieces = pieces_at(w, t, a[1], a[2])?;
+    write_pieces(w, t, id, &pieces, None, WriteHow::default())
 }
 
 pub fn sys_pwritev(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
+    let id = open_of(w, t, a[0] as i32)?;
+    let pieces = pieces_at(w, t, a[1], a[2])?;
     // The place comes in two halves; on x86-64 the first one is all of it.
-    write_pieces(w, t, a[0] as i32, a[1], a[2], Some(a[3]))
+    write_pieces(w, t, id, &pieces, Some(a[3]), WriteHow::default())
 }
 
 /// sendfile: copies from a file to anything that can be written, inside the
@@ -2983,7 +3054,7 @@ pub fn sys_sendfile(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
                 break;
             }
         };
-        match put_bytes(w, t, to, None, &buffer[..n]) {
+        match put_bytes(w, t, to, None, &buffer[..n], WriteHow::default()) {
             Ok(moved) => {
                 done += moved as u64;
                 if moved < n {
@@ -3578,6 +3649,37 @@ pub fn sys_chmod(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
     Ok(0)
 }
 
+/// fchmod: the rights of the file behind a file number. Node's `copyFile`,
+/// `cp` and git ask for it (8.4 lets it stand beside its lists).
+pub fn sys_fchmod(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
+    let id = open_of(w, t, a[0] as i32)?;
+    if flags(w, id) & O_PATH != 0 {
+        return Err(EBADF);
+    }
+    let ino = ino_of(w, id).unwrap_or(ANON);
+    let now = stamp(w);
+    let node = w.files.node_mut(ino)?;
+    (node.mode, node.ctime) = ((a[1] & 0o7777) as u16, now);
+    Ok(0)
+}
+
+/// ftruncate: sets the length of an open file. Node's `truncate` and
+/// `copyFile`, git and many editors ask for it (beside the lists of 8.4).
+pub fn sys_ftruncate(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
+    let id = open_of(w, t, a[0] as i32)?;
+    let how = flags(w, id);
+    if how & O_PATH != 0 {
+        return Err(EBADF);
+    }
+    let to = u64::try_from(a[1] as i64).map_err(|_| EINVAL)?;
+    let ino = ino_of(w, id).ok_or(EINVAL)?;
+    if how & O_ACCMODE == O_RDONLY || !matches!(w.files.node(ino)?.kind, Kind::File { .. }) {
+        return Err(EINVAL);
+    }
+    truncate_node(w, ino, to)?;
+    Ok(0)
+}
+
 /// fchown: every process is user 0 and nothing is checked against the owner
 /// (8.3). The numbers are kept and shown by stat, as on Linux. -1 leaves one as it is.
 pub fn sys_fchown(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
@@ -3601,6 +3703,10 @@ pub fn sys_fchown(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
 }
 
 pub fn sys_umask(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
+    // The broken build of T20: not supported. Only a comparison of all files shows it.
+    if cfg!(feature = "bad_umask") {
+        return Err(ENOSYS);
+    }
     // It must give the old mask back (contract, 8.5).
     let pid = w.pid_of(t);
     let fs = &mut w.procs.get_mut(pid).ok_or(ESRCH)?.fs;
@@ -3615,7 +3721,7 @@ pub fn sys_fsync(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
         return Err(EBADF);
     }
     match ino_of(w, id).and_then(|ino| w.files.node(ino).ok()) {
-        Some(node) if !matches!(node.kind, Kind::Pipe(_) | Kind::Anon) => Ok(0),
+        Some(node) if !matches!(node.kind, Kind::Pipe(_) | Kind::Socket | Kind::Anon) => Ok(0),
         _ => Err(EINVAL),
     }
 }
@@ -3634,16 +3740,13 @@ pub fn sys_fadvise64(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
         return Err(EINVAL);
     }
     match ino_of(w, id).and_then(|ino| w.files.node(ino).ok()) {
-        Some(node) if matches!(node.kind, Kind::Pipe(_)) => Err(ESPIPE),
+        Some(node) if matches!(node.kind, Kind::Pipe(_) | Kind::Socket) => Err(ESPIPE),
         _ => Ok(0),
     }
 }
 
-/// Sets the times of a file. `touch`, `cp -p` and `tar` ask for it.
-///
-/// CONTRACT? utimensat (call 280) is in none of the four lists of 8.4, so the
-/// call table does not lead here and programs get -38. The function is ready
-/// for the day the contract names the call.
+/// utimensat: sets the times of a file. `touch`, `cp -p`, `tar` and Node's
+/// `utimes` ask for it (8.4 names it beside its lists).
 pub fn sys_utimensat(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
     let (dirfd, times_at, flags) = (a[0] as i32, a[2], a[3] as u32);
     if flags & !(AT_SYMLINK_NOFOLLOW | AT_EMPTY_PATH) != 0 {

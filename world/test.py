@@ -8,6 +8,8 @@
                                          if the test then fails at check a
     python3 world/test.py diff           every case in world/tests/diff/, on Linux and in a world
     python3 world/test.py diff 02-files  only these cases
+    python3 world/test.py N20            Node and npm: the checks a to h of test N20
+    python3 world/test.py --broken N20   the broken builds bad_wx and bad_umask must fail at their check
     python3 world/test.py all            bench, W19 and diff
 
     Options:
@@ -18,7 +20,8 @@
       --keep        keep the scratch folder and say where it is
       -v            print what worldhost prints
 
-Before: python3 world/build.py, and python3 seed/fetch.py.
+Before: python3 world/build.py, and python3 seed/fetch.py. N20 also needs
+python3 seed/fetch_npm.py and python3 bench/mirror.py --record.
 
 Every check runs in a fresh world of 64 MB made from seed/busybox. The tool
 starts worldhost, keeps its process id, and stops only that process. All its
@@ -39,6 +42,9 @@ The checks of W19 (docs/build-notes/world-bench.md says more):
      at every tenth return from ENTER (--shake-spaces). The shell test and the
      200 forks must give the same output
 (Every second put-back of check e gives the world the other wire, --back-wire 4.)
+
+The checks of N20 are described in world/tests/npm/n20.py. They run in worlds
+of 1 GB from seed/npm, up to four at a time.
 """
 
 import argparse
@@ -156,11 +162,11 @@ def read_report(path):
     return events
 
 
-def worldhost(setup, what, arguments, limit=60, worldsys=None, during=None, environment=None):
-    """Runs worldhost on a fresh world of 64 MB. `during(process, report_path)` may act while it runs."""
+def worldhost(setup, what, arguments, limit=60, worldsys=None, during=None, environment=None, seed=None):
+    """Runs worldhost on a fresh world (of 64 MB, if the arguments do not say another size). `during(process, report_path)` may act while it runs."""
     report = setup.new_name(what + ".json")
     command = [str(setup.worldhost), "--worldsys", str(worldsys or setup.worldsys), "--limit", str(limit), "--report", str(report)]
-    command += [str(SEED)] + arguments
+    command += [str(seed or SEED)] + arguments  # process.py puts another folder into SEED
     started = time.monotonic()
     # stdin is an empty pipe, not /dev/null: that file is broken on some machines (see build.py).
     env = dict(os.environ)
@@ -462,6 +468,16 @@ def w19(setup, letters):
     return not failed
 
 
+def broken_worldsys(setup, name):
+    """Builds worldsys with the broken build `name`, next to the build under test. Gives the file, or None."""
+    command = [sys.executable, str(WORLD / "build.py"), "--bad", name, "--only-worldsys", "--out", str(setup.out.relative_to(ROOT))]
+    build = subprocess.run(command, cwd=ROOT, stdin=subprocess.PIPE, capture_output=True, text=True)
+    if build.returncode != 0:
+        say(build.stdout + build.stderr)
+        return None
+    return setup.out.with_name(f"{setup.out.name}-{name}") / "worldsys"
+
+
 def broken(setup, args):
     """The broken build bad_cow must fail at check a, and the normal build must pass it."""
     normal, _ = check_a(setup)
@@ -469,13 +485,10 @@ def broken(setup, args):
         say("--broken W19: NOT TESTED. The normal build fails check a too, so a failure of the broken build proves nothing.")
         return False
     say("--broken W19: the normal build passes check a. Building worldsys with bad_cow ...")
-    command = [sys.executable, str(WORLD / "build.py"), "--bad", "bad_cow", "--only-worldsys", "--out", str(setup.out.relative_to(ROOT))]
-    build = subprocess.run(command, cwd=ROOT, stdin=subprocess.PIPE, capture_output=True, text=True)
-    if build.returncode != 0:
-        say(build.stdout + build.stderr)
+    bad = broken_worldsys(setup, "bad_cow")
+    if bad is None:
         say("--broken W19: NOT TESTED. The broken build could not be built.")
         return False
-    bad = setup.out.with_name(setup.out.name + "-bad_cow") / "worldsys"
     run = worldhost(setup, "broken-bad_cow", SHELL_TEST, worldsys=bad)
     done = run.done(1)
     if done is None:
@@ -487,6 +500,19 @@ def broken(setup, args):
         return False
     say(f"--broken W19: PASS. With bad_cow, check a fails: exit code {done['exit']}, {done['len']} bytes: {short(done['text'])}")
     return True
+
+
+# ---------------------------------------------------------------------------
+# N20: Node and npm
+# ---------------------------------------------------------------------------
+
+def npm_tool():
+    """world/tests/npm/n20.py as a module. It gets this file as an argument and uses its functions."""
+    sys.dont_write_bytecode = True
+    spec = importlib.util.spec_from_file_location("n20", WORLD / "tests" / "npm" / "n20.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 # ---------------------------------------------------------------------------
@@ -669,10 +695,10 @@ def diff(setup, wanted):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Tests of the Linux layer.", usage="test.py [options] bench | W19 [a-g ...] | diff [case ...] | all")
-    parser.add_argument("what", help="bench, W19, diff or all")
-    parser.add_argument("parts", nargs="*", help="checks of W19 (a to g), or names of diff cases")
-    parser.add_argument("--broken", action="store_true", help="with W19: the broken build bad_cow must fail at check a")
+    parser = argparse.ArgumentParser(description="Tests of the Linux layer.", usage="test.py [options] bench | W19 [a-g ...] | diff [case ...] | N20 [a-h ...] | all")
+    parser.add_argument("what", help="bench, W19, diff, N20 or all")
+    parser.add_argument("parts", nargs="*", help="checks of W19 (a to g) or N20 (a to h), or names of diff cases")
+    parser.add_argument("--broken", action="store_true", help="with W19 or N20: the broken builds must fail at their named check")
     parser.add_argument("--out", metavar="DIR", help="the build to test, from the root of the repository (default out/world)")
     parser.add_argument("--seed", type=int, help="the seed of the random choices")
     parser.add_argument("--runs", type=int, default=20, help="how many put-backs check e makes")
@@ -680,16 +706,22 @@ def main():
     parser.add_argument("-v", "--verbose", action="store_true", help="print what worldhost prints")
     args = parser.parse_args()
     what = args.what.lower()
-    if what not in ("bench", "w19", "diff", "all"):
+    if what not in ("bench", "w19", "diff", "n20", "all"):
         parser.error(f"unknown test {args.what!r}")
     if what == "w19" and any(letter not in CHECKS for letter in args.parts):
         parser.error("the checks of W19 are a, b, c, d, e, f and g")
-    if args.broken and what != "w19":
-        parser.error("--broken goes with W19")
+    if what == "n20" and any(letter not in list("abcdefgh") for letter in args.parts):
+        parser.error("the checks of N20 are a, b, c, d, e, f, g and h")
+    if args.broken and what not in ("w19", "n20"):
+        parser.error("--broken goes with W19 or N20")
 
     setup = Setup(args)
     try:
-        if args.broken:
+        if what == "n20" and args.broken:
+            ok = npm_tool().broken(sys.modules[__name__], setup, lambda name: broken_worldsys(setup, name) or die(f"{name} could not be built"))
+        elif what == "n20":
+            ok = npm_tool().n20(sys.modules[__name__], setup, args.parts)
+        elif args.broken:
             ok = broken(setup, args)
         elif what == "bench":
             ok = bench(setup)

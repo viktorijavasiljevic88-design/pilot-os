@@ -20,9 +20,15 @@ linked_list_allocator = { workspace = true }
 bad_cow = []
 # bad_note (added by the builder "process"): a waiting Linux call forgets its
 # note when it runs again (8.2, the restart rule). A time limit then starts
-# again from zero, and a futex wake is lost. Host tests: tests/process_restart.rs.
+# again from zero, and a futex wake is lost. Host tests: tests/loop.rs.
 bad_note = []
 # bad_random_pool (test T11): the world kernel keeps 4,096 random bytes in
 # world memory and hands them out piece by piece. After a put-back a value
-# comes a second time. Host test: tests/process_random.rs.
+# comes a second time. Host test: tests/loop.rs.
 bad_random_pool = []
+# bad_umask (test T20 / N20): umask answers "not supported". npm then says that
+# all went well, and one file has other rights.
+bad_umask = []
+# bad_wx (test T20 / N20): memory that is writable and runnable at once is
+# refused, as on systems that forbid it. Node stops.
+bad_wx = []

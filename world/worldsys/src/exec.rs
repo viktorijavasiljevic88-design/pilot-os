@@ -450,7 +450,7 @@ fn fill(
     // New bytes for each program, straight from the kernel: the world kernel
     // keeps no random state of its own (8.5).
     let mut random = [0u8; 16];
-    w.k.random(&mut random);
+    crate::core::random(w, &mut random);
     top -= 16;
     let random_at = top;
     m.put(w, random_at, &random)?;

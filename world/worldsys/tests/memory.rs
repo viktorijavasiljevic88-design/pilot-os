@@ -66,12 +66,71 @@ fn reserved_memory_costs_no_page_and_no_table() {
     protect(&mut x, s, big + (100 << 20), 1 << 20, RW).unwrap();
     assert_eq!(x.write(s, big + (100 << 20) + 7, 9), Ok(9));
     assert_eq!(free(&x), before - 1, "one page for one touch");
-    assert_eq!(x.read(s, big + (100 << 20) + 4096), Ok(0), "new memory is zero");
+    assert_eq!(
+        x.read(s, big + (100 << 20) + 4096),
+        Ok(0),
+        "new memory is zero"
+    );
     assert_eq!(free(&x), before - 2);
-    assert_eq!(x.read(s, big + (101 << 20)), Err(SIGSEGV), "the rest is still without rights");
+    assert_eq!(
+        x.read(s, big + (101 << 20)),
+        Err(SIGSEGV),
+        "the rest is still without rights"
+    );
     unmap(&mut x, s, big, 537 << 20).unwrap();
     assert_eq!(free(&x), before);
-    assert_eq!(x.k.borrow().count(s), 0, "the kernel's tables show nothing of it any more");
+    assert_eq!(
+        x.k.borrow().count(s),
+        0,
+        "the kernel's tables show nothing of it any more"
+    );
+}
+
+#[test]
+fn memory_that_is_filled_in_order_comes_a_few_pages_ahead() {
+    let mut x = machine(2048, &[]);
+    let s = x.memory();
+    let before = free(&x);
+    let at = x.map(s, 0, 200 * PAGE, RW, ANON, None).unwrap();
+    let faults = x.t.w.mem.stats.faults;
+    for i in 0..100 {
+        assert_eq!(x.write(s, at + i * PAGE, 5), Ok(5));
+    }
+    let taken = (before - free(&x)) as u64;
+    assert!(
+        (100..=116).contains(&taken),
+        "never more than 16 ahead: {taken}"
+    );
+    let faults = x.t.w.mem.stats.faults - faults;
+    assert!(
+        faults <= 14,
+        "a fault for each run of pages, not for each page: {faults}"
+    );
+    // They are zero, and they end with the area.
+    assert_eq!(x.read(s, at + (taken - 1) * PAGE), Ok(0));
+    for i in 100..200 {
+        x.write(s, at + i * PAGE, 5).unwrap();
+    }
+    assert_eq!(before - free(&x), 200);
+    // Touches that are not in order get one page each.
+    let other = x.map(s, 0, 200 * PAGE, RW, ANON, None).unwrap();
+    let before = free(&x);
+    for i in (0..200).step_by(7).chain((1..200).step_by(7).take(3)) {
+        x.write(s, other + i * PAGE, 5).unwrap();
+    }
+    assert_eq!(before - free(&x), 29 + 3);
+    // A world that gets full gives none ahead.
+    let total = x.t.w.mem.pages.total();
+    let mut held = Vec::new();
+    while free(&x) > total / 16 {
+        held.push(x.t.w.mem.pages.alloc().unwrap());
+    }
+    let last = x.map(s, 0, 50 * PAGE, RW, ANON, None).unwrap();
+    let before = free(&x);
+    for i in 0..50 {
+        x.write(s, last + i * PAGE, 5).unwrap();
+    }
+    assert_eq!(before - free(&x), 50);
 }
 
 #[test]
@@ -123,16 +182,28 @@ fn mprotect_of_a_part_splits_an_area_and_the_same_rights_join_it_again() {
         ]
     );
     for i in 0..8 {
-        assert_eq!(x.read(s, at + i * PAGE), Ok(i as u8 + 1), "page {i} kept its byte");
+        assert_eq!(
+            x.read(s, at + i * PAGE),
+            Ok(i as u8 + 1),
+            "page {i} kept its byte"
+        );
         let may_write = !(2..5).contains(&i);
-        assert_eq!(x.write(s, at + i * PAGE + 1, 9).is_ok(), may_write, "page {i}");
+        assert_eq!(
+            x.write(s, at + i * PAGE + 1, 9).is_ok(),
+            may_write,
+            "page {i}"
+        );
     }
     // A range that runs off the area changes nothing.
     assert_eq!(protect(&mut x, s, at + 7 * PAGE, 2 * PAGE, R), Err(ENOMEM));
     assert_eq!(x.write(s, at + 7 * PAGE, 8), Ok(8));
     assert_eq!(protect(&mut x, s, at + 1, PAGE, R), Err(EINVAL));
     assert_eq!(protect(&mut x, s, at, 0, R), Ok(()));
-    assert_eq!(protect(&mut x, s, at, PAGE, 0x40), Err(EINVAL), "a right that does not exist");
+    assert_eq!(
+        protect(&mut x, s, at, PAGE, 0x40),
+        Err(EINVAL),
+        "a right that does not exist"
+    );
     protect(&mut x, s, at + 2 * PAGE, 3 * PAGE, RW).unwrap();
     assert_eq!(x.areas(s), vec![(at, at + 8 * PAGE, RW)], "one area again");
     assert_eq!(x.write(s, at + 3 * PAGE, 7), Ok(7));
@@ -145,7 +216,9 @@ fn munmap_of_a_part_splits_an_area_and_the_file_behind_it_stays_right() {
     let s = x.memory();
     let before = free(&x);
     let open = x.open("/etc/data", O_RDONLY);
-    let at = x.map(s, 0, 5 * PAGE, R, MAP_PRIVATE, Some((open, 0))).unwrap();
+    let at = x
+        .map(s, 0, 5 * PAGE, R, MAP_PRIVATE, Some((open, 0)))
+        .unwrap();
     files::release(&mut x.t.w, open); // the area keeps the file open
     assert_eq!(x.read(s, at + 2 * PAGE), Ok(b'c'));
     unmap(&mut x, s, at + PAGE, 2 * PAGE).unwrap();
@@ -153,15 +226,27 @@ fn munmap_of_a_part_splits_an_area_and_the_file_behind_it_stays_right() {
     assert_eq!(x.read(s, at + 10), Ok(b'a'));
     assert_eq!(x.read(s, at + PAGE), Err(SIGSEGV));
     assert_eq!(x.read(s, at + 2 * PAGE), Err(SIGSEGV));
-    assert_eq!(x.shown(s, at + 2 * PAGE), None, "the kernel's tables lost the page too");
-    assert_eq!(x.read(s, at + 3 * PAGE), Ok(b'd'), "the upper half still starts at the right byte of the file");
+    assert_eq!(
+        x.shown(s, at + 2 * PAGE),
+        None,
+        "the kernel's tables lost the page too"
+    );
+    assert_eq!(
+        x.read(s, at + 3 * PAGE),
+        Ok(b'd'),
+        "the upper half still starts at the right byte of the file"
+    );
     assert_eq!(x.read(s, at + 4 * PAGE + 4095), Ok(b'e'));
     // munmap over holes and over nothing is no error; wrong numbers are.
     assert_eq!(unmap(&mut x, s, at, 16 * PAGE), Ok(()));
     assert_eq!(unmap(&mut x, s, at, 16 * PAGE), Ok(()));
     assert_eq!(unmap(&mut x, s, at + 1, PAGE), Err(EINVAL));
     assert_eq!(unmap(&mut x, s, at, 0), Err(EINVAL));
-    assert_eq!(files::open_count(&x.t.w), 0, "the last area let go of the file");
+    assert_eq!(
+        files::open_count(&x.t.w),
+        0,
+        "the last area let go of the file"
+    );
     assert_eq!(free(&x), before, "pages of a file in place cost nothing");
 }
 
@@ -180,7 +265,12 @@ fn madvise_dontneed_really_gives_zeros() {
     assert_eq!(free(&x), before - 2, "the pages went back to the world");
     assert_eq!(x.shown(s, at + PAGE), None);
     assert_eq!(
-        [x.read(s, at), x.read(s, at + PAGE), x.read(s, at + 2 * PAGE), x.read(s, at + 3 * PAGE)],
+        [
+            x.read(s, at),
+            x.read(s, at + PAGE),
+            x.read(s, at + 2 * PAGE),
+            x.read(s, at + 3 * PAGE)
+        ],
         [Ok(7), Ok(0), Ok(0), Ok(7)]
     );
     // MADV_FREE may do the same at once, and here it does.
@@ -188,7 +278,9 @@ fn madvise_dontneed_really_gives_zeros() {
     assert_eq!(x.read(s, at), Ok(0));
     // On a private copy of a file page: the bytes of the file are back.
     let open = x.open("/etc/data", O_RDONLY);
-    let f = x.map(s, 0, 3 * PAGE, RW, MAP_PRIVATE, Some((open, 0))).unwrap();
+    let f = x
+        .map(s, 0, 3 * PAGE, RW, MAP_PRIVATE, Some((open, 0)))
+        .unwrap();
     files::release(&mut x.t.w, open);
     assert_eq!(x.write(s, f + PAGE, b'!'), Ok(b'!'));
     advise(&mut x, s, f, 3 * PAGE, MADV_DONTNEED).unwrap();
@@ -224,17 +316,35 @@ fn mmap_puts_memory_where_linux_puts_it() {
     assert_eq!(a, 0x7FFF_F7FF_E000);
     let b = x.map(s, 0, 2 * PAGE, RW, ANON, None).unwrap();
     assert_eq!(b + 2 * PAGE, a, "the next one lies right below");
-    assert_eq!(x.areas(s), vec![(b, a + PAGE, RW)], "neighbours of the same kind are one area");
+    assert_eq!(
+        x.areas(s),
+        vec![(b, a + PAGE, RW)],
+        "neighbours of the same kind are one area"
+    );
     // A wish is taken where it is free, rounded up to a page.
-    assert_eq!(x.map(s, 0x1234_5005, 2 * PAGE, RW, ANON, None), Ok(0x1234_6000));
+    assert_eq!(
+        x.map(s, 0x1234_5005, 2 * PAGE, RW, ANON, None),
+        Ok(0x1234_6000)
+    );
     let elsewhere = x.map(s, 0x1234_6000, PAGE, RW, ANON, None).unwrap();
-    assert_eq!(elsewhere + PAGE, b, "a wish that is taken already: the highest free room");
+    assert_eq!(
+        elsewhere + PAGE,
+        b,
+        "a wish that is taken already: the highest free room"
+    );
     // A fixed address is taken as it is, and replaces what was there.
     x.write(s, 0x1234_6000, 5).unwrap();
-    assert_eq!(x.map(s, 0x1234_6000, PAGE, RW, ANON | MAP_FIXED, None), Ok(0x1234_6000));
+    assert_eq!(
+        x.map(s, 0x1234_6000, PAGE, RW, ANON | MAP_FIXED, None),
+        Ok(0x1234_6000)
+    );
     assert_eq!(x.shown(s, 0x1234_6000), None);
     assert_eq!(x.read(s, 0x1234_6000), Ok(0));
-    assert_eq!(x.read(s, 0x1234_7000), Ok(0), "the page behind it was not replaced and is still there");
+    assert_eq!(
+        x.read(s, 0x1234_7000),
+        Ok(0),
+        "the page behind it was not replaced and is still there"
+    );
     assert_eq!(
         x.map(s, 0x1234_6000, PAGE, RW, ANON | MAP_FIXED_NOREPLACE, None),
         Err(EEXIST)
@@ -243,9 +353,19 @@ fn mmap_puts_memory_where_linux_puts_it() {
         x.map(s, 0x2000_0000, PAGE, RW, ANON | MAP_FIXED_NOREPLACE, None),
         Ok(0x2000_0000)
     );
-    assert_eq!(x.map(s, 0x1234_5001, PAGE, RW, ANON | MAP_FIXED, None), Err(EINVAL));
     assert_eq!(
-        x.map(s, abi::USER_TOP - PAGE, 2 * PAGE, RW, ANON | MAP_FIXED, None),
+        x.map(s, 0x1234_5001, PAGE, RW, ANON | MAP_FIXED, None),
+        Err(EINVAL)
+    );
+    assert_eq!(
+        x.map(
+            s,
+            abi::USER_TOP - PAGE,
+            2 * PAGE,
+            RW,
+            ANON | MAP_FIXED,
+            None
+        ),
         Err(ENOMEM)
     );
     // The whole range below USER_TOP can be used (5.4), the lowest page too.
@@ -257,11 +377,17 @@ fn mmap_puts_memory_where_linux_puts_it() {
     assert_eq!(x.map(s, 0, PAGE, RW, ANON | MAP_FIXED, None), Ok(0));
     assert_eq!(x.write(s, 8, 4), Ok(4));
     assert_eq!(x.map(s, 0, 0, RW, ANON, None), Err(EINVAL));
-    assert_eq!(x.map(s, 0, PAGE, RW, MAP_ANONYMOUS, None), Err(EINVAL), "neither shared nor private");
+    assert_eq!(
+        x.map(s, 0, PAGE, RW, MAP_ANONYMOUS, None),
+        Err(EINVAL),
+        "neither shared nor private"
+    );
     let low = x.map(s, 0, PAGE, RW, ANON | MAP_32BIT, None).unwrap();
     assert!((0x4000_0000..0x8000_0000).contains(&low), "{low:#x}");
     // Memory is promised freely (8.5): far more than the world has.
-    let huge = x.map(s, 0, 32 << 30, RW, ANON | MAP_NORESERVE, None).unwrap();
+    let huge = x
+        .map(s, 0, 32 << 30, RW, ANON | MAP_NORESERVE, None)
+        .unwrap();
     assert_eq!(x.write(s, huge + (31 << 30), 1), Ok(1));
 }
 
@@ -279,7 +405,11 @@ fn shared_memory_without_a_file_is_one_memory_for_parent_and_child() {
     assert_eq!(x.read(s, at + PAGE), Ok(2));
     assert_eq!(x.write(s, at, 3), Ok(3));
     assert_eq!(x.read(c, at), Ok(3));
-    assert_eq!(x.shown(s, at).unwrap().0, x.shown(c, at).unwrap().0, "one world page");
+    assert_eq!(
+        x.shown(s, at).unwrap().0,
+        x.shown(c, at).unwrap().0,
+        "one world page"
+    );
     assert_eq!(x.t.w.mem.stats.copies, 0, "nothing was copied");
     assert_eq!(free(&x), before - 2);
     // A grandchild shares it too; a part that one of them unmaps stays for the others.
@@ -321,46 +451,89 @@ fn a_shared_file_is_written_through_memory_and_a_private_one_is_not() {
     let (a, b) = (x.memory(), x.memory());
     let before = free(&x);
     let open = x.open("/tmp/f", O_RDWR);
-    let shared = x.map(a, 0, 2 * PAGE, RW, MAP_SHARED, Some((open, 0))).unwrap();
-    let private = x.map(b, 0, 2 * PAGE, RW, MAP_PRIVATE, Some((open, 0))).unwrap();
+    let shared = x
+        .map(a, 0, 2 * PAGE, RW, MAP_SHARED, Some((open, 0)))
+        .unwrap();
+    let private = x
+        .map(b, 0, 2 * PAGE, RW, MAP_PRIVATE, Some((open, 0)))
+        .unwrap();
     // A write through shared memory is a write into the file.
     assert_eq!(x.write(a, shared + 5, b'Y'), Ok(b'Y'));
     assert_eq!(from_file(&mut x, 5), b'Y');
     assert_eq!(free(&x), before, "the file's own pages, in place");
     // A write into the file is seen through both kinds of memory.
-    assert_eq!(files::write(&mut x.t.w, open, Some(4096), b"Z"), worldsys::Io::Done(1));
-    assert_eq!((x.read(a, shared + PAGE), x.read(b, private + PAGE)), (Ok(b'Z'), Ok(b'Z')));
+    assert_eq!(
+        files::write(&mut x.t.w, open, Some(4096), b"Z"),
+        worldsys::Io::Done(1)
+    );
+    assert_eq!(
+        (x.read(a, shared + PAGE), x.read(b, private + PAGE)),
+        (Ok(b'Z'), Ok(b'Z'))
+    );
     assert_eq!(x.read(b, private + 5), Ok(b'Y'));
     // A write through private memory stays private.
     assert_eq!(x.write(b, private + 5, b'Q'), Ok(b'Q'));
-    assert_eq!((from_file(&mut x, 5), x.read(a, shared + 5)), (b'Y', Ok(b'Y')));
+    assert_eq!(
+        (from_file(&mut x, 5), x.read(a, shared + 5)),
+        (b'Y', Ok(b'Y'))
+    );
     assert_eq!(free(&x), before - 1, "one page was copied for it");
     // ... and from then on that page no longer follows the file.
     x.write(a, shared + 6, b'W').unwrap();
-    assert_eq!((x.read(b, private + 6), x.read(b, private + 5)), (Ok(b'x'), Ok(b'Q')));
+    assert_eq!(
+        (x.read(b, private + 6), x.read(b, private + 5)),
+        (Ok(b'x'), Ok(b'Q'))
+    );
     files::release(&mut x.t.w, open);
     // Shared and writable needs a file that was opened for both.
     let read_only = x.open("/tmp/f", O_RDONLY);
-    assert_eq!(x.map(a, 0, PAGE, RW, MAP_SHARED, Some((read_only, 0))), Err(EACCES));
-    let looked = x.map(a, 0, PAGE, R, MAP_SHARED, Some((read_only, 0))).unwrap();
+    assert_eq!(
+        x.map(a, 0, PAGE, RW, MAP_SHARED, Some((read_only, 0))),
+        Err(EACCES)
+    );
+    let looked = x
+        .map(a, 0, PAGE, R, MAP_SHARED, Some((read_only, 0)))
+        .unwrap();
     assert_eq!(protect(&mut x, a, looked, PAGE, RW), Err(EACCES));
-    assert_eq!(x.map(a, 0, PAGE, RW, MAP_PRIVATE, Some((read_only, 0))).map(|_| ()), Ok(()));
-    assert_eq!(x.map(a, 0, PAGE, R, MAP_PRIVATE, Some((read_only, 5))), Err(EINVAL), "the place in the file must be a whole page");
+    assert_eq!(
+        x.map(a, 0, PAGE, RW, MAP_PRIVATE, Some((read_only, 0)))
+            .map(|_| ()),
+        Ok(())
+    );
+    assert_eq!(
+        x.map(a, 0, PAGE, R, MAP_PRIVATE, Some((read_only, 5))),
+        Err(EINVAL),
+        "the place in the file must be a whole page"
+    );
     files::release(&mut x.t.w, read_only);
     let write_only = x.open("/tmp/f", O_WRONLY);
-    assert_eq!(x.map(a, 0, PAGE, R, MAP_PRIVATE, Some((write_only, 0))), Err(EACCES));
+    assert_eq!(
+        x.map(a, 0, PAGE, R, MAP_PRIVATE, Some((write_only, 0))),
+        Err(EACCES)
+    );
     files::release(&mut x.t.w, write_only);
     // Behind the end of the file there is nothing: SIGBUS, as on Linux.
     let open = x.open("/tmp/f", O_RDONLY);
-    let long = x.map(a, 0, 4 * PAGE, R, MAP_PRIVATE, Some((open, 0))).unwrap();
+    let long = x
+        .map(a, 0, 4 * PAGE, R, MAP_PRIVATE, Some((open, 0)))
+        .unwrap();
     files::release(&mut x.t.w, open);
-    assert_eq!((x.read(a, long + PAGE), x.read(a, long + 2 * PAGE)), (Ok(b'Z'), Err(SIGBUS)));
+    assert_eq!(
+        (x.read(a, long + PAGE), x.read(a, long + 2 * PAGE)),
+        (Ok(b'Z'), Err(SIGBUS))
+    );
     // What cannot be mapped says so at once.
     let folder = x.open("/tmp", O_RDONLY);
-    assert_eq!(x.map(a, 0, PAGE, R, MAP_PRIVATE, Some((folder, 0))), Err(ENODEV));
+    assert_eq!(
+        x.map(a, 0, PAGE, R, MAP_PRIVATE, Some((folder, 0))),
+        Err(ENODEV)
+    );
     files::release(&mut x.t.w, folder);
     let null = x.open("/dev/null", O_RDWR);
-    assert_eq!(x.map(a, 0, PAGE, R, MAP_PRIVATE, Some((null, 0))), Err(ENODEV));
+    assert_eq!(
+        x.map(a, 0, PAGE, R, MAP_PRIVATE, Some((null, 0))),
+        Err(ENODEV)
+    );
     files::release(&mut x.t.w, null);
     mem::release(&mut x.t.w, a);
     mem::release(&mut x.t.w, b);
@@ -375,7 +548,16 @@ fn a_file_that_is_removed_or_cut_stays_in_the_memory_that_mapped_it() {
     let s = x.memory();
     let before = free(&x);
     let open = x.open("/tmp/f", O_RDWR);
-    let at = x.map(s, 0x5000_0000, 20 * PAGE, RW, MAP_PRIVATE | MAP_FIXED, Some((open, 0))).unwrap();
+    let at = x
+        .map(
+            s,
+            0x5000_0000,
+            20 * PAGE,
+            RW,
+            MAP_PRIVATE | MAP_FIXED,
+            Some((open, 0)),
+        )
+        .unwrap();
     // One touch brings the 64 KB around it: pages 0 to 15 of the file.
     assert_eq!(x.read(s, at), Ok(b'x'));
     // The file is cut to nothing: it gives its pages up. The memory still holds those it has.
@@ -383,11 +565,19 @@ fn a_file_that_is_removed_or_cut_stays_in_the_memory_that_mapped_it() {
     files::truncate_node(&mut x.t.w, ino, 0).unwrap();
     files::release(&mut x.t.w, open);
     assert_eq!(x.read(s, at + 15 * PAGE + 1), Ok(b'x'));
-    assert_eq!(free(&x), before + 4, "the four pages that this memory did not have are free");
+    assert_eq!(
+        free(&x),
+        before + 4,
+        "the four pages that this memory did not have are free"
+    );
     // Now this memory is their only holder and may write them in place: no copy.
     assert_eq!(x.write(s, at, b'y'), Ok(b'y'));
     assert_eq!((x.t.w.mem.stats.copies, free(&x)), (0, before + 4));
-    assert_eq!(x.read(s, at + 16 * PAGE), Err(SIGBUS), "the file ends before this page now");
+    assert_eq!(
+        x.read(s, at + 16 * PAGE),
+        Err(SIGBUS),
+        "the file ends before this page now"
+    );
     mem::release(&mut x.t.w, s);
     assert_eq!(free(&x), before + 20);
 }
@@ -415,20 +605,36 @@ fn a_stack_grows_down_as_it_is_used() {
     assert_eq!(x.write(s, top - STACK_ROOM - PAGE, 3), Err(SIGSEGV));
     assert_eq!(x.write(s, top - STACK_ROOM, 3), Ok(3));
     // Memory that does not grow down does not grow.
-    let plain = x.map(s, 0x1000_0000, PAGE, RW, ANON | MAP_FIXED, None).unwrap();
+    let plain = x
+        .map(s, 0x1000_0000, PAGE, RW, ANON | MAP_FIXED, None)
+        .unwrap();
     assert_eq!(x.read(s, plain - 1), Err(SIGSEGV));
     // It keeps its distance from the mapping below it (256 pages), as on Linux.
     let top = 0x6000_0000_0000u64;
     x.map(s, top - PAGE, PAGE, RW, stack, None).unwrap();
-    x.map(s, top - 400 * PAGE, PAGE, RW, ANON | MAP_FIXED, None).unwrap();
-    assert_eq!(x.write(s, top - 300 * PAGE, 1), Err(SIGSEGV), "too near to the mapping below");
+    x.map(s, top - 400 * PAGE, PAGE, RW, ANON | MAP_FIXED, None)
+        .unwrap();
+    assert_eq!(
+        x.write(s, top - 300 * PAGE, 1),
+        Err(SIGSEGV),
+        "too near to the mapping below"
+    );
     assert_eq!(x.write(s, top - 143 * PAGE, 1), Ok(1));
     // mprotect "from the start of the stack down to here" (what the C library asks for a runnable stack).
-    assert_eq!(protect(&mut x, s, top - PAGE, PAGE, RWX | PROT_GROWSDOWN), Ok(()));
+    assert_eq!(
+        protect(&mut x, s, top - PAGE, PAGE, RWX | PROT_GROWSDOWN),
+        Ok(())
+    );
     assert!(x.areas(s).contains(&(top - 143 * PAGE, top, RWX)));
-    assert_eq!(protect(&mut x, s, plain, PAGE, RWX | PROT_GROWSDOWN), Err(EINVAL));
+    assert_eq!(
+        protect(&mut x, s, plain, PAGE, RWX | PROT_GROWSDOWN),
+        Err(EINVAL)
+    );
     // A growing mapping must be private memory without a file.
-    assert_eq!(x.map(s, 0, PAGE, RW, SHARED_ANON | MAP_GROWSDOWN, None), Err(EINVAL));
+    assert_eq!(
+        x.map(s, 0, PAGE, RW, SHARED_ANON | MAP_GROWSDOWN, None),
+        Err(EINVAL)
+    );
 }
 
 #[test]
@@ -441,7 +647,11 @@ fn brk_moves_the_end_of_the_heap() {
     assert_eq!(brk(&mut x, 0), heap, "asking for 0 tells where it is");
     assert_eq!(brk(&mut x, heap + 0x2345), heap + 0x2345);
     assert_eq!(x.write(s, heap + 0x2000, 7), Ok(7));
-    assert_eq!(x.read(s, heap + 0x2FFF), Ok(0), "the rest of the last page can be used");
+    assert_eq!(
+        x.read(s, heap + 0x2FFF),
+        Ok(0),
+        "the rest of the last page can be used"
+    );
     assert_eq!(x.read(s, heap + 0x3000), Err(SIGSEGV));
     let label = mem::with(&mut x.t.w, s, |m, _| {
         let (start, area) = m.area_at(heap).unwrap();
@@ -458,10 +668,19 @@ fn brk_moves_the_end_of_the_heap() {
     assert_eq!(free(&x), before + 1);
     assert_eq!(x.read(s, heap + 0x2000), Err(SIGSEGV));
     assert_eq!(brk(&mut x, heap + 0x3000), heap + 0x3000);
-    assert_eq!(x.read(s, heap + 0x2000), Ok(0), "and memory that comes back is zero");
-    assert_eq!(brk(&mut x, 0x10), heap + 0x3000, "below its start it stays where it is");
+    assert_eq!(
+        x.read(s, heap + 0x2000),
+        Ok(0),
+        "and memory that comes back is zero"
+    );
+    assert_eq!(
+        brk(&mut x, 0x10),
+        heap + 0x3000,
+        "below its start it stays where it is"
+    );
     // It does not grow into another mapping, and keeps one page away from it, as on Linux.
-    x.map(s, heap + 0x10_0000, PAGE, RW, ANON | MAP_FIXED, None).unwrap();
+    x.map(s, heap + 0x10_0000, PAGE, RW, ANON | MAP_FIXED, None)
+        .unwrap();
     assert_eq!(brk(&mut x, heap + 0x20_0000), heap + 0x3000);
     assert_eq!(brk(&mut x, heap + 0x10_0000), heap + 0x3000);
     assert_eq!(brk(&mut x, heap + 0xF_F000), heap + 0xF_F000);
@@ -477,7 +696,16 @@ fn a_fault_on_a_file_brings_its_neighbours_and_copies_nothing() {
     let before = free(&x);
     let open = x.open("/etc/data", O_RDONLY);
     let file_page = files::page(&mut x.t.w, open, 0).unwrap();
-    let at = x.map(s, 0x5000_0000, 40 * PAGE, RX, MAP_PRIVATE | MAP_FIXED, Some((open, 0))).unwrap();
+    let at = x
+        .map(
+            s,
+            0x5000_0000,
+            40 * PAGE,
+            RX,
+            MAP_PRIVATE | MAP_FIXED,
+            Some((open, 0)),
+        )
+        .unwrap();
     files::release(&mut x.t.w, open);
     assert_eq!(x.touch(s, at + 17 * PAGE, Touch::Run), Ok(b'r'));
     assert_eq!(x.t.w.mem.stats.faults, 1);
@@ -489,15 +717,23 @@ fn a_fault_on_a_file_brings_its_neighbours_and_copies_nothing() {
             "page {i}"
         );
     }
-    assert_eq!((x.shown(s, at + 15 * PAGE), x.shown(s, at + 32 * PAGE)), (None, None));
+    assert_eq!(
+        (x.shown(s, at + 15 * PAGE), x.shown(s, at + 32 * PAGE)),
+        (None, None)
+    );
     assert_eq!(x.k.borrow().maps, 1, "one MAP call for all of them");
     assert_eq!(free(&x), before, "no page was taken");
     for i in 16..32 {
-        assert_eq!(x.touch(s, at + i * PAGE, Touch::Read), Ok(b'a' + (i % 26) as u8));
+        assert_eq!(
+            x.touch(s, at + i * PAGE, Touch::Read),
+            Ok(b'a' + (i % 26) as u8)
+        );
     }
     assert_eq!(x.t.w.mem.stats.faults, 1, "and no more faults for them");
     // Memory without a file gets one page for one fault: nothing is taken ahead.
-    let anon = x.map(s, 0x6000_0000, 32 * PAGE, RW, ANON | MAP_FIXED, None).unwrap();
+    let anon = x
+        .map(s, 0x6000_0000, 32 * PAGE, RW, ANON | MAP_FIXED, None)
+        .unwrap();
     x.write(s, anon + 5 * PAGE, 1).unwrap();
     assert_eq!(free(&x), before - 1);
     assert_eq!(x.shown(s, anon + 4 * PAGE), None);
@@ -518,7 +754,11 @@ fn fork_copies_a_page_only_when_one_side_writes_it() {
     // MAP has replaced the parent's mappings: it may not write them any more without a copy.
     for i in 0..8 {
         assert_eq!(x.shown(p, at + i * PAGE).unwrap().1, 0, "parent, page {i}");
-        assert_eq!(x.shown(c, at + i * PAGE), x.shown(p, at + i * PAGE), "the child starts with the same pages");
+        assert_eq!(
+            x.shown(c, at + i * PAGE),
+            x.shown(p, at + i * PAGE),
+            "the child starts with the same pages"
+        );
     }
     // The child writes one page: it gets a copy, the parent keeps the old page.
     assert_eq!(x.write(c, at, 99), Ok(99));
@@ -536,13 +776,21 @@ fn fork_copies_a_page_only_when_one_side_writes_it() {
     x.write(g, at + 2 * PAGE, 1).unwrap();
     x.write(c, at + 2 * PAGE, 2).unwrap();
     assert_eq!(
-        [x.read(p, at + 2 * PAGE), x.read(c, at + 2 * PAGE), x.read(g, at + 2 * PAGE)],
+        [
+            x.read(p, at + 2 * PAGE),
+            x.read(c, at + 2 * PAGE),
+            x.read(g, at + 2 * PAGE)
+        ],
         [Ok(12), Ok(2), Ok(1)]
     );
     // A page is free when its last holder is gone.
     let now = free(&x);
     mem::release(&mut x.t.w, g);
-    assert_eq!(free(&x), now + 1, "only the page that the grandchild had alone");
+    assert_eq!(
+        free(&x),
+        now + 1,
+        "only the page that the grandchild had alone"
+    );
     mem::release(&mut x.t.w, c);
     mem::release(&mut x.t.w, p);
     assert_eq!(free(&x), before + 8);
@@ -577,18 +825,32 @@ fn when_a_child_ends_its_parent_may_write_again_without_a_fault() {
 fn madvise_can_keep_memory_from_a_child_or_give_it_to_the_child_empty() {
     let mut x = machine(2048, &[]);
     let p = x.memory();
-    let at = x.map(p, 0x7000_0000, 6 * PAGE, RW, ANON | MAP_FIXED, None).unwrap();
+    let at = x
+        .map(p, 0x7000_0000, 6 * PAGE, RW, ANON | MAP_FIXED, None)
+        .unwrap();
     for i in 0..6 {
         x.write(p, at + i * PAGE, 5).unwrap();
     }
     advise(&mut x, p, at, 2 * PAGE, MADV_DONTFORK).unwrap();
     advise(&mut x, p, at + 2 * PAGE, 2 * PAGE, MADV_WIPEONFORK).unwrap();
     let c = x.fork(p);
-    assert_eq!(x.read(c, at), Err(SIGSEGV), "the child does not have this memory");
-    assert_eq!(x.read(c, at + 2 * PAGE), Ok(0), "the child has this memory, but empty");
+    assert_eq!(
+        x.read(c, at),
+        Err(SIGSEGV),
+        "the child does not have this memory"
+    );
+    assert_eq!(
+        x.read(c, at + 2 * PAGE),
+        Ok(0),
+        "the child has this memory, but empty"
+    );
     assert_eq!(x.write(c, at + 3 * PAGE, 1), Ok(1));
     assert_eq!(x.read(c, at + 4 * PAGE), Ok(5));
-    assert_eq!((x.read(p, at), x.read(p, at + 3 * PAGE)), (Ok(5), Ok(5)), "the parent keeps everything");
+    assert_eq!(
+        (x.read(p, at), x.read(p, at + 3 * PAGE)),
+        (Ok(5), Ok(5)),
+        "the parent keeps everything"
+    );
     // Both can be taken back.
     advise(&mut x, p, at, 2 * PAGE, MADV_DOFORK).unwrap();
     advise(&mut x, p, at + 2 * PAGE, 2 * PAGE, MADV_KEEPONFORK).unwrap();
@@ -616,10 +878,18 @@ fn execve_in_a_child_and_vfork_leave_the_parent_whole() {
     mem::share(&mut x.t.w, p); // the child of vfork
     x.write(p, at, 2).unwrap(); // the child writes into the same memory
     mem::release(&mut x.t.w, p); // the child calls execve: one user less
-    assert_eq!((x.read(p, at), free(&x)), (Ok(2), before), "the memory is still there for the parent");
+    assert_eq!(
+        (x.read(p, at), free(&x)),
+        (Ok(2), before),
+        "the memory is still there for the parent"
+    );
     mem::release(&mut x.t.w, p);
     assert_eq!(free(&x), before + 1);
-    assert_eq!(mem::get(&mut x.t.w, p, at, &mut [0]), Err(EFAULT), "now it is gone");
+    assert_eq!(
+        mem::get(&mut x.t.w, p, at, &mut [0]),
+        Err(EFAULT),
+        "now it is gone"
+    );
 }
 
 // ----- 4. the limits of the kernel side ------------------------------------------------
@@ -628,13 +898,21 @@ fn execve_in_a_child_and_vfork_leave_the_parent_whole() {
 fn at_most_256_memories_exist_at_once() {
     let mut x = machine(2048, &[]);
     let all: Vec<u32> = (0..abi::MAX_SPACES).map(|_| x.memory()).collect();
-    assert_eq!(Memory::new(&mut x.t.w).err(), Some(EAGAIN), "fork answers 'try again'");
+    assert_eq!(
+        Memory::new(&mut x.t.w).err(),
+        Some(EAGAIN),
+        "fork answers 'try again'"
+    );
     assert_eq!(x.t.w.mem.spaces().len(), 256);
     mem::release(&mut x.t.w, all[7]);
     let again = Memory::new(&mut x.t.w).unwrap();
     assert_eq!(again.space, 7, "a space that was given back is used again");
     mem::discard(&mut x.t.w, again);
-    assert_eq!(x.k.borrow().clears, 0, "a memory that never showed a page costs no kernel call");
+    assert_eq!(
+        x.k.borrow().clears,
+        0,
+        "a memory that never showed a page costs no kernel call"
+    );
 }
 
 #[test]
@@ -646,7 +924,8 @@ fn a_full_pool_of_page_tables_is_no_error_for_any_program() {
     let (low, high) = (0x1000_0000u64, 0x7000_0000_0000u64);
     for &s in &spaces {
         x.map(s, low, 2 * PAGE, RW, ANON | MAP_FIXED, None).unwrap();
-        x.map(s, high, 2 * PAGE, RW, ANON | MAP_FIXED, None).unwrap();
+        x.map(s, high, 2 * PAGE, RW, ANON | MAP_FIXED, None)
+            .unwrap();
     }
     for round in 0..3u8 {
         for (i, &s) in spaces.iter().enumerate() {
@@ -656,12 +935,18 @@ fn a_full_pool_of_page_tables_is_no_error_for_any_program() {
         }
         for (i, &s) in spaces.iter().enumerate() {
             let value = round * 10 + i as u8;
-            assert_eq!((x.read(s, low), x.read(s, high + PAGE)), (Ok(value), Ok(value)));
+            assert_eq!(
+                (x.read(s, low), x.read(s, high + PAGE)),
+                (Ok(value), Ok(value))
+            );
         }
     }
     let k = x.k.borrow();
     assert!(k.peak <= 16, "the pool was never overdrawn: {}", k.peak);
-    assert!(x.t.w.mem.stats.cleared_for_room > 0, "tables were cleared to make room");
+    assert!(
+        x.t.w.mem.stats.cleared_for_room > 0,
+        "tables were cleared to make room"
+    );
 }
 
 #[test]
@@ -670,14 +955,16 @@ fn tables_are_taken_first_from_the_space_that_faulted_longest_ago() {
     x.k.borrow_mut().pool = 12; // three spaces with one page each
     let spaces: Vec<u32> = (0..4).map(|_| x.memory()).collect();
     for &s in &spaces {
-        x.map(s, 0x1000_0000, PAGE, RW, ANON | MAP_FIXED, None).unwrap();
+        x.map(s, 0x1000_0000, PAGE, RW, ANON | MAP_FIXED, None)
+            .unwrap();
     }
     for &s in &spaces[..3] {
         x.write(s, 0x1000_0000, s as u8 + 1).unwrap();
     }
     assert_eq!(x.k.borrow().frames(), 12);
     // The second one runs again, so the first is the one that faulted longest ago.
-    x.map(spaces[1], 0x1000_1000, PAGE, RW, ANON | MAP_FIXED, None).unwrap();
+    x.map(spaces[1], 0x1000_1000, PAGE, RW, ANON | MAP_FIXED, None)
+        .unwrap();
     x.write(spaces[1], 0x1000_1000, 9).unwrap();
     // A fourth space needs tables. Those of the first go; the others stay.
     assert_eq!(x.write(spaces[3], 0x1000_0000, 4), Ok(4));
@@ -734,7 +1021,11 @@ fn a_space_that_the_kernel_emptied_gets_its_last_pages_back_at_one_fault() {
         assert_eq!(x.t.w.mem.stats.faults, faults + 1, "after one fault");
         assert_eq!(x.k.borrow().maps, maps + 1, "with one MAP call");
         for i in 0..40 {
-            assert_eq!(x.read(s, at + i * PAGE), Ok(i as u8), "no page was changed or made new");
+            assert_eq!(
+                x.read(s, at + i * PAGE),
+                Ok(i as u8),
+                "no page was changed or made new"
+            );
         }
         assert_eq!(x.shown(s, at + 39 * PAGE).unwrap().1, MAP_WRITE);
     }
@@ -746,7 +1037,10 @@ fn a_space_that_the_kernel_emptied_gets_its_last_pages_back_at_one_fault() {
     mem::after_put_back(&mut x.t.w);
     let faults = x.t.w.mem.stats.faults;
     assert_eq!(x.read(s, at + 20 * PAGE), Ok(20));
-    assert_eq!((x.k.borrow().count(s), x.t.w.mem.stats.faults), (40, faults + 1));
+    assert_eq!(
+        (x.k.borrow().count(s), x.t.w.mem.stats.faults),
+        (40, faults + 1)
+    );
 }
 
 #[test]
@@ -761,7 +1055,10 @@ fn a_big_program_gets_back_only_what_it_used_last() {
     let entries = x.k.borrow().entries;
     assert_eq!(x.read(s, at + 1999 * PAGE), Ok(1));
     let again = x.k.borrow().entries - entries;
-    assert!((256..=1024).contains(&again), "{again} pages were shown again, not all 2000");
+    assert!(
+        (256..=1024).contains(&again),
+        "{again} pages were shown again, not all 2000"
+    );
     // What it did not get back comes by its own fault.
     assert_eq!(x.read(s, at), Ok(1));
 }
@@ -776,9 +1073,17 @@ fn when_the_world_is_full_the_biggest_process_ends_and_the_world_kernel_goes_on(
     let (big_space, small_space) = (space(&x, big), space(&x, small));
     let all = free(&x) as u64;
     // Memory is promised freely (8.5): each may have far more than the world holds.
-    x.t.call(big, nr("mmap"), [0, 64 << 20, RW as u64, ANON as u64, u64::MAX, 0]);
+    x.t.call(
+        big,
+        nr("mmap"),
+        [0, 64 << 20, RW as u64, ANON as u64, u64::MAX, 0],
+    );
     let big_at = x.t.result(big) as u64;
-    x.t.call(small, nr("mmap"), [0, 64 << 20, RW as u64, ANON as u64, u64::MAX, 0]);
+    x.t.call(
+        small,
+        nr("mmap"),
+        [0, 64 << 20, RW as u64, ANON as u64, u64::MAX, 0],
+    );
     let small_at = x.t.result(small) as u64;
     assert!(big_at > 0x1000 && small_at > 0x1000 && free(&x) as u64 == all);
     for i in 0..all * 2 / 3 {
@@ -787,7 +1092,11 @@ fn when_the_world_is_full_the_biggest_process_ends_and_the_world_kernel_goes_on(
     // The small one goes on until no page is free. Then the one with the most pages ends, not the one that asked.
     let mut i = 0;
     while x.t.lives(big) {
-        assert_eq!(x.write(small_space, small_at + i * PAGE, 2), Ok(2), "page {i}");
+        assert_eq!(
+            x.write(small_space, small_at + i * PAGE, 2),
+            Ok(2),
+            "page {i}"
+        );
         i += 1;
         assert!(i < all, "the world never got full");
     }
@@ -795,10 +1104,17 @@ fn when_the_world_is_full_the_biggest_process_ends_and_the_world_kernel_goes_on(
     assert_eq!(x.t.w.mem.stats.ended_for_room, 1);
     assert!(free(&x) as u64 > all / 2, "its pages are free again");
     assert_eq!(x.read(small_space, small_at), Ok(2));
-    let ino = x.t.w.files.walk(files::ROOT, b"/var/pilot/oom", true).unwrap();
+    let ino =
+        x.t.w
+            .files
+            .walk(files::ROOT, b"/var/pilot/oom", true)
+            .unwrap();
     let text = String::from_utf8(files::read_all(&mut x.t.w, ino).unwrap()).unwrap();
     assert_eq!(text.lines().count(), 1, "{text}");
-    assert!(text.contains(&format!("process {big} (sh) held")) && text.ends_with("signal 9\n"), "{text}");
+    assert!(
+        text.contains(&format!("process {big} (sh) held")) && text.ends_with("signal 9\n"),
+        "{text}"
+    );
     // Alone, the small one is the biggest. When it fills the world, it is the one that ends.
     let mut last = Ok(2);
     while last == Ok(2) {
@@ -821,7 +1137,11 @@ fn a_call_that_finds_no_page_fails_and_a_few_pages_are_kept_back() {
     x.file("/tmp/small", b"x", 0o644);
     let pid = x.t.start();
     let s = x.t.w.procs.get(pid).unwrap().space;
-    x.t.call(pid, nr("mmap"), [0, 64 << 20, RW as u64, ANON as u64, u64::MAX, 0]);
+    x.t.call(
+        pid,
+        nr("mmap"),
+        [0, 64 << 20, RW as u64, ANON as u64, u64::MAX, 0],
+    );
     let at = x.t.result(pid) as u64;
     // Fill the world through the program's own touches, but for a few pages.
     let mut i = 0;
@@ -831,7 +1151,10 @@ fn a_call_that_finds_no_page_fails_and_a_few_pages_are_kept_back() {
     }
     // A file write finds no page: "no space left" (8.5), and nobody is ended for it.
     let open = x.open("/tmp/small", O_WRONLY);
-    assert_eq!(files::write(&mut x.t.w, open, Some(8192), b"y"), worldsys::Io::Fail(ENOSPC));
+    assert_eq!(
+        files::write(&mut x.t.w, open, Some(8192), b"y"),
+        worldsys::Io::Fail(ENOSPC)
+    );
     files::release(&mut x.t.w, open);
     assert!(x.t.lives(pid));
     // A call of the program that needs a page for its answer fails (here: the read call
@@ -839,9 +1162,47 @@ fn a_call_that_finds_no_page_fails_and_a_few_pages_are_kept_back() {
     x.t.call(pid, nr("getcwd"), [at + (i + 10) * PAGE, 100, 0, 0, 0, 0]);
     x.t.settle();
     assert!(!x.t.lives(pid), "it was ended with signal 9");
-    let ino = x.t.w.files.walk(files::ROOT, b"/var/pilot/oom", true).unwrap();
+    let ino =
+        x.t.w
+            .files
+            .walk(files::ROOT, b"/var/pilot/oom", true)
+            .unwrap();
     let text = String::from_utf8(files::read_all(&mut x.t.w, ino).unwrap()).unwrap();
-    assert!(text.contains(&format!("process {pid} ")), "the kept pages were enough for the note: {text}");
+    assert!(
+        text.contains(&format!("process {pid} ")),
+        "the kept pages were enough for the note: {text}"
+    );
+}
+
+/// The biggest process is the one whose execve asks for the page. It cannot be
+/// taken away in the middle of its own call: the call fails, then it ends.
+#[test]
+fn the_biggest_process_can_ask_for_the_last_page_itself_with_execve() {
+    let mut x = machine(2048, &[]);
+    let (other, pid) = (x.t.start(), x.t.start());
+    let s = x.t.w.procs.get(pid).unwrap().space;
+    x.t.poke(pid, 0x1000_0000, b"/bin/sh\0");
+    x.t.call(
+        pid,
+        nr("mmap"),
+        [0, 64 << 20, RW as u64, ANON as u64, u64::MAX, 0],
+    );
+    let at = x.t.result(pid) as u64;
+    let mut i = 0;
+    while free(&x) > 0 {
+        x.write(s, at + i * PAGE, 1).unwrap();
+        i += 1;
+    }
+    x.t.call(pid, nr("execve"), [0x1000_0000, 0, 0, 0, 0, 0]);
+    assert!(!x.t.lives(pid), "it was ended with signal 9");
+    assert!(x.t.lives(other), "and nobody else");
+    assert_eq!(x.t.w.mem.stats.ended_for_room, 1);
+    assert_eq!(
+        x.t.w.mem.spaces().len(),
+        1,
+        "the memory that was being built is gone too"
+    );
+    assert!(free(&x) as u64 >= i - 2, "its pages are free again");
 }
 
 // ----- 7. get and put ------------------------------------------------------------------
@@ -869,15 +1230,34 @@ fn calls_read_and_write_memory_across_pages_and_into_pages_that_are_not_there_ye
     assert_eq!(x.read(s, at + 100 + 5000), Ok(text[5000]));
     assert_eq!(x.t.w.mem.stats.faults, faults);
     // The ends of what is there.
-    assert_eq!(mem::get(&mut x.t.w, s, at + 4 * PAGE - 2, &mut [0u8; 4]), Err(EFAULT));
-    assert_eq!(mem::put(&mut x.t.w, s, at + 4 * PAGE - 2, &[1u8; 4]), Err(EFAULT));
-    assert_eq!(x.read(s, at + 4 * PAGE - 1), Ok(1), "the part that fitted was written, as on Linux");
+    assert_eq!(
+        mem::get(&mut x.t.w, s, at + 4 * PAGE - 2, &mut [0u8; 4]),
+        Err(EFAULT)
+    );
+    assert_eq!(
+        mem::put(&mut x.t.w, s, at + 4 * PAGE - 2, &[1u8; 4]),
+        Err(EFAULT)
+    );
+    assert_eq!(
+        x.read(s, at + 4 * PAGE - 1),
+        Ok(1),
+        "the part that fitted was written, as on Linux"
+    );
     assert_eq!(mem::get(&mut x.t.w, s, 0x10, &mut [0u8; 1]), Err(EFAULT));
-    assert_eq!(mem::get(&mut x.t.w, s, u64::MAX - 1, &mut [0u8; 4]), Err(EFAULT));
-    assert_eq!(mem::get(&mut x.t.w, s, 0x10, &mut []), Ok(()), "nothing to read is no fault");
+    assert_eq!(
+        mem::get(&mut x.t.w, s, u64::MAX - 1, &mut [0u8; 4]),
+        Err(EFAULT)
+    );
+    assert_eq!(
+        mem::get(&mut x.t.w, s, 0x10, &mut []),
+        Ok(()),
+        "nothing to read is no fault"
+    );
     // Rights count for calls as for the program itself.
     let read_only = x.map(s, 0, PAGE, R, ANON, None).unwrap();
-    let none = x.map(s, 0x3000_0000, PAGE, PROT_NONE, ANON | MAP_FIXED, None).unwrap();
+    let none = x
+        .map(s, 0x3000_0000, PAGE, PROT_NONE, ANON | MAP_FIXED, None)
+        .unwrap();
     assert_eq!(mem::put(&mut x.t.w, s, read_only, b"x"), Err(EFAULT));
     assert_eq!(mem::get(&mut x.t.w, s, none, &mut [0u8; 1]), Err(EFAULT));
     // Root may read and write the memory of any process (/proc/PID/mem, 8.3).
@@ -890,25 +1270,42 @@ fn calls_read_and_write_memory_across_pages_and_into_pages_that_are_not_there_ye
     });
     assert_eq!(forced, Ok(Ok(*b"root")));
     assert_eq!(x.read(s, read_only), Ok(b'r'));
-    assert_eq!(x.write(s, read_only, 1), Err(SIGSEGV), "the program's own rights did not change");
+    assert_eq!(
+        x.write(s, read_only, 1),
+        Err(SIGSEGV),
+        "the program's own rights did not change"
+    );
     // A file in place: reading takes no page; a forced write goes into a copy, never into the file.
     let open = x.open("/etc/data", O_RDONLY);
-    let f = x.map(s, 0, 3 * PAGE, R, MAP_PRIVATE, Some((open, 0))).unwrap();
+    let f = x
+        .map(s, 0, 3 * PAGE, R, MAP_PRIVATE, Some((open, 0)))
+        .unwrap();
     files::release(&mut x.t.w, open);
     let now = free(&x);
     let mut two = [0u8; 2];
     mem::get(&mut x.t.w, s, f + PAGE - 1, &mut two).unwrap();
     assert_eq!((&two, free(&x)), (b"ab", now));
-    mem::with(&mut x.t.w, s, |m, w| m.put_as(w, f, b"Z", true)).unwrap().unwrap();
+    mem::with(&mut x.t.w, s, |m, w| m.put_as(w, f, b"Z", true))
+        .unwrap()
+        .unwrap();
     let ino = x.t.w.files.walk(files::ROOT, b"/etc/data", true).unwrap();
     let mut from_file = [0u8];
     files::read_node(&mut x.t.w, ino, 0, &mut from_file).unwrap();
     assert_eq!((from_file[0], x.read(s, f)), (b'a', Ok(b'Z')));
     // Texts.
     mem::put(&mut x.t.w, s, at + PAGE - 2, b"text\0more").unwrap();
-    assert_eq!(mem::get_str(&mut x.t.w, s, at + PAGE - 2, 100), Ok(b"text".to_vec()));
-    assert_eq!(mem::get_str(&mut x.t.w, s, at + PAGE - 2, 2), Err(ENAMETOOLONG));
-    assert_eq!(mem::read::<u32>(&mut x.t.w, s, at + PAGE - 2), Ok(u32::from_le_bytes(*b"text")));
+    assert_eq!(
+        mem::get_str(&mut x.t.w, s, at + PAGE - 2, 100),
+        Ok(b"text".to_vec())
+    );
+    assert_eq!(
+        mem::get_str(&mut x.t.w, s, at + PAGE - 2, 2),
+        Err(ENAMETOOLONG)
+    );
+    assert_eq!(
+        mem::read::<u32>(&mut x.t.w, s, at + PAGE - 2),
+        Ok(u32::from_le_bytes(*b"text"))
+    );
 }
 
 #[test]
@@ -938,7 +1335,9 @@ fn dev_world_shows_the_pages_of_the_world_as_they_are() {
     let before = free(&x);
     let world = x.open("/dev/world", O_RDWR);
     // The first page of the world starts with its magic number (8.1).
-    let at = x.map(s, 0, 2048 * PAGE, RW, MAP_SHARED, Some((world, 0))).unwrap();
+    let at = x
+        .map(s, 0, 2048 * PAGE, RW, MAP_SHARED, Some((world, 0)))
+        .unwrap();
     assert_eq!(x.read(s, at), Ok(b'P'));
     assert_eq!(x.shown(s, at), Some((0, MAP_WRITE)));
     // Root writes any byte of the world through it, and sees every change in it.
@@ -950,9 +1349,15 @@ fn dev_world_shows_the_pages_of_the_world_as_they_are() {
     // The mapping holds no page: what it looked at stays as free or as held as it was.
     assert_eq!(x.t.w.mem.pages.holders(page), 1);
     x.t.w.mem.pages.release(page);
-    let private = x.map(s, 0, PAGE, RW, MAP_PRIVATE, Some((world, 0))).unwrap();
+    let private = x
+        .map(s, 0, PAGE, RW, MAP_PRIVATE, Some((world, 0)))
+        .unwrap();
     assert_eq!(x.write(s, private, b'Q'), Ok(b'Q'));
-    assert_eq!(x.read(s, at), Ok(b'P'), "a private mapping writes into its own copy");
+    assert_eq!(
+        x.read(s, at),
+        Ok(b'P'),
+        "a private mapping writes into its own copy"
+    );
     files::release(&mut x.t.w, world);
     mem::release(&mut x.t.w, s);
     assert_eq!(free(&x), before);
@@ -963,7 +1368,12 @@ fn a_file_that_runs_is_known() {
     let content = letters(2);
     let mut x = machine(2048, &[("/etc/data", &content), ("/etc/other", "x")]);
     let s = x.memory();
-    let ino = |x: &Machine, path: &str| x.t.w.files.walk(files::ROOT, path.as_bytes(), true).unwrap();
+    let ino = |x: &Machine, path: &str| {
+        x.t.w
+            .files
+            .walk(files::ROOT, path.as_bytes(), true)
+            .unwrap()
+    };
     let (data, other) = (ino(&x, "/etc/data"), ino(&x, "/etc/other"));
     assert!(!mem::runs_now(&x.t.w, data));
     let open = x.open("/etc/data", O_RDONLY);

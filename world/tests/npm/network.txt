@@ -1,0 +1,22 @@
+a read: 200 GET /hello?x=1 | accept=text/* connection=close host=echo.test user-agent=pilot | 0 e3b0c442
+a send: 200 POST /pay | connection=close content-length=6 content-type=text/plain host=echo.test user-agent=pilot x-mine=yes | 6 d1a749ad
+in chunks: 200 PUT /chunks | connection=close content-length=50000 host=echo.test user-agent=pilot | 50000 72de85fe
+expect 100-continue: 200 POST /waits | connection=close content-length=5 host=echo.test user-agent=pilot | 5 5994471a
+head only: {"status":200,"words":"OK","text":""}
+three million bytes: 200 3000000 true
+too long: 413 Content Too Large | Pilot OS: a request may have up to 60,000 bytes, with its head.
+head too long: 431 Request Header Fields Too Large | Pilot OS: the head of a request may have up to 16,384 bytes.
+no HTTP: "HTTP/1.1 400 Bad Request"
+a cut line: {"error":"ECONNRESET","text":"only this"}
+three with a kept connection: 200 200 200
+forty at once: 40
+nobody listens there: {"status":502,"words":"Never left","text":"{\"never_left\":\"no connection to dead.test\"}"}
+not a place, a name: ENOTFOUND
+not a place, an address: ENETUNREACH ENETUNREACH ENETUNREACH
+a place, another port: ENETUNREACH
+IPv6: EAFNOSUPPORT
+the ends of a connection: 10.77.0.2 80 IPv4 10.77.0.254 true
+wget: GET /w | connection=close host=echo.test user-agent=pilot | 0 e3b0c442 | 1
+/etc/hosts: 127.0.0.1 localhost | 10.77.0.1 registry.npmjs.org npm | 10.77.0.2 echo.test echo | 10.77.0.3 dead.test dead
+os.networkInterfaces: ERR_SYSTEM_ERROR
+code 0

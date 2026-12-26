@@ -756,3 +756,29 @@ fn clone_with_the_pidfd_flag_is_refused_with_22() {
     assert_eq!(t.result(parent), -(EINVAL as i64));
     assert_eq!(t.w.procs.pids().len(), 1, "no child was made");
 }
+
+/// 8.5: random bytes come straight from the kernel when they are asked for.
+/// The world kernel keeps none back, so a world that was put back never gives
+/// the same ones twice (T11; the broken build `bad_random_pool` fails here).
+#[test]
+fn random_bytes_come_from_the_kernel_at_every_request() {
+    let mut t = testing::world(2048, &[]);
+    let calls = |t: &TestWorld| t.k.0.borrow().randoms;
+    let none = calls(&t);
+    let pid = t.start();
+    assert_eq!(calls(&t) - none, 1, "the 16 bytes of a new program");
+    t.poke(pid, SCRATCH, b"/dev/urandom\0");
+    let before = calls(&t);
+    for _ in 0..3 {
+        t.call(pid, nr("getrandom"), [SCRATCH + 64, 16, 0, 0, 0, 0]);
+    }
+    assert_eq!(calls(&t) - before, 3, "getrandom");
+    t.call(pid, nr("open"), [SCRATCH, 0, 0, 0, 0, 0]);
+    let fd = t.result(pid) as u64;
+    let before = calls(&t);
+    for _ in 0..3 {
+        t.call(pid, nr("read"), [fd, SCRATCH + 64, 16, 0, 0, 0]);
+        assert_eq!(t.result(pid), 16);
+    }
+    assert_eq!(calls(&t) - before, 3, "/dev/urandom");
+}

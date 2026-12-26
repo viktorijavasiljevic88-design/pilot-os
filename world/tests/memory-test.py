@@ -308,7 +308,9 @@ def case_world_full(setup):
 
 def case_world_biggest(setup):
     """The one that ends is the one with the most pages, not the one that asked last."""
-    command = "/root/mem/memhog 36 hold & sleep 1; /root/mem/memhog 24; echo small $?; wait $!; echo big $?; wc -l < /var/pilot/oom"
+    # The big one first gets all it wants (however long that takes), then the small one asks.
+    command = "/root/mem/memhog 36 hold > big & while ! grep has big; do sleep 0.1; done; " \
+              "/root/mem/memhog 24; echo small $?; wait $!; echo big $?; wc -l < /var/pilot/oom"
     code, events, stderr = setup.in_world("world-biggest", ["--run", command])
     done = done_of(events, 1)
     if done is None:

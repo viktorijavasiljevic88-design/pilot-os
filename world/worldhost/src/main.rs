@@ -1,6 +1,7 @@
 //! The command line of worldhost. See `USAGE` below, or run it without arguments.
 
 use std::path::PathBuf;
+use worldhost::asks::Place;
 use worldhost::door::Step;
 use worldhost::run::{EXIT_USAGE, Options, run};
 
@@ -21,11 +22,16 @@ More steps, done in the order given, each after the answer of the one before:
   --write PATH=TEXT             the write tool
 
   --seconds N         time limit of the commands that follow (default 60)
+Places (contract, 8.7): what the world can reach, and the test server that stands for it.
+  --place N,NAME,HOST,ADDRESS:PORT   for example 1,npm,registry.npmjs.org,127.0.0.1:9445
+World:
   --dir PATH          folder of the commands that follow (default /root)
   --mb N              size of the world in MB (default 64)
   --worldsys FILE     the world kernel file (default: $PILOT_WORLDSYS, else out/world/worldsys)
 
 History: one moment can be taken and put back.
+  --moment-step N     take a moment before step N starts, and
+  --back-step M       put the world back to it when step M has ended; then the next step
   --moment-at N       take a moment before kernel call number N
   --moment-ms T       take a moment T ms after the world took its first CALL
   --back-after N      put the world back N kernel calls after the moment
@@ -87,6 +93,9 @@ fn main() {
             .unwrap_or_else(|| PathBuf::from("out/world/worldsys")),
         mb: 64,
         steps: Vec::new(),
+        places: Vec::new(),
+        moment_step: None,
+        back_step: None,
         moment_at: None,
         moment_ms: None,
         back_after: None,
@@ -153,6 +162,23 @@ fn main() {
                     text: text.as_bytes().to_vec(),
                 });
             }
+            "--place" => {
+                let v = value("--place");
+                let parts: Vec<&str> = v.split(',').collect();
+                let [n, name, host, server] = parts[..] else {
+                    usage("--place needs N,NAME,HOST,ADDRESS:PORT")
+                };
+                o.places.push(Place {
+                    number: number("--place", n),
+                    name: name.as_bytes().to_vec(),
+                    host: host.as_bytes().to_vec(),
+                    server: number("--place", server),
+                });
+            }
+            "--moment-step" => {
+                o.moment_step = Some(number("--moment-step", &value("--moment-step")));
+            }
+            "--back-step" => o.back_step = Some(number("--back-step", &value("--back-step"))),
             "--seconds" => seconds = number("--seconds", &value("--seconds")),
             "--dir" => dir = value("--dir"),
             "--mb" => o.mb = number("--mb", &value("--mb")),
@@ -208,6 +234,9 @@ fn main() {
         && o.moment_ms.is_none()
     {
         usage("a put-back needs a moment: give --moment-at or --moment-ms");
+    }
+    if o.moment_step.is_some() != o.back_step.is_some() {
+        usage("--moment-step and --back-step go together");
     }
     std::process::exit(run(&o));
 }

@@ -523,7 +523,6 @@ static int as_child(int argc, char **argv, char **envp) {
  * Not part of the comparison with Linux: `memtest world` prints them. */
 static void check_world(void) {
     char *first = anon(PAGE, PROT_READ);
-    char local = 0;
     errno = 0;
     unsigned long rseq = getauxval(27);
     int rseq_missing = rseq == 0 && errno == ENOENT;
@@ -531,7 +530,8 @@ static void check_world(void) {
     printf("  AT_HWCAP2: %lu\n", getauxval(AT_HWCAP2));
     printf("  AT_MINSIGSTKSZ and the rseq values left out: %s\n", getauxval(51) == 0 && rseq_missing ? "yes" : "no");
     printf("  memory without an address starts at %p\n", (void *)first);
-    printf("  the stack lies below %p\n", (void *)(((unsigned long)&local | 0xFFFFFF) + 1));
+    /* The name of the program is the last text of the stack: its page is the last page. */
+    printf("  the stack lies below %p\n", (void *)((getauxval(AT_EXECFN) | (PAGE - 1)) + 1));
     printf("  the heap starts at %p\n", sbrk(0));
 }
 

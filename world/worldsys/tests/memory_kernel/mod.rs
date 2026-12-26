@@ -129,8 +129,13 @@ impl Kernel for K {
 
     fn unmap(&mut self, space: u32, vaddr: u64, pages: u64) -> i64 {
         let k = &mut *self.0.borrow_mut();
-        let end = pages.checked_mul(PAGE).and_then(|len| vaddr.checked_add(len));
-        if space >= abi::MAX_SPACES || vaddr % PAGE != 0 || end.is_none_or(|e| e > abi::USER_TOP) {
+        let end = pages
+            .checked_mul(PAGE)
+            .and_then(|len| vaddr.checked_add(len));
+        if space >= abi::MAX_SPACES
+            || !vaddr.is_multiple_of(PAGE)
+            || end.is_none_or(|e| e > abi::USER_TOP)
+        {
             return abi::BAD;
         }
         k.unmaps += 1;
@@ -269,7 +274,10 @@ impl Machine {
         flags: u32,
         file: Option<(u32, u64)>,
     ) -> Result<u64, i32> {
-        mem::with(&mut self.t.w, space, |m, w| m.map(w, at, len, prot, flags, file)).unwrap()
+        mem::with(&mut self.t.w, space, |m, w| {
+            m.map(w, at, len, prot, flags, file)
+        })
+        .unwrap()
     }
 
     /// fork: a new memory in the table with the content of `space`.
@@ -303,7 +311,10 @@ impl Machine {
         };
         let flags = O_WRONLY | O_CREAT | O_TRUNC;
         let open = files::open_path(w, &fs, files::ROOT, path.as_bytes(), flags, mode).unwrap();
-        assert_eq!(files::write(w, open, None, bytes), worldsys::Io::Done(bytes.len()));
+        assert_eq!(
+            files::write(w, open, None, bytes),
+            worldsys::Io::Done(bytes.len())
+        );
         files::release(w, open);
     }
 

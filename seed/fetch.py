@@ -95,32 +95,36 @@ def sha256(data):
 # 1. The package
 # ---------------------------------------------------------------------------
 
-def fetch_package():
-    """The bytes of the package: from seed/.cache if it is the right file, else from a mirror."""
-    kept = CACHE / PACKAGE
+def fetch_file(name, right_sha256, urls):
+    """The bytes of a file: from seed/.cache if it is the right one, else from the first address that has it."""
+    kept = CACHE / name
     if kept.is_file():
         data = kept.read_bytes()
-        if sha256(data) == PACKAGE_SHA256:
-            say(f"using the kept package seed/.cache/{PACKAGE}")
+        if sha256(data) == right_sha256:
+            say(f"using the kept file seed/.cache/{name}")
             return data
-        say("the kept package is not the right file; fetching it again")
+        say(f"the kept file {name} is not the right one; fetching it again")
     problems = []
-    for mirror in MIRRORS:
-        url = mirror + PACKAGE
+    for url in urls:
         try:
             with urllib.request.urlopen(url, timeout=60) as answer:
                 data = answer.read()
         except OSError as e:
             problems.append(f"{url}: {e}")
             continue
-        if sha256(data) != PACKAGE_SHA256:
-            problems.append(f"{url}: SHA-256 is {sha256(data)}, not {PACKAGE_SHA256}. Refused.")
+        if sha256(data) != right_sha256:
+            problems.append(f"{url}: SHA-256 is {sha256(data)}, not {right_sha256}. Refused.")
             continue
         CACHE.mkdir(exist_ok=True)
         kept.write_bytes(data)
         say(f"fetched {url} ({len(data)} bytes)")
         return data
-    die("could not fetch the package:\n  " + "\n  ".join(problems))
+    die(f"could not fetch {name}:\n  " + "\n  ".join(problems))
+
+
+def fetch_package():
+    """The bytes of the BusyBox package."""
+    return fetch_file(PACKAGE, PACKAGE_SHA256, [mirror + PACKAGE for mirror in MIRRORS])
 
 
 def ar_members(data):
@@ -160,9 +164,9 @@ def unpacked(name, packed):
     die(f"cannot open the package: unknown packing {name}")
 
 
-def package_parts(deb):
-    """Gives (control text, {path: bytes}) for the two files we need. Nothing is written to disk."""
-    wanted = {"./usr/bin/busybox": None, "./usr/share/doc/busybox-static/copyright": None}
+def package_parts(deb, paths):
+    """Gives (control text, {path: bytes}) for the files of a package that we need. Nothing is written to disk."""
+    wanted = {path: None for path in paths}
     members = ar_members(deb)
     control = data_tar = None
     if shutil.which("dpkg-deb"):
@@ -192,7 +196,7 @@ def package_parts(deb):
 
 def checked_busybox():
     """The BusyBox program of the contract, or the tool stops."""
-    control, parts = package_parts(fetch_package())
+    control, parts = package_parts(fetch_package(), ["./usr/bin/busybox", "./usr/share/doc/busybox-static/copyright"])
     fields = dict(line.split(": ", 1) for line in control.splitlines() if ": " in line and not line.startswith(" "))
     if fields.get("Version") != PACKAGE_VERSION:
         die(f"the package has version {fields.get('Version')}, not {PACKAGE_VERSION}. Refused.")
@@ -373,13 +377,21 @@ def run_in_private_root(tree, argv, cwd="/root", seconds=60):
 DEVICES = [("null", 1, 3), ("zero", 1, 5), ("full", 1, 7), ("random", 1, 8), ("urandom", 1, 9), ("tty", 5, 0)]
 
 
-def private_root(to):
-    """Makes a private copy of seed/busybox at `to`, with the devices of a world in /dev.
+def private_root(to, tree=TREE):
+    """Makes a private copy of a seed folder at `to`, with the devices of a world in /dev.
 
     The shell needs /dev/null: it gives it as input to every command that it
     starts in the background. Making a device needs root (CAP_MKNOD).
+    Big files (the Node program) are not copied: the copy has one more name
+    for them. So a command that changes a big file in place would change the seed.
     """
-    shutil.copytree(TREE, to, symlinks=True)
+    def copy(source, target, **_):
+        if os.path.getsize(source) > 16 << 20:
+            os.link(source, target)
+        else:
+            shutil.copy2(source, target)
+
+    shutil.copytree(tree, to, symlinks=True, copy_function=copy)
     for name, major, minor in DEVICES:
         os.mknod(os.path.join(to, "dev", name), stat.S_IFCHR | 0o666, os.makedev(major, minor))
         os.chmod(os.path.join(to, "dev", name), 0o666)

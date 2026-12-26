@@ -6,5 +6,3 @@
 #
 # Cases that differ because a part
 # of the world kernel is simply not written yet are NOT listed here: they must fail.
-
-11-touch: touch sets the times of a file with the call utimensat. Section 8.4 of the contract does not name that call in any of its lists, so the world kernel answers -38, and files in a world have no times yet. This is a contract question in docs/build-notes/world-bench.md.

@@ -10,8 +10,9 @@ What works today:
 - An unchanged BusyBox shell (the usual Linux commands) runs on our own kernel, in a computer of its own inside the system. The stop button freezes it, and it goes on where it was.
 - An MCP client on your PC, for example Claude Code, can connect and work in that inner computer as root: run commands, read and write files. No AI model has been tried in it yet, only the official MCP test client.
 - After each step the whole inner computer is saved, running programs included, and the agent can go back to an earlier step. If it wrecks its own system, the last good moment comes back by itself. The moments are kept in memory only.
+- In the test bench only: unchanged Node 22 and npm 10 run in an inner computer. `npm install` and `npm test` of a small project give the same files as on Linux. The test bench runs our Linux layer as a normal program on Linux, not on our own kernel.
 
-Not there yet: a disk, the record, the rules for what may leave, and the network. Two parts are stand-ins that say so. Nothing can leave this computer. git, Python and npm do not run in it yet.
+Not there yet: a disk, the record, the rules for what may leave, and the network. Two parts are stand-ins that say so. Nothing can leave this computer. Node and npm do not run on our own kernel yet; git and Python are not finished in the test bench either.
 
 ## The idea
 
@@ -63,6 +64,16 @@ python3 bench/run.py W01               an MCP client works in it as root, goes b
 ```
 
 How to connect your own client: `docs/build-notes/agent-slice.md`, section 2.
+
+Node and npm, in the test bench (needs root, about 300 MB of downloads and disk):
+
+```
+python3 seed/fetch.py
+python3 seed/fetch_npm.py              fetches Node and npm and checks them
+python3 bench/mirror.py --record       once: saves the answers of the npm registry
+python3 world/build.py
+python3 world/test.py N20              runs npm install and npm test inside, and compares every file with Linux
+```
 
 ## What is in this repository
 

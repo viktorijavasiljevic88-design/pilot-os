@@ -18,7 +18,7 @@
 //! at most 1,000 lines; then one line says `more`.
 //!
 //! ```text
-//! 280 12 utimensat          a call: number, count, name ("?" if 8.4 does not name it)
+//! 334 12 rseq               a call: number, count, name ("?" if 8.4 does not name it)
 //! ioctl 0x5401 3582         a control code: call, code, count
 //! more
 //! ```
@@ -31,19 +31,14 @@
 //!
 //! # The fifth group
 //!
-//! CONTRACT? 8.4 says that everything outside its four lists answers -38. But
-//! its own last paragraph names `alarm`, `pause`, `sync` and `sched_yield` as
-//! calls that "must not stay refused once a program uses its value", and they
-//! are in none of the lists. A handler on a stack of its own needs
-//! `sigaltstack`, and a signal for one thread needs `tgkill` (the C library's
-//! `raise`, `abort` and `pthread_kill` use it; without it `abort` ends a
-//! program with the wrong signal). These seven are the group `Beside`. A host
-//! test pins the list, so nothing joins it by accident. The other test still
-//! compares the four groups with the four lists of the contract, word by word.
-//!
-//! CONTRACT? 8.4 names no call that sets the times of a file. `touch`, `cp -p`
-//! and `tar` ask for `utimensat` (280), which is in none of the four lists.
-//! It is refused and counted like every unknown call.
+//! 8.4 lets a call that stands in none of its lists be built when a tested
+//! program needs it, and names the ones that are: `alarm`, `pause`,
+//! `sched_yield`, `sync`, `sigaltstack`, `tgkill`, `tkill` and `utimensat`.
+//! CONTRACT? Two more are built that 8.4 does not name yet: `fchmod` and
+//! `ftruncate`. Node's `copyFile` asks for both, and fails without them.
+//! They are the group `Beside`. A host test pins the list, so nothing joins
+//! it by accident. The other test compares the four groups with the four
+//! lists of the contract, word by word.
 //!
 //! # When the world kernel's own memory runs short
 //!
@@ -218,7 +213,7 @@ pub static TABLE: &[Entry] = &[
     e("open", Later, files::sys_open),
     e("pwrite64", Later, files::sys_pwrite64),
     e("shutdown", Later, http::sys_shutdown),
-    e("socketpair", Later, http::sys_socketpair),
+    e("socketpair", Later, pipes::sys_socketpair),
     e("stat", Later, files::sys_stat),
     e("sysinfo", Later, proc::sys_sysinfo),
     e("writev", Later, files::sys_writev),
@@ -230,6 +225,9 @@ pub static TABLE: &[Entry] = &[
     e("sync", Beside, sys_sync),
     e("tgkill", Beside, proc::sys_tgkill),
     e("tkill", Beside, proc::sys_tkill),
+    e("utimensat", Beside, files::sys_utimensat),
+    e("fchmod", Beside, files::sys_fchmod),
+    e("ftruncate", Beside, files::sys_ftruncate),
 ];
 
 /// For each call number below 512: its place in `TABLE` plus one, or 0.
@@ -364,7 +362,7 @@ fn makes_something(number: u64) -> bool {
 /// True while less than a sixteenth of the world kernel's heap is free (and
 /// never less than 256 KB). The heap exists only inside a world; in tests on
 /// an ordinary computer it is the heap of the test program and is never low.
-fn heap_is_low() -> bool {
+pub fn heap_is_low() -> bool {
     #[cfg(target_os = "none")]
     {
         let (used, size) = crate::bare::heap_use();
@@ -402,6 +400,7 @@ pub fn call(w: &mut World, t: Tid) -> Res {
         Some(entry) => (entry.run)(w, t, &a),
         None => Err(ENOSYS),
     };
+    w.files.caller = 0; // no call runs any more
     if result == Err(ENOSYS) {
         refused_call(w, number);
     }
@@ -513,7 +512,7 @@ mod tests {
     /// The calls that are answered although 8.4 lists them nowhere. Whoever
     /// adds one changes this list too, and says why at the top of the file.
     #[test]
-    fn the_fifth_group_is_these_seven_and_no_more() {
+    fn the_fifth_group_is_these_ten_and_no_more() {
         let mut names: Vec<&str> = TABLE
             .iter()
             .filter(|e| e.group == Beside)
@@ -524,12 +523,15 @@ mod tests {
             names,
             [
                 "alarm",
+                "fchmod",
+                "ftruncate",
                 "pause",
                 "sched_yield",
                 "sigaltstack",
                 "sync",
                 "tgkill",
-                "tkill"
+                "tkill",
+                "utimensat"
             ]
         );
         // None of them is in a list of the contract: then it would belong to that group.

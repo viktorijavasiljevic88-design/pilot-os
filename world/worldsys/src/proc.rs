@@ -184,6 +184,11 @@ impl Procs {
         self.table.keys().copied().collect()
     }
 
+    /// The number that the next process or thread gets: about how many there were (/proc/stat).
+    pub fn newest(&self) -> Pid {
+        self.next
+    }
+
     /// The process `pid` as a thread sees it whose handle for process
     /// numbers is `table` (14.3): only a process of that table.
     pub fn seen(&self, table: u32, pid: Pid) -> Option<&Proc> {

@@ -6,12 +6,13 @@
 //!   takes nothing, so the door sends no CALL before it.
 //! - The steps come from the command line. Each becomes one CALL (tools run,
 //!   job, read, write) and waits for its DONE. One step at a time.
-//! - ASK gets END with result 1 (never left): there is no network here yet.
+//! - ASK goes to the test servers of the listed places (`asks.rs`).
 //! - Anything else is dropped and counted, as section 11 says.
 //!
 //! Steps are counted from 1. A step that was open when the world was put back
 //! ends without a result, and the next step gets the next number.
 
+use crate::asks::Asks;
 use crate::msg::{Get, Put};
 use crate::wire::Queue;
 use abi::kinds::{tool, world as kind};
@@ -112,8 +113,11 @@ pub enum News {
         id: u32,
     },
     Done(Done),
-    /// The world asked for something outside; it was answered with "never left".
-    Asked,
+    /// The world asked for something outside: the step, and what (`GET /path`).
+    Asked {
+        step: u32,
+        what: String,
+    },
     /// A message that the door could not use.
     Dropped(u16),
     /// The world did not answer in time.
@@ -134,6 +138,8 @@ struct Open {
 }
 
 pub struct Door {
+    /// The places, and the requests that are on their way.
+    pub asks: Asks,
     steps: VecDeque<Step>,
     /// The number of the newest step.
     pub step: u32,
@@ -157,6 +163,7 @@ const HELLO_PATIENCE: Duration = Duration::from_secs(5);
 impl Door {
     pub fn new(steps: Vec<Step>) -> Door {
         Door {
+            asks: Asks::default(),
             steps: steps.into(),
             step: 0,
             // "The door counts its ids from `starts` x 65,536 on" (section 11); this is start 1.
@@ -181,9 +188,15 @@ impl Door {
         !self.finished
     }
 
+    /// True if the world has said HELLO and no step is open: the next one can start.
+    pub fn is_idle(&self) -> bool {
+        self.ready && self.open.is_none() && self.out.is_empty()
+    }
+
     /// True if the door only waits for the world: it has nothing to send.
     pub fn only_waits(&self) -> bool {
         self.out.is_empty()
+            && !self.asks.busy()
             && (self.open.is_some() || !self.ready || self.hold || self.steps.is_empty())
     }
 
@@ -204,6 +217,7 @@ impl Door {
         self.ready = false;
         self.hello_until = Instant::now() + HELLO_PATIENCE;
         self.out.clear();
+        self.asks.end_all();
         self.open.take().map(|o| o.step)
     }
 
@@ -215,6 +229,9 @@ impl Door {
             self.message(&m, now, news);
         }
         self.send_what_fits(to_world);
+        if self.out.is_empty() {
+            self.asks.poll(to_world);
+        }
         if self.ready && !self.hold && self.open.is_none() && self.out.is_empty() {
             if let Some(next) = self.steps.pop_front() {
                 self.step += 1;
@@ -280,9 +297,9 @@ impl Door {
                 let steps = steps?;
                 get.end()?;
                 // "On HELLO the door ends all open exchanges of that world", and answers with PLACES.
-                // There are no places here: the list is empty.
                 self.out.clear();
-                self.out.push_back(Put::new(kind::PLACES, id).u16(0).done());
+                self.asks.end_all();
+                self.out.push_back(self.asks.places_message(id));
                 self.ready = true;
                 news.push(News::Hello(steps));
                 Some(())
@@ -306,13 +323,10 @@ impl Door {
                 }));
                 Some(())
             })(),
-            kind::ASK => {
-                // No network in this workbench yet: every request "never left" (result 1).
-                self.out.push_back(Put::new(kind::END, id).u8(1).done());
-                news.push(News::Asked);
-                Some(())
-            }
-            kind::GONE => Some(()),
+            kind::ASK => self.asks.ask(id, get).map(|(step, what)| {
+                news.push(News::Asked { step, what });
+            }),
+            kind::GONE => get.end().map(|()| self.asks.gone(id)),
             _ => None,
         };
         if used.is_none() {
@@ -458,18 +472,25 @@ mod tests {
     }
 
     #[test]
-    fn ask_is_answered_with_never_left_and_rubbish_is_counted() {
+    fn an_unknown_place_is_refused_and_rubbish_is_counted() {
         let (mut to_door, mut to_world, mut news) = (Queue::new(), Queue::new(), Vec::new());
         let mut door = Door::new(vec![]);
-        to_door.send(&Put::new(kind::ASK, 77).u32(1).done());
+        let ask = Put::new(kind::ASK, 77).u32(1).u64(u64::MAX).u8(9);
+        to_door.send(&ask.str(b"GET").str(b"/").u16(0).str(b"").done());
+        to_door.send(&Put::new(kind::ASK, 78).u32(1).done()); // fields are missing
         to_door.send(&[1, 2, 3]);
         to_door.send(&Put::new(0x7777, 1).done());
         to_door.send(&Put::new(kind::HELLO, 1).u16(5).done()); // says 5 steps, holds none
         door.poll(&mut to_door, &mut to_world, &mut news);
+        let part = to_world.recv().unwrap();
+        let (what, id, mut get) = Get::open(&part).unwrap();
+        assert_eq!((what, id), (kind::PART, 77));
+        assert!(get.str(1000).unwrap().starts_with(b"HTTP/1.1 403 Refused"));
         let end = to_world.recv().unwrap();
         let (what, id, mut get) = Get::open(&end).unwrap();
-        assert_eq!((what, id, get.u8()), (kind::END, 77, Some(1)));
-        assert_eq!(door.dropped, 3);
+        assert_eq!((what, id, get.u8()), (kind::END, 77, Some(0)));
+        assert_eq!(door.dropped, 4);
+        assert!(matches!(&news[0], News::Asked { step: 1, what } if what == "GET /"));
     }
 
     #[test]

@@ -17,9 +17,11 @@
 //! | `sys`     | child processes under ptrace                                |
 //! | `host`    | the world and its kernel calls (section 7)                  |
 //! | `door`    | the door's side of the world's wire (sections 8 and 11)     |
+//! | `asks`    | requests of the world, and the test servers behind them     |
 //! | `report`  | one line of JSON per event, for the tests                   |
 //! | `run`     | the loop that joins them                                    |
 
+pub mod asks;
 pub mod door;
 pub mod first;
 pub mod host;

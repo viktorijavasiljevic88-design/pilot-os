@@ -209,7 +209,8 @@ impl Run {
                 let prot = self.rng.pick(&[0, 1, 2, 3, 4, 5, 7]);
                 let range = BASE / PAGE + from..BASE / PAGE + from + len;
                 let whole = range.clone().all(|v| self.procs[p].pages.contains_key(&v));
-                self.log.push(format!("{space}: mprotect {from}+{len} prot {prot}"));
+                self.log
+                    .push(format!("{space}: mprotect {from}+{len} prot {prot}"));
                 let got = mem::with(&mut self.x.t.w, space, |m, w| {
                     m.protect(w, range.start * PAGE, len * PAGE, prot)
                 })
@@ -221,7 +222,9 @@ impl Run {
                 }
                 let expected = if whole { Ok(()) } else { Err(ENOMEM) };
                 if got != expected {
-                    self.fail(format!("mprotect gave {got:?}, the model says {expected:?}"));
+                    self.fail(format!(
+                        "mprotect gave {got:?}, the model says {expected:?}"
+                    ));
                 }
             }
             35..45 => {
@@ -239,7 +242,8 @@ impl Run {
             }
             45..50 => {
                 let (from, len) = (self.rng.below(ROOM), 1 + self.rng.below(8));
-                self.log.push(format!("{space}: madvise DONTNEED {from}+{len}"));
+                self.log
+                    .push(format!("{space}: madvise DONTNEED {from}+{len}"));
                 let at = BASE + from * PAGE;
                 let got = mem::with(&mut self.x.t.w, space, |m, w| {
                     m.advise(w, at, len * PAGE, MADV_DONTNEED)
@@ -267,7 +271,10 @@ impl Run {
                     5..9 => Touch::Write(self.rng.next() as u8),
                     _ => Touch::Run,
                 };
-                self.log.push(format!("{space}: {how:?} at page {:#x} byte {}", vpage, PROBES[probe]));
+                self.log.push(format!(
+                    "{space}: {how:?} at page {:#x} byte {}",
+                    vpage, PROBES[probe]
+                ));
                 // worldhost cannot tell a write on a page that is not there (15.4). So a
                 // write to memory that may only be read, behind the end of its file, ends
                 // there with SIGBUS (the read that it looks like), not with SIGSEGV.
@@ -282,7 +289,9 @@ impl Run {
                     && behind_the_file
                     && (expected, got) == (Err(SIGSEGV), Err(SIGBUS));
                 if got != expected && !inexact {
-                    self.fail(format!("the program got {got:?}, the model says {expected:?}"));
+                    self.fail(format!(
+                        "the program got {got:?}, the model says {expected:?}"
+                    ));
                 }
             }
             75..85 => self.call(p),
@@ -300,7 +309,9 @@ impl Run {
                 mem::release(&mut self.x.t.w, space);
                 self.procs.remove(p);
                 if self.x.k.borrow().count(space) != 0 {
-                    self.fail(format!("space {space} has ended and the kernel's tables still show pages of it"));
+                    self.fail(format!(
+                        "space {space} has ended and the kernel's tables still show pages of it"
+                    ));
                 }
             }
             93..97 => {
@@ -308,7 +319,8 @@ impl Run {
                 self.x.k.borrow_mut().empty(space);
             }
             97..99 => {
-                self.log.push("the world is put back: the kernel empties all spaces".into());
+                self.log
+                    .push("the world is put back: the kernel empties all spaces".into());
                 for space in 0..abi::MAX_SPACES {
                     self.x.k.borrow_mut().empty(space);
                 }
@@ -318,7 +330,10 @@ impl Run {
                 // Someone writes into the file with the write call.
                 let (n, probe) = (self.rng.below(FILE_PAGES), self.rng.below(3) as usize);
                 let value = self.rng.next() as u8;
-                self.log.push(format!("write into the file: page {n} byte {}", PROBES[probe]));
+                self.log.push(format!(
+                    "write into the file: page {n} byte {}",
+                    PROBES[probe]
+                ));
                 let at = n * PAGE + PROBES[probe];
                 let got = files::write(&mut self.x.t.w, self.open, Some(at), &[value]);
                 self.file[n as usize][probe] = value;
@@ -346,7 +361,11 @@ impl Run {
         };
         self.log.push(format!(
             "{space}: mmap kind {kind} at {} len {len} prot {prot} file page {first}",
-            if fixed { format!("{from}") } else { "any".into() }
+            if fixed {
+                format!("{from}")
+            } else {
+                "any".into()
+            }
         ));
         let got = match self.x.map(space, at, len * PAGE, prot, flags | more, file) {
             Ok(got) => got,
@@ -357,7 +376,9 @@ impl Run {
         }
         let taken = (got / PAGE..got / PAGE + len).any(|v| self.procs[p].pages.contains_key(&v));
         if !fixed && (taken || got % PAGE != 0) {
-            self.fail(format!("mmap without an address gave {got:#x}, which is in use"));
+            self.fail(format!(
+                "mmap without an address gave {got:#x}, which is in use"
+            ));
         }
         let object: Object = Rc::new(RefCell::new(BTreeMap::new()));
         for i in 0..len {
@@ -367,7 +388,9 @@ impl Run {
                 2 => Source::FilePrivate(first + i, None),
                 _ => Source::FileShared(first + i),
             };
-            self.procs[p].pages.insert(got / PAGE + i, Page { prot, source });
+            self.procs[p]
+                .pages
+                .insert(got / PAGE + i, Page { prot, source });
         }
     }
 
@@ -427,7 +450,9 @@ impl Run {
                 .collect::<Option<Vec<u8>>>()
                 .ok_or(EFAULT);
             if got != expected {
-                self.fail(format!("the call read {got:?}, the model says {expected:?}"));
+                self.fail(format!(
+                    "the call read {got:?}, the model says {expected:?}"
+                ));
             }
         }
     }
@@ -440,7 +465,9 @@ impl Run {
         let frames = self.x.k.borrow().frames();
         let pool = self.x.k.borrow().pool;
         if frames > pool {
-            self.fail(format!("{frames} table frames are in use, the pool has {pool}"));
+            self.fail(format!(
+                "{frames} table frames are in use, the pool has {pool}"
+            ));
         }
         for (p, proc) in self.procs.iter().enumerate() {
             let entries: Vec<(u64, (u32, u32))> = self.x.k.borrow().spaces[proc.space as usize]
@@ -455,8 +482,15 @@ impl Run {
                         proc.space
                     ));
                 };
-                let may = (if page.prot & PROT_WRITE != 0 { MAP_WRITE } else { 0 })
-                    | (if page.prot & PROT_EXEC != 0 { MAP_RUN } else { 0 });
+                let may = (if page.prot & PROT_WRITE != 0 {
+                    MAP_WRITE
+                } else {
+                    0
+                }) | (if page.prot & PROT_EXEC != 0 {
+                    MAP_RUN
+                } else {
+                    0
+                });
                 if page.prot & 7 == 0 || rights & !may != 0 {
                     self.fail(format!(
                         "space {}: the kernel shows {vaddr:#x} with rights {rights}, the process has prot {}",
@@ -477,7 +511,10 @@ impl Run {
                         proc.space
                     ));
                 }
-                shown.entry(wpage).or_default().push((p, vaddr / PAGE, rights));
+                shown
+                    .entry(wpage)
+                    .or_default()
+                    .push((p, vaddr / PAGE, rights));
             }
         }
         // Copy on write: a page that one entry may write is seen through another entry
@@ -514,13 +551,12 @@ impl Run {
             let space = self.procs[p].space;
             let pages: Vec<u64> = self.procs[p].pages.keys().copied().collect();
             for vpage in pages {
-                for probe in 0..3 {
+                for (probe, byte) in PROBES.into_iter().enumerate() {
                     let expected = self.expect_touch(p, vpage, probe, Touch::Read);
-                    let got = self.x.read(space, vpage * PAGE + PROBES[probe]);
+                    let got = self.x.read(space, vpage * PAGE + byte);
                     if got != expected {
                         self.fail(format!(
-                            "at the end, space {space} reads {got:?} at page {vpage:#x} byte {}, the model says {expected:?}",
-                            PROBES[probe]
+                            "at the end, space {space} reads {got:?} at page {vpage:#x} byte {byte}, the model says {expected:?}"
                         ));
                     }
                 }
@@ -563,7 +599,10 @@ fn run(seed: u64, steps: u32, exact: bool, pool: Option<u64>) -> mem::Stats {
 }
 
 fn seeds(count: u64) -> Vec<u64> {
-    match std::env::var("MODEL_SEED").ok().and_then(|s| s.parse().ok()) {
+    match std::env::var("MODEL_SEED")
+        .ok()
+        .and_then(|s| s.parse().ok())
+    {
         Some(seed) => vec![seed],
         None => (1..=count).collect(),
     }
@@ -595,5 +634,8 @@ fn random_programs_see_what_the_model_says_with_a_tiny_pool_of_page_tables() {
         // One process needs 7 table frames for its two places. Five processes share 10.
         cleared += run(2000 + seed, 700, seed % 2 == 0, Some(10)).cleared_for_room;
     }
-    assert!(cleared > 100, "tables were really cleared for room: {cleared}");
+    assert!(
+        cleared > 100,
+        "tables were really cleared for room: {cleared}"
+    );
 }

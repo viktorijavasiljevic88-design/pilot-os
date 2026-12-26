@@ -3,8 +3,8 @@
 # Every file of every seed folder: where it comes from and under which licence
 # it stands (contract, section 2, rule 5). A seed folder holds the first files
 # of a world. Programs in it run unchanged inside a world, as separate files.
-# They are not part of Pilot OS and are not kept in git: seed/fetch.py fetches
-# them and checks their SHA-256.
+# They are not part of Pilot OS and are not kept in git: seed/fetch.py and
+# seed/fetch_npm.py fetch them and check their SHA-256.
 #
 # Form: one entry per line, four fields, divided by " | ":
 #
@@ -31,8 +31,240 @@ busybox/etc/group | written for Pilot OS: one group, root | the licence of Pilot
 busybox/etc/hosts | written for Pilot OS: localhost. The world kernel adds the places (8.6) | the licence of Pilot OS | -
 busybox/etc/nsswitch.conf | written for Pilot OS: "hosts: files" (8.6) | the licence of Pilot OS | -
 
+# --- seed/npm ----------------------------------------------------------------
+#
+# Made by seed/fetch_npm.py: all of seed/busybox (above), Node, npm, and the
+# shared libraries that Node needs. Our own files in it stay in git.
+
+npm/usr/bin/node | Node v22.24.0 for Linux on x86-64. seed/fetch_npm.py knows two builds of it and says which one it took: the file of appendix C of the contract (SHA-256 e3484c40c368946dc7e0cb7098bb30303c3a470da15f69ad6303935cee9b4d19, no public address known), or bin/node of node-v22.24.0-linux-x64.tar.xz from nodejs.org (SHA-256 72e21d4997cdf1d1b4046a02d2d8556a5efae6d1d734d077674bc6b1e83a117e). For an image that ships, take the second one | MIT (Node.js). The file also holds other people's code, all under free licences; the file LICENSE of the same release lists each part with its text: V8 (BSD-3-Clause), libuv, llhttp, c-ares, nghttp2, ngtcp2, nghttp3, brotli, undici, uvwasi, acorn, amaro (MIT), OpenSSL, simdjson, swc (Apache-2.0), ICU (Unicode-3.0), zlib (Zlib), zstd (BSD-3-Clause), HdrHistogram (BSD-2-Clause) and smaller ones | nothing but texts: ship the file LICENSE of Node v22.24.0 with an image
+npm/usr/bin/npm | made by seed/fetch_npm.py: a link to npm's own start file, as in the package of Node | - | -
+npm/usr/bin/npx | made by seed/fetch_npm.py: a link to npx's start file | - | -
+
+npm/lib64/ld-linux-x86-64.so.2 | Ubuntu package libc6 2.39-0ubuntu8.14 for amd64, unchanged. The package has SHA-256 d8a19cfaa7f524f8027ba84763c984c2ca1667cc73f22c8bf9b9f8160e1019b6. Fetched from archive.ubuntu.com by seed/fetch_npm.py | LGPL-2.1-or-later (GNU C Library), some parts under other free licences that its file LICENSES lists | Ubuntu source package glibc 2.39-0ubuntu8.14, and the licence text LGPL-2.1
+npm/lib/x86_64-linux-gnu/libc.so.6 | the same package libc6 2.39-0ubuntu8.14 | LGPL-2.1-or-later, some parts under other free licences that its file LICENSES lists | the same source as the loader
+npm/lib/x86_64-linux-gnu/libm.so.6 | the same package libc6 2.39-0ubuntu8.14 | LGPL-2.1-or-later | the same source as the loader
+npm/lib/x86_64-linux-gnu/libdl.so.2 | the same package libc6 2.39-0ubuntu8.14 | LGPL-2.1-or-later | the same source as the loader
+npm/lib/x86_64-linux-gnu/libpthread.so.0 | the same package libc6 2.39-0ubuntu8.14 | LGPL-2.1-or-later | the same source as the loader
+npm/lib/x86_64-linux-gnu/libgcc_s.so.1 | Ubuntu package libgcc-s1 14.2.0-4ubuntu2~24.04.2 for amd64, unchanged. The package has SHA-256 7f73898296df2842701361260233d9938c7d3b4a8bbdf358db315ad7f156f193. Fetched from archive.ubuntu.com | GPL-3.0-or-later with the GCC Runtime Library Exception 3.1 | Ubuntu source package gcc-14 14.2.0-4ubuntu2~24.04.2, and the texts GPL-3.0 and GCC Runtime Library Exception 3.1
+npm/lib/x86_64-linux-gnu/libstdc++.so.6 | only with the Node file of nodejs.org, which needs it: Ubuntu package libstdc++6 14.2.0-4ubuntu2~24.04.2 for amd64, its file libstdc++.so.6.0.33, unchanged. The package has SHA-256 6bbdae98df0b6ecaa52f552a6c09669f9b36421fa7f1062b364b08eef4caf82d. Fetched from archive.ubuntu.com | GPL-3.0-or-later with the GCC Runtime Library Exception 3.1 | the same source as libgcc_s.so.1
+
+npm/root/.npmrc | written for Pilot OS: the four settings of 8.7 | the licence of Pilot OS | -
+npm/root/demo/package.json | written for Pilot OS: appendix A of docs/first-version.md | the licence of Pilot OS | -
+npm/root/demo/test.js | written for Pilot OS: appendix A of docs/first-version.md | the licence of Pilot OS | -
+
+npm/bin/busybox | a copy of seed/busybox/bin/busybox | as there | as there
+npm/linuxrc | a link to /bin/busybox | - | -
+npm/bin/* | links to /bin/busybox | - | -
+npm/sbin/* | links to /bin/busybox | - | -
+npm/usr/bin/* | links to /bin/busybox | - | -
+npm/usr/sbin/* | links to /bin/busybox | - | -
+npm/root/shell-test.sh | a copy from seed/busybox | the licence of Pilot OS | -
+npm/etc/* | copies from seed/busybox | the licence of Pilot OS | -
+
+# npm 10.9.9, from the package of Node, unchanged. First the packages of other
+# people that it carries: name and version, and the licence that the file
+# package.json of each one names. The full texts lie in their folders.
+
+npm/usr/lib/node_modules/npm/node_modules/@isaacs/cliui/node_modules/ansi-regex/** | ansi-regex 6.2.2 | MIT | -
+npm/usr/lib/node_modules/npm/node_modules/@isaacs/cliui/node_modules/emoji-regex/** | emoji-regex 9.2.2 | MIT | -
+npm/usr/lib/node_modules/npm/node_modules/@isaacs/cliui/node_modules/string-width/** | string-width 5.1.2 | MIT | -
+npm/usr/lib/node_modules/npm/node_modules/@isaacs/cliui/node_modules/strip-ansi/** | strip-ansi 7.2.0 | MIT | -
+npm/usr/lib/node_modules/npm/node_modules/@npmcli/metavuln-calculator/node_modules/pacote/** | pacote 20.0.1 | ISC | -
+npm/usr/lib/node_modules/npm/node_modules/cross-spawn/node_modules/which/** | which 2.0.2 | ISC | -
+npm/usr/lib/node_modules/npm/node_modules/minipass-flush/node_modules/minipass/** | minipass 3.3.6 | ISC | -
+npm/usr/lib/node_modules/npm/node_modules/minipass-flush/node_modules/yallist/** | yallist 4.0.0 | ISC | -
+npm/usr/lib/node_modules/npm/node_modules/minipass-pipeline/node_modules/minipass/** | minipass 3.3.6 | ISC | -
+npm/usr/lib/node_modules/npm/node_modules/minipass-pipeline/node_modules/yallist/** | yallist 4.0.0 | ISC | -
+npm/usr/lib/node_modules/npm/node_modules/minipass-sized/node_modules/minipass/** | minipass 3.3.6 | ISC | -
+npm/usr/lib/node_modules/npm/node_modules/minipass-sized/node_modules/yallist/** | yallist 4.0.0 | ISC | -
+npm/usr/lib/node_modules/npm/node_modules/spdx-correct/node_modules/spdx-expression-parse/** | spdx-expression-parse 3.0.1 | MIT | -
+npm/usr/lib/node_modules/npm/node_modules/tuf-js/node_modules/@tufjs/models/** | @tufjs/models 3.0.1 | MIT | -
+npm/usr/lib/node_modules/npm/node_modules/validate-npm-package-license/node_modules/spdx-expression-parse/** | spdx-expression-parse 3.0.1 | MIT | -
+npm/usr/lib/node_modules/npm/node_modules/which/node_modules/isexe/** | isexe 3.1.5 | BlueOak-1.0.0 | -
+npm/usr/lib/node_modules/npm/node_modules/wrap-ansi-cjs/node_modules/ansi-styles/** | ansi-styles 4.3.0 | MIT | -
+npm/usr/lib/node_modules/npm/node_modules/wrap-ansi/node_modules/ansi-regex/** | ansi-regex 6.2.2 | MIT | -
+npm/usr/lib/node_modules/npm/node_modules/wrap-ansi/node_modules/emoji-regex/** | emoji-regex 9.2.2 | MIT | -
+npm/usr/lib/node_modules/npm/node_modules/wrap-ansi/node_modules/string-width/** | string-width 5.1.2 | MIT | -
+npm/usr/lib/node_modules/npm/node_modules/wrap-ansi/node_modules/strip-ansi/** | strip-ansi 7.2.0 | MIT | -
+npm/usr/lib/node_modules/npm/node_modules/@isaacs/cliui/** | @isaacs/cliui 8.0.2 | ISC | -
+npm/usr/lib/node_modules/npm/node_modules/@isaacs/fs-minipass/** | @isaacs/fs-minipass 4.0.1 | ISC | -
+npm/usr/lib/node_modules/npm/node_modules/@isaacs/string-locale-compare/** | @isaacs/string-locale-compare 1.1.0 | ISC | -
+npm/usr/lib/node_modules/npm/node_modules/@npmcli/agent/** | @npmcli/agent 3.0.0 | ISC | -
+npm/usr/lib/node_modules/npm/node_modules/@npmcli/arborist/** | @npmcli/arborist 8.0.5 | ISC | -
+npm/usr/lib/node_modules/npm/node_modules/@npmcli/config/** | @npmcli/config 9.0.0 | ISC | -
+npm/usr/lib/node_modules/npm/node_modules/@npmcli/fs/** | @npmcli/fs 4.0.0 | ISC | -
+npm/usr/lib/node_modules/npm/node_modules/@npmcli/git/** | @npmcli/git 6.0.3 | ISC | -
+npm/usr/lib/node_modules/npm/node_modules/@npmcli/installed-package-contents/** | @npmcli/installed-package-contents 3.0.0 | ISC | -
+npm/usr/lib/node_modules/npm/node_modules/@npmcli/map-workspaces/** | @npmcli/map-workspaces 4.0.2 | ISC | -
+npm/usr/lib/node_modules/npm/node_modules/@npmcli/metavuln-calculator/** | @npmcli/metavuln-calculator 8.0.1 | ISC | -
+npm/usr/lib/node_modules/npm/node_modules/@npmcli/name-from-folder/** | @npmcli/name-from-folder 3.0.0 | ISC | -
+npm/usr/lib/node_modules/npm/node_modules/@npmcli/node-gyp/** | @npmcli/node-gyp 4.0.0 | ISC | -
+npm/usr/lib/node_modules/npm/node_modules/@npmcli/package-json/** | @npmcli/package-json 6.2.0 | ISC | -
+npm/usr/lib/node_modules/npm/node_modules/@npmcli/promise-spawn/** | @npmcli/promise-spawn 8.0.3 | ISC | -
+npm/usr/lib/node_modules/npm/node_modules/@npmcli/query/** | @npmcli/query 4.0.1 | ISC | -
+npm/usr/lib/node_modules/npm/node_modules/@npmcli/redact/** | @npmcli/redact 3.2.2 | ISC | -
+npm/usr/lib/node_modules/npm/node_modules/@npmcli/run-script/** | @npmcli/run-script 9.1.0 | ISC | -
+npm/usr/lib/node_modules/npm/node_modules/@pkgjs/parseargs/** | @pkgjs/parseargs 0.11.0 | MIT | -
+npm/usr/lib/node_modules/npm/node_modules/@sigstore/bundle/** | @sigstore/bundle 3.1.0 | Apache-2.0 | -
+npm/usr/lib/node_modules/npm/node_modules/@sigstore/core/** | @sigstore/core 2.0.0 | Apache-2.0 | -
+npm/usr/lib/node_modules/npm/node_modules/@sigstore/protobuf-specs/** | @sigstore/protobuf-specs 0.4.3 | Apache-2.0 | -
+npm/usr/lib/node_modules/npm/node_modules/@sigstore/sign/** | @sigstore/sign 3.1.0 | Apache-2.0 | -
+npm/usr/lib/node_modules/npm/node_modules/@sigstore/tuf/** | @sigstore/tuf 3.1.1 | Apache-2.0 | -
+npm/usr/lib/node_modules/npm/node_modules/@sigstore/verify/** | @sigstore/verify 2.1.1 | Apache-2.0 | -
+npm/usr/lib/node_modules/npm/node_modules/@tufjs/canonical-json/** | @tufjs/canonical-json 2.0.0 | MIT | -
+npm/usr/lib/node_modules/npm/node_modules/abbrev/** | abbrev 3.0.1 | ISC | -
+npm/usr/lib/node_modules/npm/node_modules/agent-base/** | agent-base 7.1.4 | MIT | -
+npm/usr/lib/node_modules/npm/node_modules/ansi-regex/** | ansi-regex 5.0.1 | MIT | -
+npm/usr/lib/node_modules/npm/node_modules/ansi-styles/** | ansi-styles 6.2.3 | MIT | -
+npm/usr/lib/node_modules/npm/node_modules/aproba/** | aproba 2.1.0 | ISC | -
+npm/usr/lib/node_modules/npm/node_modules/archy/** | archy 1.0.0 | MIT | -
+npm/usr/lib/node_modules/npm/node_modules/balanced-match/** | balanced-match 1.0.2 | MIT | -
+npm/usr/lib/node_modules/npm/node_modules/bin-links/** | bin-links 5.0.0 | ISC | -
+npm/usr/lib/node_modules/npm/node_modules/binary-extensions/** | binary-extensions 2.3.0 | MIT | -
+npm/usr/lib/node_modules/npm/node_modules/brace-expansion/** | brace-expansion 2.0.2 | MIT | -
+npm/usr/lib/node_modules/npm/node_modules/cacache/** | cacache 19.0.1 | ISC | -
+npm/usr/lib/node_modules/npm/node_modules/chalk/** | chalk 5.6.2 | MIT | -
+npm/usr/lib/node_modules/npm/node_modules/chownr/** | chownr 3.0.0 | BlueOak-1.0.0 | -
+npm/usr/lib/node_modules/npm/node_modules/ci-info/** | ci-info 4.4.0 | MIT | -
+npm/usr/lib/node_modules/npm/node_modules/cidr-regex/** | cidr-regex 4.1.3 | BSD-2-Clause | -
+npm/usr/lib/node_modules/npm/node_modules/cli-columns/** | cli-columns 4.0.0 | MIT | -
+npm/usr/lib/node_modules/npm/node_modules/cmd-shim/** | cmd-shim 7.0.0 | ISC | -
+npm/usr/lib/node_modules/npm/node_modules/color-convert/** | color-convert 2.0.1 | MIT | -
+npm/usr/lib/node_modules/npm/node_modules/color-name/** | color-name 1.1.4 | MIT | -
+npm/usr/lib/node_modules/npm/node_modules/common-ancestor-path/** | common-ancestor-path 1.0.1 | ISC | -
+npm/usr/lib/node_modules/npm/node_modules/cross-spawn/** | cross-spawn 7.0.6 | MIT | -
+npm/usr/lib/node_modules/npm/node_modules/cssesc/** | cssesc 3.0.0 | MIT | -
+npm/usr/lib/node_modules/npm/node_modules/debug/** | debug 4.4.3 | MIT | -
+npm/usr/lib/node_modules/npm/node_modules/diff/** | diff 5.2.2 | BSD-3-Clause | -
+npm/usr/lib/node_modules/npm/node_modules/eastasianwidth/** | eastasianwidth 0.2.0 | MIT | -
+npm/usr/lib/node_modules/npm/node_modules/emoji-regex/** | emoji-regex 8.0.0 | MIT | -
+npm/usr/lib/node_modules/npm/node_modules/encoding/** | encoding 0.1.13 | MIT | -
+npm/usr/lib/node_modules/npm/node_modules/env-paths/** | env-paths 2.2.1 | MIT | -
+npm/usr/lib/node_modules/npm/node_modules/err-code/** | err-code 2.0.3 | MIT | -
+npm/usr/lib/node_modules/npm/node_modules/exponential-backoff/** | exponential-backoff 3.1.3 | Apache-2.0 | -
+npm/usr/lib/node_modules/npm/node_modules/fastest-levenshtein/** | fastest-levenshtein 1.0.16 | MIT | -
+npm/usr/lib/node_modules/npm/node_modules/fdir/** | fdir 6.5.0 | MIT | -
+npm/usr/lib/node_modules/npm/node_modules/foreground-child/** | foreground-child 3.3.1 | ISC | -
+npm/usr/lib/node_modules/npm/node_modules/fs-minipass/** | fs-minipass 3.0.3 | ISC | -
+npm/usr/lib/node_modules/npm/node_modules/glob/** | glob 10.5.0 | ISC | -
+npm/usr/lib/node_modules/npm/node_modules/graceful-fs/** | graceful-fs 4.2.11 | ISC | -
+npm/usr/lib/node_modules/npm/node_modules/hosted-git-info/** | hosted-git-info 8.1.0 | ISC | -
+npm/usr/lib/node_modules/npm/node_modules/http-cache-semantics/** | http-cache-semantics 4.2.0 | BSD-2-Clause | -
+npm/usr/lib/node_modules/npm/node_modules/http-proxy-agent/** | http-proxy-agent 7.0.2 | MIT | -
+npm/usr/lib/node_modules/npm/node_modules/https-proxy-agent/** | https-proxy-agent 7.0.6 | MIT | -
+npm/usr/lib/node_modules/npm/node_modules/iconv-lite/** | iconv-lite 0.6.3 | MIT | -
+npm/usr/lib/node_modules/npm/node_modules/ignore-walk/** | ignore-walk 7.0.0 | ISC | -
+npm/usr/lib/node_modules/npm/node_modules/imurmurhash/** | imurmurhash 0.1.4 | MIT | -
+npm/usr/lib/node_modules/npm/node_modules/ini/** | ini 5.0.0 | ISC | -
+npm/usr/lib/node_modules/npm/node_modules/init-package-json/** | init-package-json 7.0.2 | ISC | -
+npm/usr/lib/node_modules/npm/node_modules/ip-address/** | ip-address 10.1.0 | MIT | -
+npm/usr/lib/node_modules/npm/node_modules/ip-regex/** | ip-regex 5.0.0 | MIT | -
+npm/usr/lib/node_modules/npm/node_modules/is-cidr/** | is-cidr 5.1.1 | BSD-2-Clause | -
+npm/usr/lib/node_modules/npm/node_modules/is-fullwidth-code-point/** | is-fullwidth-code-point 3.0.0 | MIT | -
+npm/usr/lib/node_modules/npm/node_modules/isexe/** | isexe 2.0.0 | ISC | -
+npm/usr/lib/node_modules/npm/node_modules/jackspeak/** | jackspeak 3.4.3 | BlueOak-1.0.0 | -
+npm/usr/lib/node_modules/npm/node_modules/json-parse-even-better-errors/** | json-parse-even-better-errors 4.0.0 | MIT | -
+npm/usr/lib/node_modules/npm/node_modules/json-stringify-nice/** | json-stringify-nice 1.1.4 | ISC | -
+npm/usr/lib/node_modules/npm/node_modules/jsonparse/** | jsonparse 1.3.1 | MIT | -
+npm/usr/lib/node_modules/npm/node_modules/just-diff/** | just-diff 6.0.2 | MIT | -
+npm/usr/lib/node_modules/npm/node_modules/just-diff-apply/** | just-diff-apply 5.5.0 | MIT | -
+npm/usr/lib/node_modules/npm/node_modules/libnpmaccess/** | libnpmaccess 9.0.0 | ISC | -
+npm/usr/lib/node_modules/npm/node_modules/libnpmdiff/** | libnpmdiff 7.0.5 | ISC | -
+npm/usr/lib/node_modules/npm/node_modules/libnpmexec/** | libnpmexec 9.0.5 | ISC | -
+npm/usr/lib/node_modules/npm/node_modules/libnpmfund/** | libnpmfund 6.0.5 | ISC | -
+npm/usr/lib/node_modules/npm/node_modules/libnpmhook/** | libnpmhook 11.0.0 | ISC | -
+npm/usr/lib/node_modules/npm/node_modules/libnpmorg/** | libnpmorg 7.0.0 | ISC | -
+npm/usr/lib/node_modules/npm/node_modules/libnpmpack/** | libnpmpack 8.0.5 | ISC | -
+npm/usr/lib/node_modules/npm/node_modules/libnpmpublish/** | libnpmpublish 10.0.2 | ISC | -
+npm/usr/lib/node_modules/npm/node_modules/libnpmsearch/** | libnpmsearch 8.0.0 | ISC | -
+npm/usr/lib/node_modules/npm/node_modules/libnpmteam/** | libnpmteam 7.0.0 | ISC | -
+npm/usr/lib/node_modules/npm/node_modules/libnpmversion/** | libnpmversion 7.0.0 | ISC | -
+npm/usr/lib/node_modules/npm/node_modules/lru-cache/** | lru-cache 10.4.3 | ISC | -
+npm/usr/lib/node_modules/npm/node_modules/make-fetch-happen/** | make-fetch-happen 14.0.3 | ISC | -
+npm/usr/lib/node_modules/npm/node_modules/minimatch/** | minimatch 9.0.9 | ISC | -
+npm/usr/lib/node_modules/npm/node_modules/minipass/** | minipass 7.1.3 | BlueOak-1.0.0 | -
+npm/usr/lib/node_modules/npm/node_modules/minipass-collect/** | minipass-collect 2.0.1 | ISC | -
+npm/usr/lib/node_modules/npm/node_modules/minipass-fetch/** | minipass-fetch 4.0.1 | MIT | -
+npm/usr/lib/node_modules/npm/node_modules/minipass-flush/** | minipass-flush 1.0.5 | ISC | -
+npm/usr/lib/node_modules/npm/node_modules/minipass-pipeline/** | minipass-pipeline 1.2.4 | ISC | -
+npm/usr/lib/node_modules/npm/node_modules/minipass-sized/** | minipass-sized 1.0.3 | ISC | -
+npm/usr/lib/node_modules/npm/node_modules/minizlib/** | minizlib 3.1.0 | MIT | -
+npm/usr/lib/node_modules/npm/node_modules/ms/** | ms 2.1.3 | MIT | -
+npm/usr/lib/node_modules/npm/node_modules/mute-stream/** | mute-stream 2.0.0 | ISC | -
+npm/usr/lib/node_modules/npm/node_modules/negotiator/** | negotiator 1.0.0 | MIT | -
+npm/usr/lib/node_modules/npm/node_modules/node-gyp/** | node-gyp 11.5.0 | MIT | -
+npm/usr/lib/node_modules/npm/node_modules/nopt/** | nopt 8.1.0 | ISC | -
+npm/usr/lib/node_modules/npm/node_modules/normalize-package-data/** | normalize-package-data 7.0.1 | BSD-2-Clause | -
+npm/usr/lib/node_modules/npm/node_modules/npm-audit-report/** | npm-audit-report 6.0.0 | ISC | -
+npm/usr/lib/node_modules/npm/node_modules/npm-bundled/** | npm-bundled 4.0.0 | ISC | -
+npm/usr/lib/node_modules/npm/node_modules/npm-install-checks/** | npm-install-checks 7.1.2 | BSD-2-Clause | -
+npm/usr/lib/node_modules/npm/node_modules/npm-normalize-package-bin/** | npm-normalize-package-bin 4.0.0 | ISC | -
+npm/usr/lib/node_modules/npm/node_modules/npm-package-arg/** | npm-package-arg 12.0.2 | ISC | -
+npm/usr/lib/node_modules/npm/node_modules/npm-packlist/** | npm-packlist 9.0.0 | ISC | -
+npm/usr/lib/node_modules/npm/node_modules/npm-pick-manifest/** | npm-pick-manifest 10.0.0 | ISC | -
+npm/usr/lib/node_modules/npm/node_modules/npm-profile/** | npm-profile 11.0.1 | ISC | -
+npm/usr/lib/node_modules/npm/node_modules/npm-registry-fetch/** | npm-registry-fetch 18.0.2 | ISC | -
+npm/usr/lib/node_modules/npm/node_modules/npm-user-validate/** | npm-user-validate 3.0.0 | BSD-2-Clause | -
+npm/usr/lib/node_modules/npm/node_modules/p-map/** | p-map 7.0.4 | MIT | -
+npm/usr/lib/node_modules/npm/node_modules/package-json-from-dist/** | package-json-from-dist 1.0.1 | BlueOak-1.0.0 | -
+npm/usr/lib/node_modules/npm/node_modules/pacote/** | pacote 19.0.2 | ISC | -
+npm/usr/lib/node_modules/npm/node_modules/parse-conflict-json/** | parse-conflict-json 4.0.0 | ISC | -
+npm/usr/lib/node_modules/npm/node_modules/path-key/** | path-key 3.1.1 | MIT | -
+npm/usr/lib/node_modules/npm/node_modules/path-scurry/** | path-scurry 1.11.1 | BlueOak-1.0.0 | -
+npm/usr/lib/node_modules/npm/node_modules/picomatch/** | picomatch 4.0.3 | MIT | -
+npm/usr/lib/node_modules/npm/node_modules/postcss-selector-parser/** | postcss-selector-parser 7.1.1 | MIT | -
+npm/usr/lib/node_modules/npm/node_modules/proc-log/** | proc-log 5.0.0 | ISC | -
+npm/usr/lib/node_modules/npm/node_modules/proggy/** | proggy 3.0.0 | ISC | -
+npm/usr/lib/node_modules/npm/node_modules/promise-all-reject-late/** | promise-all-reject-late 1.0.1 | ISC | -
+npm/usr/lib/node_modules/npm/node_modules/promise-call-limit/** | promise-call-limit 3.0.2 | ISC | -
+npm/usr/lib/node_modules/npm/node_modules/promise-retry/** | promise-retry 2.0.1 | MIT | -
+npm/usr/lib/node_modules/npm/node_modules/promzard/** | promzard 2.0.0 | ISC | -
+npm/usr/lib/node_modules/npm/node_modules/qrcode-terminal/** | qrcode-terminal 0.12.0 | Apache-2.0 | -
+npm/usr/lib/node_modules/npm/node_modules/read/** | read 4.1.0 | ISC | -
+npm/usr/lib/node_modules/npm/node_modules/read-cmd-shim/** | read-cmd-shim 5.0.0 | ISC | -
+npm/usr/lib/node_modules/npm/node_modules/read-package-json-fast/** | read-package-json-fast 4.0.0 | ISC | -
+npm/usr/lib/node_modules/npm/node_modules/retry/** | retry 0.12.0 | MIT | -
+npm/usr/lib/node_modules/npm/node_modules/safer-buffer/** | safer-buffer 2.1.2 | MIT | -
+npm/usr/lib/node_modules/npm/node_modules/semver/** | semver 7.7.4 | ISC | -
+npm/usr/lib/node_modules/npm/node_modules/shebang-command/** | shebang-command 2.0.0 | MIT | -
+npm/usr/lib/node_modules/npm/node_modules/shebang-regex/** | shebang-regex 3.0.0 | MIT | -
+npm/usr/lib/node_modules/npm/node_modules/signal-exit/** | signal-exit 4.1.0 | ISC | -
+npm/usr/lib/node_modules/npm/node_modules/sigstore/** | sigstore 3.1.0 | Apache-2.0 | -
+npm/usr/lib/node_modules/npm/node_modules/smart-buffer/** | smart-buffer 4.2.0 | MIT | -
+npm/usr/lib/node_modules/npm/node_modules/socks/** | socks 2.8.7 | MIT | -
+npm/usr/lib/node_modules/npm/node_modules/socks-proxy-agent/** | socks-proxy-agent 8.0.5 | MIT | -
+npm/usr/lib/node_modules/npm/node_modules/spdx-correct/** | spdx-correct 3.2.0 | Apache-2.0 | -
+npm/usr/lib/node_modules/npm/node_modules/spdx-exceptions/** | spdx-exceptions 2.5.0 | CC-BY-3.0 | -
+npm/usr/lib/node_modules/npm/node_modules/spdx-expression-parse/** | spdx-expression-parse 4.0.0 | MIT | -
+npm/usr/lib/node_modules/npm/node_modules/spdx-license-ids/** | spdx-license-ids 3.0.23 | CC0-1.0 | -
+npm/usr/lib/node_modules/npm/node_modules/ssri/** | ssri 12.0.0 | ISC | -
+npm/usr/lib/node_modules/npm/node_modules/string-width/** | string-width 4.2.3 | MIT | -
+npm/usr/lib/node_modules/npm/node_modules/string-width-cjs/** | string-width 4.2.3 | MIT | -
+npm/usr/lib/node_modules/npm/node_modules/strip-ansi/** | strip-ansi 6.0.1 | MIT | -
+npm/usr/lib/node_modules/npm/node_modules/strip-ansi-cjs/** | strip-ansi 6.0.1 | MIT | -
+npm/usr/lib/node_modules/npm/node_modules/supports-color/** | supports-color 9.4.0 | MIT | -
+npm/usr/lib/node_modules/npm/node_modules/tar/** | tar 7.5.22 | BlueOak-1.0.0 | -
+npm/usr/lib/node_modules/npm/node_modules/text-table/** | text-table 0.2.0 | MIT | -
+npm/usr/lib/node_modules/npm/node_modules/tiny-relative-date/** | tiny-relative-date 1.3.0 | MIT | -
+npm/usr/lib/node_modules/npm/node_modules/tinyglobby/** | tinyglobby 0.2.15 | MIT | -
+npm/usr/lib/node_modules/npm/node_modules/treeverse/** | treeverse 3.0.0 | ISC | -
+npm/usr/lib/node_modules/npm/node_modules/tuf-js/** | tuf-js 3.1.0 | MIT | -
+npm/usr/lib/node_modules/npm/node_modules/unique-filename/** | unique-filename 4.0.0 | ISC | -
+npm/usr/lib/node_modules/npm/node_modules/unique-slug/** | unique-slug 5.0.0 | ISC | -
+npm/usr/lib/node_modules/npm/node_modules/util-deprecate/** | util-deprecate 1.0.2 | MIT | -
+npm/usr/lib/node_modules/npm/node_modules/validate-npm-package-license/** | validate-npm-package-license 3.0.4 | Apache-2.0 | -
+npm/usr/lib/node_modules/npm/node_modules/validate-npm-package-name/** | validate-npm-package-name 6.0.2 | ISC | -
+npm/usr/lib/node_modules/npm/node_modules/walk-up-path/** | walk-up-path 3.0.1 | ISC | -
+npm/usr/lib/node_modules/npm/node_modules/which/** | which 5.0.0 | ISC | -
+npm/usr/lib/node_modules/npm/node_modules/wrap-ansi/** | wrap-ansi 8.1.0 | MIT | -
+npm/usr/lib/node_modules/npm/node_modules/wrap-ansi-cjs/** | wrap-ansi 7.0.0 | MIT | -
+npm/usr/lib/node_modules/npm/node_modules/write-file-atomic/** | write-file-atomic 6.0.0 | ISC | -
+npm/usr/lib/node_modules/npm/node_modules/yallist/** | yallist 5.0.0 | BlueOak-1.0.0 | -
+
+npm/usr/lib/node_modules/npm/** | npm 10.9.9 itself: its program, its pages of help and its texts | Artistic-2.0 | -
+
 # Empty folders made by seed/fetch.py, no files: busybox/tmp, busybox/var/pilot/out,
-# busybox/dev, busybox/proc.
+# busybox/dev, busybox/proc. The same folders exist in seed/npm.
 #
 # Files that are not in a seed folder but come into every world when its first
 # moment is made (world/worldhost/src/first.rs):

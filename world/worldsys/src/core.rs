@@ -51,7 +51,7 @@
 //! it at every later run, so a time limit does not start again from zero.
 //! `futex` marks a waiter as woken there, so a wake is not lost. The note is
 //! forgotten when the call has ended. The broken build `bad_note` forgets it
-//! at every run; tests/process_restart.rs then fails.
+//! at every run; two tests of tests/loop.rs then fail.
 //!
 //! # Signals
 //!
@@ -264,6 +264,8 @@ pub struct Core {
     ran: Vec<(Tid, u32)>,
     /// The world's clock at the last look.
     cpu_mark: u64,
+    /// The time that all threads together have used so far.
+    busy: u64,
     /// Messages that could not be used, for the log.
     pub dropped: u32,
     /// The places of the door: (number, name, host).
@@ -301,6 +303,7 @@ impl Core {
             look_in: 0,
             ran: Vec::new(),
             cpu_mark: 0,
+            busy: 0,
             dropped: 0,
             places: Vec::new(),
             #[cfg(feature = "bad_random_pool")]
@@ -659,6 +662,11 @@ fn never_runs_again(number: u64) -> bool {
     .contains(&number)
 }
 
+/// Calls that note how many bytes they have written when they must wait (files.rs, `write_pieces`).
+fn writes(number: u64) -> bool {
+    [nr("write"), nr("writev"), nr("sendto")].contains(&number)
+}
+
 /// True while thread `t` waits for a child that runs in its memory (vfork).
 /// It must not run, also not a handler.
 fn lends_memory(w: &mut World, t: Tid) -> bool {
@@ -716,7 +724,11 @@ fn take_signal(w: &mut World, t: Tid) -> bool {
         let again = action.flags & SA_RESTART != 0
             && !never_runs_again(number)
             && !(number == nr("futex") && limited);
-        if !again {
+        if note.value > 0 && writes(number) {
+            // A long write that has moved bytes already ends with their count (8.2).
+            f.gpr[0] = note.value;
+            f.rip += 2;
+        } else if !again {
             f.gpr[0] = -(EINTR as i64) as u64;
             f.rip += 2;
         }
@@ -813,6 +825,9 @@ fn run_handler(w: &mut World, t: Tid, action: &SigAction, info: &Info) {
     }
     let fx = f.fx;
     let written = mem::put(w, space, fx_at, &fx).and_then(|()| mem::put(w, space, at, &b));
+    if mem::is_doomed(w, pid) {
+        return mem::end_doomed(w); // the world is full, and this process held the most pages (8.5)
+    }
     if written.is_err() || action.flags & SA_RESTORER == 0 || action.restorer == 0 {
         // No room for it on the stack, or no way back from the handler: the
         // program cannot handle this signal. Linux ends it with SIGSEGV then.
@@ -1318,6 +1333,9 @@ fn account(w: &mut World, now: u64) {
     let spent = now.saturating_sub(w.core.cpu_mark);
     w.core.cpu_mark = now;
     let rounds: u64 = w.core.ran.iter().map(|r| r.1 as u64).sum();
+    if rounds > 0 {
+        w.core.busy += spent;
+    }
     for i in 0..w.core.ran.len() {
         let (t, n) = w.core.ran[i];
         if let Some(thread) = w.core.threads.get_mut(&t) {
@@ -1327,11 +1345,17 @@ fn account(w: &mut World, now: u64) {
     w.core.ran.clear();
 }
 
+/// The time that the programs of the world have used the processor so far, in nanoseconds.
+pub fn busy(w: &World) -> u64 {
+    w.core.busy
+}
+
 /// One round of the loop.
 pub fn turn(w: &mut World) {
     if w.info().epoch != w.core.seen_epoch {
         after_put_back(w);
     }
+    mem::end_doomed(w); // the world was full in the last round (8.5)
     let look = w.core.look_in == 0;
     if look {
         w.core.look_in = LOOK_EVERY;
