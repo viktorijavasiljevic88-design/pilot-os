@@ -1,28 +1,51 @@
-//! files.rs: the file tree, the seed, open files and file numbers.
+//! files.rs: the file tree, the seed, `/dev`, `/proc`, open files and file numbers.
 //!
-//! Owner: agent B (with pipes.rs).
+//! Owner: the task "files" (with pipes.rs).
 //!
 //! # The three layers
 //!
-//! 1. **The tree** (contract, 8.6): folders, files, links and devices in
-//!    world memory. Each is a `Node` and is named by its `Ino`. The bytes of
-//!    a file are world pages. The files of the seed are used **in place**
-//!    (8.1): the tree is built from the seed at the start, and a file's page
-//!    list points at the pages where the image tool put its bytes.
+//! 1. **The tree** (contract, 8.6): folders, files, links, devices and pipes
+//!    in world memory. Each is a `Node` and is named by its `Ino`. A number is
+//!    never used twice, so an old number can never mean another file. The
+//!    bytes of a file are world pages. The files of the seed are used **in
+//!    place** (8.1): the tree is built from the seed at the start, and a
+//!    file's page list points at the pages where the image tool put its bytes.
 //! 2. **Open files**: what a file number points to. Each is an object behind
 //!    the trait `Open` (contract, 14.3) and is named by its `OpenId`. It has a
 //!    count of holders: file numbers (dup and fork share one open file) and
-//!    memory areas (a mapping keeps its file open).
+//!    memory areas (a mapping keeps its file open). The position, the flags
+//!    O_APPEND and O_NONBLOCK and the way it was opened belong to the open
+//!    file, so fork and dup share them.
 //! 3. **File numbers** of a process: `Fds`, kept in `proc::Proc`. fork copies
 //!    them (`Fds::fork`), execve closes some (`Fds::close_on_exec`), the end
 //!    of a process closes all (`Fds::close_all`).
 //!
-//! # What is thin here
+//! # Paths
 //!
-//! This is the first slice. Missing or simple: of `/proc` the files `mem`
-//! and `fd/` of a process (the others are there, with few facts); times of
-//! files; hard links; statx; sendfile; a write that goes on after a wait.
-//! See docs/build-notes/world-bench.md.
+//! One function, `locate`, follows every path. It knows `.` and `..`, links
+//! in every part (at most 40 on one way), names up to 255 bytes and paths up
+//! to 4,095. It gives the folder where the last name lies, the name, and what
+//! is there. So making, removing and renaming use the same walk as looking.
+//!
+//! # /proc
+//!
+//! `/proc` is made of nodes like everything else, but programs cannot add,
+//! remove or rename anything in it (`Node.fixed`), as on Linux. The folder of
+//! a process is added when it starts (`proc_started`) and taken away when it
+//! is gone (`proc_gone`). The text of a file of `/proc` is made when it is
+//! opened. `/proc/PID/fd` is not kept: its names are worked out from the file
+//! numbers of the process whenever someone looks.
+//!
+//! # No rights are checked
+//!
+//! Every process is user 0, and there are no permission checks (8.3). Modes,
+//! owners and the umask are kept and shown, because programs compare them.
+//!
+//! # Times
+//!
+//! A node has the three times of Linux. The time of the last reading is not
+//! kept up (as with the mount option `noatime`), so reading a file changes no
+//! page of the world.
 
 use crate::linux::*;
 use crate::mem::{self, Memory, PAGE};
@@ -30,17 +53,62 @@ use crate::{Errno, Ino, Io, OpenId, Pid, Res, Tid, World};
 use abi::{SEED_FILE, SEED_FOLDER, SEED_LINK, SeedEntry, SeedHead};
 use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
+use alloc::format;
+use alloc::rc::Rc;
+use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
 /// The root folder.
 pub const ROOT: Ino = 1;
-/// A page of a file that was never written: it reads as zeros.
-const HOLE: u32 = u32::MAX;
+/// The one node behind everything that has no file of its own (eventfd,
+/// epoll, sockets), as Linux has one for all of them.
+pub const ANON: Ino = 2;
 /// How many links a path may go through.
 const LINKS_MOST: u32 = 40;
 /// How many file numbers a process may have.
 pub const FDS_MOST: usize = 1024;
+/// The longest name, and the longest path without its zero byte.
+const NAME_MOST: usize = 255;
+const PATH_MOST: usize = 4095;
+/// No file is longer: page numbers of a file are 32 bits.
+const FILE_MOST: u64 = (u32::MAX as u64) * PAGE;
+/// One read or write call moves at most this much, as on Linux.
+const CALL_MOST: u64 = 0x7FFF_F000;
+
+/// The device numbers that `stat` shows for the tree, /proc, pipes and the nameless node.
+const DEV_TREE: u64 = 0x10;
+const DEV_PROC: u64 = 0x11;
+const DEV_PIPE: u64 = 0x12;
+const DEV_ANON: u64 = 0x13;
+
+// Numbers of Linux that linux.rs does not have (kept here, so that three
+// builders do not write to that file at once).
+const O_DIRECT: u32 = 0o40000;
+const O_LARGEFILE: u32 = 0o100000;
+const O_NOATIME: u32 = 0o1000000;
+const O_TMPFILE: u32 = 0o20200000;
+const AT_EACCESS: u32 = 0x200;
+const AT_NO_AUTOMOUNT: u32 = 0x800;
+const AT_STATX_SYNC: u32 = 0x6000;
+const SEEK_DATA: u32 = 3;
+const SEEK_HOLE: u32 = 4;
+const F_GETLK: u32 = 5;
+const F_SETLK: u32 = 6;
+const F_SETLKW: u32 = 7;
+pub(crate) const F_SETPIPE_SZ: u32 = 1031;
+pub(crate) const F_GETPIPE_SZ: u32 = 1032;
+pub(crate) const FIONREAD: u32 = 0x541B;
+const FIONCLEX: u32 = 0x5450;
+const FIOCLEX: u32 = 0x5451;
+const UTIME_NOW: i64 = (1 << 30) - 1;
+const UTIME_OMIT: i64 = (1 << 30) - 2;
+/// The kinds of a name, as getdents64 tells them.
+const DT_FIFO: u8 = 1;
+const DT_CHR: u8 = 2;
+const DT_DIR: u8 = 4;
+const DT_REG: u8 = 8;
+const DT_LNK: u8 = 10;
 
 // ---------------------------------------------------------------------------
 // The tree
@@ -57,11 +125,115 @@ pub enum Dev {
     World,
 }
 
+/// One name in a folder.
+#[derive(Clone, Copy)]
+struct Entry {
+    ino: Ino,
+    /// Where it stands in the order of the folder. Never used twice in one folder.
+    place: u64,
+    /// DT_REG, DT_DIR, ...
+    kind: u8,
+}
+
+/// The names in a folder.
+///
+/// getdents64 walks a folder in several calls, and programs remove or add
+/// names between the calls (`rm -r` does). So every name has a place that
+/// never changes and is never used again: the names are given in the order
+/// of their places, and the position of an open folder is the place to go on
+/// from. A name that is removed takes no other name with it, and no name is
+/// given twice.
+#[derive(Default)]
+pub struct Dir {
+    names: BTreeMap<Rc<[u8]>, Entry>,
+    order: BTreeMap<u64, Rc<[u8]>>,
+    next: u64,
+    /// How many of the names are folders (for the link count that `stat` shows).
+    folders: u32,
+}
+
+impl Dir {
+    pub fn new() -> Dir {
+        Dir::default()
+    }
+
+    /// The node behind a name.
+    pub fn get(&self, name: &[u8]) -> Option<Ino> {
+        self.names.get(name).map(|e| e.ino)
+    }
+
+    pub fn len(&self) -> usize {
+        self.names.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.names.is_empty()
+    }
+
+    /// All names with their nodes, in the order of the names.
+    pub fn names(&self) -> impl Iterator<Item = (&[u8], Ino)> + '_ {
+        self.names.iter().map(|(name, e)| (&name[..], e.ino))
+    }
+
+    fn insert(&mut self, name: &[u8], ino: Ino, kind: u8) -> Rc<[u8]> {
+        let name: Rc<[u8]> = Rc::from(name);
+        let place = self.next;
+        self.next += 1;
+        self.names.insert(name.clone(), Entry { ino, place, kind });
+        self.order.insert(place, name.clone());
+        self.folders += (kind == DT_DIR) as u32;
+        name
+    }
+
+    fn remove(&mut self, name: &[u8]) -> Option<Ino> {
+        let entry = self.names.remove(name)?;
+        self.order.remove(&entry.place);
+        self.folders -= (entry.kind == DT_DIR) as u32;
+        Some(entry.ino)
+    }
+
+    /// The names from `place` on, in the order of their places: (place, name, node, kind).
+    fn from(&self, place: u64) -> impl Iterator<Item = (u64, &[u8], Ino, u8)> + '_ {
+        self.order.range(place..).filter_map(|(place, name)| {
+            self.names
+                .get(name)
+                .map(|e| (*place, &name[..], e.ino, e.kind))
+        })
+    }
+}
+
+/// The world pages that hold the bytes of a file, by page number of the
+/// file. A page that is not in the list was never written (a hole): it reads
+/// as zeros and costs nothing. So a file with one byte far out costs one page.
+#[derive(Default)]
+pub struct PageList {
+    map: BTreeMap<u32, u32>,
+}
+
+impl PageList {
+    pub fn new() -> PageList {
+        PageList::default()
+    }
+
+    /// The world page that holds page `n` of the file. `None` for a hole.
+    pub fn get(&self, n: usize) -> Option<&u32> {
+        self.map.get(&u32::try_from(n).ok()?)
+    }
+
+    /// How many pages the file holds (holes do not count).
+    pub fn len(&self) -> usize {
+        self.map.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.map.is_empty()
+    }
+}
+
 pub enum Kind {
-    Folder(BTreeMap<Vec<u8>, Ino>),
-    /// World pages with the bytes, by page number of the file; `HOLE` reads as zeros.
+    Folder(Dir),
     File {
-        pages: Vec<u32>,
+        pages: PageList,
         size: u64,
     },
     Link(Vec<u8>),
@@ -70,6 +242,16 @@ pub enum Kind {
     Text(Source),
     /// `/proc/self`: a link to the folder of the process that asks.
     SelfLink,
+    /// A pipe: its number in pipes.rs. It has no name; both ends point to it.
+    Pipe(usize),
+    /// The nameless node behind eventfd, epoll and sockets (`ANON`).
+    Anon,
+    /// `/proc/PID/cwd`: a link that leads straight to a node, whatever its path is now.
+    Cwd(Pid),
+    /// `/proc/PID/fd`: one link for each file number of the process, worked out when asked.
+    FdDir(Pid),
+    /// `/proc/PID/mem`: the memory of the process, by address.
+    Mem(Pid),
 }
 
 /// What a file of /proc tells (contract, 8.6).
@@ -81,8 +263,12 @@ pub enum Source {
     Filesystems,
     Mounts,
     CpuInfo,
-    /// `/proc/pilot/refused`: the calls that were answered with -38.
+    /// `/proc/sys/vm/overcommit_memory`: memory is promised freely (8.5).
+    Overcommit,
+    /// `/proc/pilot/refused`: the calls and control codes that were refused.
     Refused,
+    /// `/proc/pilot/missing`: paths under /proc, /sys and /dev that were asked for and are not there.
+    Missing,
     Status(Pid),
     Stat(Pid),
     Cmdline(Pid),
@@ -93,21 +279,45 @@ pub struct Node {
     pub kind: Kind,
     /// The rights, for example 0o755.
     pub mode: u16,
-    /// How many names in the tree point to it.
+    /// How many names in the tree point to it. A folder has one.
     pub links: u32,
-    /// How many open files use it. It lives until both counts are 0.
+    /// How many open files use it, and processes that stand in it. It lives
+    /// until both counts are 0.
     pub opened: u32,
     /// The folder it lies in, and its name there. For a folder this is `..`.
+    /// For a file with several names it is one of them; it can be out of date
+    /// (`Files::path_of` copes with that).
     pub parent: Ino,
-    pub name: Vec<u8>,
+    pub name: Rc<[u8]>,
+    /// The owner. Nothing is checked against it (8.3); `fchown` sets it and `stat` shows it.
+    pub uid: u32,
+    pub gid: u32,
+    /// Nanoseconds since 1970: last read (not kept up), last change of the
+    /// content, last change of the node.
+    pub atime: u64,
+    pub mtime: u64,
+    pub ctime: u64,
+    /// It belongs to /proc: programs cannot remove or rename it, or make anything in it.
+    pub fixed: bool,
 }
 
 /// The tree and the table of open files.
 pub struct Files {
-    nodes: Vec<Option<Node>>,
+    nodes: BTreeMap<Ino, Node>,
+    /// The number of the next new node.
+    next_ino: Ino,
     opens: Vec<Seat>,
+    free_seats: Vec<OpenId>,
     /// The process whose Linux call runs now (calls.rs sets it). `/proc/self` points to it.
     pub caller: Pid,
+    /// The folder each process stands in. A folder that is somebody's place
+    /// lives on when it is removed, as on Linux.
+    cwds: BTreeMap<Pid, Ino>,
+    /// `/proc/pilot/missing`: path and count; and whether there were more than fit.
+    missing: BTreeMap<Vec<u8>, u64>,
+    missing_more: bool,
+    /// The time that the nodes of the seed and of /proc show.
+    born: u64,
 }
 
 struct Seat {
@@ -116,6 +326,9 @@ struct Seat {
     holders: u32,
     /// The O_ flags that F_GETFL shows: how it was opened, O_APPEND, O_NONBLOCK.
     flags: u32,
+    /// Counts how often this seat was given out. An `OpenId` that someone
+    /// kept without holding it (epoll does) is checked against it.
+    turn: u32,
 }
 
 /// Where the paths of a process start, and its umask. fork copies it.
@@ -140,145 +353,170 @@ impl Default for Files {
     }
 }
 
+fn new_node(kind: Kind, mode: u16, parent: Ino, name: Rc<[u8]>, now: u64) -> Node {
+    Node {
+        kind,
+        mode: mode & 0o7777,
+        links: 1,
+        opened: 0,
+        parent,
+        name,
+        uid: 0,
+        gid: 0,
+        atime: now,
+        mtime: now,
+        ctime: now,
+        fixed: false,
+    }
+}
+
+/// What a name in a folder is, as getdents64 tells it.
+fn dtype(kind: &Kind) -> u8 {
+    match kind {
+        Kind::Folder(_) | Kind::FdDir(_) => DT_DIR,
+        Kind::Link(_) | Kind::SelfLink | Kind::Cwd(_) => DT_LNK,
+        Kind::Device(_) => DT_CHR,
+        Kind::Pipe(_) => DT_FIFO,
+        Kind::File { .. } | Kind::Text(_) | Kind::Mem(_) | Kind::Anon => DT_REG,
+    }
+}
+
 impl Files {
     /// A tree with an empty root folder.
     pub fn new() -> Files {
-        let root = Node {
-            kind: Kind::Folder(BTreeMap::new()),
-            mode: 0o755,
-            links: 1,
-            opened: 0,
-            parent: ROOT,
-            name: Vec::new(),
-        };
+        let empty: Rc<[u8]> = Rc::from(&b""[..]);
+        let mut nodes = BTreeMap::new();
+        nodes.insert(
+            ROOT,
+            new_node(Kind::Folder(Dir::new()), 0o755, ROOT, empty.clone(), 0),
+        );
+        nodes.insert(ANON, new_node(Kind::Anon, 0o600, ANON, empty, 0));
         Files {
-            nodes: vec![None, Some(root)],
+            nodes,
+            next_ino: ANON + 1,
             opens: Vec::new(),
+            free_seats: Vec::new(),
             caller: 0,
+            cwds: BTreeMap::new(),
+            missing: BTreeMap::new(),
+            missing_more: false,
+            born: 0,
         }
     }
 
     pub fn node(&self, ino: Ino) -> Result<&Node, Errno> {
-        self.nodes
-            .get(ino as usize)
-            .and_then(|n| n.as_ref())
-            .ok_or(ENOENT)
+        self.nodes.get(&ino).ok_or(ENOENT)
     }
 
     pub fn node_mut(&mut self, ino: Ino) -> Result<&mut Node, Errno> {
-        self.nodes
-            .get_mut(ino as usize)
-            .and_then(|n| n.as_mut())
-            .ok_or(ENOENT)
+        self.nodes.get_mut(&ino).ok_or(ENOENT)
     }
 
-    fn folder(&self, ino: Ino) -> Result<&BTreeMap<Vec<u8>, Ino>, Errno> {
+    /// How many nodes there are. For tests.
+    pub fn node_count(&self) -> usize {
+        self.nodes.len()
+    }
+
+    /// The names of a folder. ENOTDIR for anything else.
+    pub fn folder(&self, ino: Ino) -> Result<&Dir, Errno> {
         match &self.node(ino)?.kind {
             Kind::Folder(names) => Ok(names),
             _ => Err(ENOTDIR),
         }
     }
 
-    fn folder_mut(&mut self, ino: Ino) -> Result<&mut BTreeMap<Vec<u8>, Ino>, Errno> {
+    fn folder_mut(&mut self, ino: Ino) -> Result<&mut Dir, Errno> {
         match &mut self.node_mut(ino)?.kind {
             Kind::Folder(names) => Ok(names),
             _ => Err(ENOTDIR),
         }
     }
 
-    /// Adds a new node under `name` in the folder `dir`.
-    fn add(&mut self, dir: Ino, name: &[u8], kind: Kind, mode: u16) -> Result<Ino, Errno> {
-        if name.is_empty()
-            || name.len() > 255
-            || name.contains(&b'/')
-            || name == b"."
-            || name == b".."
-        {
-            return Err(if name.len() > 255 {
-                ENAMETOOLONG
-            } else {
-                EINVAL
-            });
+    /// A number for a new node. Numbers count upward and are not used again;
+    /// after four thousand million nodes the count starts anew and skips
+    /// those that still exist.
+    fn new_ino(&mut self) -> Ino {
+        loop {
+            let ino = self.next_ino;
+            self.next_ino = if ino == Ino::MAX { ANON + 1 } else { ino + 1 };
+            if !self.nodes.contains_key(&ino) {
+                return ino;
+            }
         }
-        if self.folder(dir)?.contains_key(name) {
+    }
+
+    /// May the name `name` be given out in the folder `dir`? `taken` = it
+    /// may be in use there already (rename puts something else in its place).
+    fn check_name(&self, dir: Ino, name: &[u8], taken: bool) -> Result<(), Errno> {
+        if name.len() > NAME_MOST {
+            return Err(ENAMETOOLONG);
+        }
+        if name.is_empty() || name.contains(&b'/') || name == b"." || name == b".." {
+            return Err(EINVAL);
+        }
+        let folder = self.node(dir)?;
+        let Kind::Folder(names) = &folder.kind else {
+            return Err(ENOTDIR);
+        };
+        if folder.links == 0 {
+            return Err(ENOENT); // the folder was removed; nothing can be made in it any more
+        }
+        if !taken && names.get(name).is_some() {
             return Err(EEXIST);
         }
-        let node = Node {
-            kind,
-            mode: mode & 0o7777,
-            links: 1,
-            opened: 0,
-            parent: dir,
-            name: name.to_vec(),
-        };
-        let ino = match self.nodes.iter().skip(2).position(Option::is_none) {
-            Some(free) => {
-                self.nodes[free + 2] = Some(node);
-                free + 2
-            }
-            None => {
-                self.nodes.push(Some(node));
-                self.nodes.len() - 1
-            }
-        } as Ino;
-        self.folder_mut(dir)?.insert(name.to_vec(), ino);
+        Ok(())
+    }
+
+    /// Makes a new node under `name` in the folder `dir`.
+    fn make(
+        &mut self,
+        dir: Ino,
+        name: &[u8],
+        kind: Kind,
+        mode: u16,
+        now: u64,
+    ) -> Result<Ino, Errno> {
+        self.check_name(dir, name, false)?;
+        let fixed = self.node(dir)?.fixed;
+        let ino = self.new_ino();
+        let sort = dtype(&kind);
+        let name = self.folder_mut(dir)?.insert(name, ino, sort);
+        let mut node = new_node(kind, mode, dir, name, now);
+        node.fixed = fixed;
+        self.nodes.insert(ino, node);
+        self.touch(dir, now);
         Ok(ino)
+    }
+
+    /// A node without a name (a pipe). It has no user yet: the caller opens
+    /// it at once (`open_node`), and it lives as long as it is open.
+    pub(crate) fn make_nameless(&mut self, kind: Kind, mode: u16) -> Ino {
+        let ino = self.new_ino();
+        let mut node = new_node(kind, mode, ino, Rc::from(&b""[..]), self.born);
+        node.links = 0;
+        self.nodes.insert(ino, node);
+        ino
+    }
+
+    /// The content of a folder has changed, or a node itself: its times follow.
+    fn touch(&mut self, ino: Ino, now: u64) {
+        if let Some(node) = self.nodes.get_mut(&ino) {
+            node.mtime = now;
+            node.ctime = now;
+        }
     }
 
     /// Follows a path from the folder `from`. `follow` = if the last name is
     /// a link, go where it points.
+    ///
+    /// This form does not see the processes, so it cannot go through
+    /// `/proc/PID/fd`. `files::find` can.
     pub fn walk(&self, from: Ino, path: &[u8], follow: bool) -> Result<Ino, Errno> {
-        self.walk_links(from, path, follow, &mut 0)
-    }
-
-    fn walk_links(
-        &self,
-        from: Ino,
-        path: &[u8],
-        follow: bool,
-        links: &mut u32,
-    ) -> Result<Ino, Errno> {
-        if path.is_empty() {
-            return Err(ENOENT);
-        }
-        let mut at = if path[0] == b'/' { ROOT } else { from };
-        let names: Vec<&[u8]> = path
-            .split(|&c| c == b'/')
-            .filter(|n| !n.is_empty())
-            .collect();
-        for (i, name) in names.iter().enumerate() {
-            let last = i + 1 == names.len();
-            let next = match *name {
-                b"." => {
-                    self.folder(at)?;
-                    at
-                }
-                b".." => {
-                    self.folder(at)?;
-                    self.node(at)?.parent
-                }
-                name => *self.folder(at)?.get(name).ok_or(ENOENT)?,
-            };
-            let through = !last || follow || path.ends_with(b"/");
-            at = match &self.node(next)?.kind {
-                Kind::Link(to) if through => {
-                    *links += 1;
-                    if *links > LINKS_MOST {
-                        return Err(ELOOP);
-                    }
-                    self.walk_links(at, to, true, links)?
-                }
-                Kind::SelfLink if through => *self
-                    .folder(at)?
-                    .get(number(self.caller as u64).as_slice())
-                    .ok_or(ENOENT)?,
-                _ => next,
-            };
-        }
-        if path.ends_with(b"/") {
-            self.folder(at)?;
-        }
-        Ok(at)
+        let view = View {
+            files: self,
+            procs: None,
+        };
+        find_in(view, from, path, follow)
     }
 
     /// For a path that names something to make or to remove: the folder it
@@ -305,14 +543,41 @@ impl Files {
         }
     }
 
-    /// The full path of a node, as getcwd and /proc/PID/exe show it.
+    /// True if the name that the node remembers is still one of its names.
+    fn name_holds(&self, ino: Ino, node: &Node) -> bool {
+        self.folder(node.parent)
+            .is_ok_and(|names| names.get(&node.name) == Some(ino))
+    }
+
+    /// The full path of a node, as getcwd and /proc show it. For a node
+    /// without any name left it is the last path it had.
     pub fn path_of(&self, ino: Ino) -> Vec<u8> {
-        let mut parts: Vec<&[u8]> = Vec::new();
+        let mut parts: Vec<Rc<[u8]>> = Vec::new();
         let mut at = ino;
-        while at != ROOT {
+        // No path is deeper than this; the count ends a walk through a damaged tree.
+        for _ in 0..PATH_MOST {
+            if at == ROOT {
+                break;
+            }
             let Ok(node) = self.node(at) else { break };
-            parts.push(&node.name);
-            at = node.parent;
+            let (mut parent, mut name) = (node.parent, node.name.clone());
+            if !matches!(node.kind, Kind::Folder(_)) && node.links > 0 && !self.name_holds(at, node)
+            {
+                // A file with several names whose remembered name was removed: look for another.
+                let other = self.nodes.iter().find_map(|(dir, n)| match &n.kind {
+                    Kind::Folder(names) => names
+                        .names
+                        .iter()
+                        .find(|(_, e)| e.ino == at)
+                        .map(|(name, _)| (*dir, name.clone())),
+                    _ => None,
+                });
+                if let Some(found) = other {
+                    (parent, name) = found;
+                }
+            }
+            parts.push(name);
+            at = parent;
         }
         if parts.is_empty() {
             return b"/".to_vec();
@@ -328,31 +593,77 @@ impl Files {
     /// What `stat` tells about a node.
     pub fn stat(&self, ino: Ino) -> Result<Stat, Errno> {
         let node = self.node(ino)?;
-        let (kind, size, rdev) = match &node.kind {
-            Kind::Folder(names) => (S_IFDIR, names.len() as u64 * 32, 0),
-            Kind::File { size, .. } => (S_IFREG, *size, 0),
-            Kind::Link(to) => (S_IFLNK, to.len() as u64, 0),
-            Kind::SelfLink => (S_IFLNK, 0, 0),
-            Kind::Device(dev) => (S_IFCHR, 0, device_number(*dev)),
-            Kind::Text(_) => (S_IFREG, 0, 0),
+        let mut dev = if node.fixed { DEV_PROC } else { DEV_TREE };
+        let mut nlink = node.links as u64;
+        let (kind, size, blocks, rdev) = match &node.kind {
+            Kind::Folder(names) => {
+                if node.links > 0 {
+                    nlink = 2 + names.folders as u64;
+                }
+                let size = if node.fixed { 0 } else { PAGE };
+                (S_IFDIR, size, size / 512, 0)
+            }
+            Kind::FdDir(_) => {
+                nlink = 2;
+                (S_IFDIR, 0, 0, 0)
+            }
+            Kind::File { size, pages } => (S_IFREG, *size, pages.len() as u64 * 8, 0),
+            Kind::Link(to) => (S_IFLNK, to.len() as u64, 0, 0),
+            Kind::SelfLink | Kind::Cwd(_) => (S_IFLNK, 0, 0, 0),
+            Kind::Device(dev) => (S_IFCHR, 0, 0, device_number(*dev)),
+            Kind::Text(_) | Kind::Mem(_) => (S_IFREG, 0, 0, 0),
+            Kind::Pipe(_) => {
+                (dev, nlink) = (DEV_PIPE, 1);
+                (S_IFIFO, 0, 0, 0)
+            }
+            Kind::Anon => {
+                dev = DEV_ANON;
+                (0, 0, 0, 0)
+            }
         };
         Ok(Stat {
-            dev: 1,
+            dev,
             ino: ino as u64,
-            nlink: node.links.max(1) as u64,
+            nlink,
             mode: kind | node.mode as u32,
+            uid: node.uid,
+            gid: node.gid,
             rdev,
             size: size as i64,
             blksize: PAGE as i64,
-            blocks: (size.div_ceil(PAGE) * 8) as i64,
+            blocks: blocks as i64,
+            atime: sec(node.atime),
+            atime_ns: nsec(node.atime),
+            mtime: sec(node.mtime),
+            mtime_ns: nsec(node.mtime),
+            ctime: sec(node.ctime),
+            ctime_ns: nsec(node.ctime),
             ..Stat::default()
         })
     }
 }
 
+fn sec(ns: u64) -> i64 {
+    (ns / 1_000_000_000) as i64
+}
+
+fn nsec(ns: u64) -> i64 {
+    (ns % 1_000_000_000) as i64
+}
+
 /// A number as decimal text.
 fn number(n: u64) -> Vec<u8> {
-    alloc::format!("{n}").into_bytes()
+    format!("{n}").into_bytes()
+}
+
+/// A decimal text as a number. `None` for anything else, also for a number with a sign or zeros in front.
+fn as_number(text: &[u8]) -> Option<u64> {
+    if text.is_empty() || text.len() > 10 || (text.len() > 1 && text[0] == b'0') {
+        return None;
+    }
+    text.iter().try_fold(0u64, |n, &c| {
+        c.is_ascii_digit().then(|| n * 10 + (c - b'0') as u64)
+    })
 }
 
 /// The numbers Linux gives these devices (major * 256 + minor).
@@ -368,22 +679,336 @@ fn device_number(dev: Dev) -> u64 {
     }
 }
 
+/// The date, in nanoseconds since 1970, for the times of a node.
+fn stamp(w: &mut World) -> u64 {
+    crate::core::wall(w)
+}
+
+// ---------------------------------------------------------------------------
+// Following a path
+// ---------------------------------------------------------------------------
+
+/// What `locate` may look at: the tree, and the processes if the caller has them.
+#[derive(Clone, Copy)]
+struct View<'a> {
+    files: &'a Files,
+    procs: Option<&'a crate::proc::Procs>,
+}
+
+fn view(w: &World) -> View<'_> {
+    View {
+        files: &w.files,
+        procs: Some(&w.procs),
+    }
+}
+
+/// What a path leads to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Found {
+    Node(Ino),
+    /// The link `/proc/PID/fd/N` itself. It is no node: it is worked out.
+    FdLink(Pid, i32),
+}
+
+/// What to do with a link at the end of a path.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Follow {
+    /// Go where it points.
+    Yes,
+    /// Stay on the link, unless the path ends with `/` (lstat, readlink, O_NOFOLLOW).
+    No,
+    /// Take the last name as it is, whatever follows it (making, removing, renaming).
+    Never,
+}
+
+/// What the last part of a path was.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Last {
+    Name,
+    Dot,
+    DotDot,
+    /// The path was only `/`.
+    Root,
+}
+
+/// Where a path ends: the folder that holds its last name, the name, and
+/// what is there now (`None` = nothing: the name is free).
+struct Spot {
+    dir: Ino,
+    name: Vec<u8>,
+    found: Option<Found>,
+    /// The path ended with `/`: what it names must be a folder.
+    slash: bool,
+    last: Last,
+}
+
+impl View<'_> {
+    /// Something that names can be looked up in: a folder, or `/proc/PID/fd`.
+    fn need_folder(&self, ino: Ino) -> Result<(), Errno> {
+        match self.files.node(ino)?.kind {
+            Kind::Folder(_) | Kind::FdDir(_) => Ok(()),
+            _ => Err(ENOTDIR),
+        }
+    }
+
+    /// The open file behind file number `fd` of process `pid`.
+    fn open_at(&self, pid: Pid, fd: i32) -> Option<OpenId> {
+        self.procs?.get(pid)?.fds.get(fd).ok()
+    }
+
+    /// One name in one folder.
+    fn lookup(&self, dir: Ino, name: &[u8]) -> Result<Option<Found>, Errno> {
+        match &self.files.node(dir)?.kind {
+            Kind::Folder(names) => Ok(names.get(name).map(Found::Node)),
+            Kind::FdDir(pid) => Ok(as_number(name)
+                .and_then(|fd| i32::try_from(fd).ok())
+                .filter(|&fd| self.open_at(*pid, fd).is_some())
+                .map(|fd| Found::FdLink(*pid, fd))),
+            _ => Err(ENOTDIR),
+        }
+    }
+
+    /// The node behind an open file: its own, or the nameless one.
+    fn node_behind(&self, id: OpenId) -> Ino {
+        self.files
+            .seat(id)
+            .and_then(|s| s.open.as_ref())
+            .and_then(|o| o.ino())
+            .filter(|ino| self.files.nodes.contains_key(ino))
+            .unwrap_or(ANON)
+    }
+}
+
+/// Where a link leads.
+enum Target<'a> {
+    /// It is no link.
+    None,
+    Path(&'a [u8]),
+    /// Straight to a node (the links of /proc).
+    Node(Ino),
+}
+
+fn target_of<'a>(v: View<'a>, dir: Ino, found: Found) -> Result<Target<'a>, Errno> {
+    match found {
+        Found::FdLink(pid, fd) => Ok(Target::Node(
+            v.node_behind(v.open_at(pid, fd).ok_or(ENOENT)?),
+        )),
+        Found::Node(ino) => match &v.files.node(ino)?.kind {
+            Kind::Link(to) if to.is_empty() => Err(ENOENT),
+            Kind::Link(to) => Ok(Target::Path(to)),
+            Kind::SelfLink => match v.lookup(dir, &number(v.files.caller as u64))? {
+                Some(Found::Node(to)) => Ok(Target::Node(to)),
+                _ => Err(ENOENT),
+            },
+            Kind::Cwd(pid) => {
+                let to = *v.files.cwds.get(pid).ok_or(ENOENT)?;
+                v.files.node(to)?;
+                Ok(Target::Node(to))
+            }
+            _ => Ok(Target::None),
+        },
+    }
+}
+
+/// Follows `path` from the folder `from` (contract, 8.6: one tree).
+///
+/// `links` counts the links on the way; more than 40 give ELOOP.
+fn locate(v: View, from: Ino, path: &[u8], follow: Follow, links: &mut u32) -> Result<Spot, Errno> {
+    if path.is_empty() {
+        return Err(ENOENT);
+    }
+    if path.len() > PATH_MOST {
+        return Err(ENAMETOOLONG);
+    }
+    let slash = path.ends_with(b"/");
+    let mut at = if path[0] == b'/' { ROOT } else { from };
+    let mut rest = path;
+    let mut first = true;
+    loop {
+        while let [b'/', tail @ ..] = rest {
+            rest = tail;
+        }
+        if rest.is_empty() {
+            // Only `/` (a path that ends with a name leaves the loop below).
+            debug_assert!(first);
+            return Ok(Spot {
+                dir: at,
+                name: Vec::new(),
+                found: Some(Found::Node(at)),
+                slash,
+                last: Last::Root,
+            });
+        }
+        first = false;
+        let end = rest.iter().position(|&c| c == b'/').unwrap_or(rest.len());
+        let (name, tail) = rest.split_at(end);
+        let is_last = tail.iter().all(|&c| c == b'/');
+        if name.len() > NAME_MOST {
+            return Err(ENAMETOOLONG);
+        }
+        let (hit, last) = match name {
+            b"." => {
+                v.need_folder(at)?;
+                (Some(Found::Node(at)), Last::Dot)
+            }
+            b".." => {
+                v.need_folder(at)?;
+                (Some(Found::Node(v.files.node(at)?.parent)), Last::DotDot)
+            }
+            name => (v.lookup(at, name)?, Last::Name),
+        };
+        if is_last {
+            let Some(found) = hit else {
+                return Ok(Spot {
+                    dir: at,
+                    name: name.to_vec(),
+                    found: None,
+                    slash,
+                    last,
+                });
+            };
+            if follow == Follow::Yes || (follow == Follow::No && slash) {
+                match target_of(v, at, found)? {
+                    Target::None => {}
+                    Target::Path(to) => {
+                        *links += 1;
+                        if *links > LINKS_MOST {
+                            return Err(ELOOP);
+                        }
+                        let mut spot = locate(v, at, to, Follow::Yes, links)?;
+                        spot.slash |= slash;
+                        return Ok(spot);
+                    }
+                    Target::Node(to) => {
+                        return Ok(Spot {
+                            dir: at,
+                            name: name.to_vec(),
+                            found: Some(Found::Node(to)),
+                            slash,
+                            last,
+                        });
+                    }
+                }
+            }
+            return Ok(Spot {
+                dir: at,
+                name: name.to_vec(),
+                found: Some(found),
+                slash,
+                last,
+            });
+        }
+        // A name in the middle: it must be there, and a link is followed.
+        let found = hit.ok_or(ENOENT)?;
+        at = match target_of(v, at, found)? {
+            Target::None => match found {
+                Found::Node(ino) => ino,
+                Found::FdLink(..) => return Err(ENOENT),
+            },
+            Target::Path(to) => {
+                *links += 1;
+                if *links > LINKS_MOST {
+                    return Err(ELOOP);
+                }
+                match locate(v, at, to, Follow::Yes, links)?.found {
+                    Some(Found::Node(ino)) => ino,
+                    _ => return Err(ENOENT),
+                }
+            }
+            Target::Node(to) => to,
+        };
+        rest = tail;
+    }
+}
+
+impl Spot {
+    /// What the path names, which must be there. A path that ends with `/` must name a folder.
+    fn existing(&self, v: View) -> Result<Found, Errno> {
+        let found = self.found.ok_or(ENOENT)?;
+        if self.slash {
+            match found {
+                Found::Node(ino) => v.need_folder(ino)?,
+                Found::FdLink(..) => return Err(ENOTDIR),
+            }
+        }
+        Ok(found)
+    }
+}
+
+fn find_in(v: View, from: Ino, path: &[u8], follow: bool) -> Result<Ino, Errno> {
+    let follow = if follow { Follow::Yes } else { Follow::No };
+    match locate(v, from, path, follow, &mut 0)?.existing(v)? {
+        Found::Node(ino) => Ok(ino),
+        Found::FdLink(..) => Err(ENOENT),
+    }
+}
+
+/// Follows a path like `Files::walk`, and also through `/proc/PID/fd`.
+pub fn find(w: &World, from: Ino, path: &[u8], follow: bool) -> Result<Ino, Errno> {
+    find_in(view(w), from, path, follow)
+}
+
+/// Notes a path that a program asked for and that is not there, if it lies
+/// under /proc, /sys or /dev (contract, 8.4: `/proc/pilot/missing`).
+fn missed(w: &mut World, from: Ino, path: &[u8]) {
+    let mut full = if path.first() == Some(&b'/') {
+        Vec::new()
+    } else {
+        let mut start = w.files.path_of(from);
+        start.push(b'/');
+        start
+    };
+    full.extend_from_slice(path);
+    let under = |top: &[u8]| {
+        full.strip_prefix(top)
+            .is_some_and(|rest| rest.first() == Some(&b'/'))
+    };
+    if !(under(b"/proc") || under(b"/sys") || under(b"/dev")) {
+        return;
+    }
+    full.truncate(512);
+    let files = &mut w.files;
+    let room = files.missing.len() < LINES_MOST;
+    match files.missing.get_mut(&full) {
+        Some(count) => *count += 1,
+        None if room => {
+            files.missing.insert(full, 1);
+        }
+        None => files.missing_more = true,
+    }
+}
+
+/// How many lines `/proc/pilot/missing` holds at most (8.4).
+const LINES_MOST: usize = 1000;
+
+// ---------------------------------------------------------------------------
+// The bytes of a file
+// ---------------------------------------------------------------------------
+
 /// Takes a node away if no name and no open file points to it any more, and
 /// gives its pages back.
 fn forget_if_unused(w: &mut World, ino: Ino) {
     let Ok(node) = w.files.node(ino) else { return };
-    if node.links > 0 || node.opened > 0 || ino == ROOT {
+    if node.links > 0 || node.opened > 0 || ino == ROOT || ino == ANON {
         return;
     }
     if let Some(Node {
         kind: Kind::File { pages, .. },
         ..
-    }) = w.files.nodes[ino as usize].take()
+    }) = w.files.nodes.remove(&ino)
     {
-        for page in pages.into_iter().filter(|&p| p != HOLE) {
+        for page in pages.map.into_values() {
             w.mem.pages.release(page);
         }
     }
+}
+
+/// One user less of a node (an open file was closed, a process left the folder).
+pub(crate) fn let_go(w: &mut World, ino: Ino) {
+    if let Ok(node) = w.files.node_mut(ino) {
+        node.opened = node.opened.saturating_sub(1);
+    }
+    forget_if_unused(w, ino);
 }
 
 /// Reads bytes of a file. Gives how many; fewer than asked only at its end.
@@ -391,18 +1016,14 @@ pub fn read_node(w: &mut World, ino: Ino, at: u64, to: &mut [u8]) -> Result<usiz
     let Kind::File { pages, size } = &w.files.node(ino)?.kind else {
         return Err(EINVAL);
     };
-    let n = (size.saturating_sub(at) as usize).min(to.len());
+    let n = (size.saturating_sub(at)).min(to.len() as u64) as usize;
     let mut done = 0;
     while done < n {
         let pos = at + done as u64;
         let from = (pos % PAGE) as usize;
         let part = (PAGE as usize - from).min(n - done);
-        match pages
-            .get((pos / PAGE) as usize)
-            .copied()
-            .filter(|&p| p != HOLE)
-        {
-            Some(page) => {
+        match pages.get((pos / PAGE) as usize) {
+            Some(&page) => {
                 to[done..done + part].copy_from_slice(&w.mem.pages.bytes(page)[from..from + part])
             }
             None => to[done..done + part].fill(0),
@@ -412,32 +1033,42 @@ pub fn read_node(w: &mut World, ino: Ino, at: u64, to: &mut [u8]) -> Result<usiz
     Ok(n)
 }
 
-/// The world page that holds page `n` of a file, made if it was a hole.
+/// The world page that holds page `n` of a file, made if it was never written.
 fn page_of_node(w: &mut World, ino: Ino, n: u64) -> Result<u32, Errno> {
     let Kind::File { pages, .. } = &w.files.node(ino)?.kind else {
         return Err(ENODEV);
     };
-    if let Some(page) = pages.get(n as usize).copied().filter(|&p| p != HOLE) {
+    let n = u32::try_from(n).map_err(|_| EFBIG)?;
+    if let Some(&page) = pages.get(n as usize) {
         return Ok(page);
     }
+    // A write that finds no free page answers "no space left" (8.5).
     let page = w.mem.pages.alloc().ok_or(ENOSPC)?;
     let Kind::File { pages, .. } = &mut w.files.node_mut(ino)?.kind else {
         return Err(ENODEV);
     };
-    if pages.len() <= n as usize {
-        pages.resize(n as usize + 1, HOLE);
-    }
-    pages[n as usize] = page;
+    pages.map.insert(n, page);
     Ok(page)
 }
 
-/// Writes bytes into a file and makes it longer if needed.
+/// Writes bytes into a file and makes it longer if needed. Gives how many
+/// were written: fewer than asked if the world has no page left.
 pub fn write_node(w: &mut World, ino: Ino, at: u64, from: &[u8]) -> Result<usize, Errno> {
+    if !matches!(w.files.node(ino)?.kind, Kind::File { .. }) {
+        return Err(EINVAL);
+    }
+    if from.is_empty() {
+        return Ok(0);
+    }
+    if at >= FILE_MOST {
+        return Err(EFBIG);
+    }
+    let most = (FILE_MOST - at).min(from.len() as u64) as usize;
     let mut done = 0;
-    while done < from.len() {
+    while done < most {
         let pos = at + done as u64;
         let to = (pos % PAGE) as usize;
-        let part = (PAGE as usize - to).min(from.len() - done);
+        let part = (PAGE as usize - to).min(most - done);
         let page = match page_of_node(w, ino, pos / PAGE) {
             Ok(page) => page,
             Err(e) if done == 0 => return Err(e),
@@ -445,32 +1076,37 @@ pub fn write_node(w: &mut World, ino: Ino, at: u64, from: &[u8]) -> Result<usize
         };
         w.mem.pages.bytes(page)[to..to + part].copy_from_slice(&from[done..done + part]);
         done += part;
-        if let Kind::File { size, .. } = &mut w.files.node_mut(ino)?.kind {
-            *size = (*size).max(pos + part as u64);
-        }
     }
+    let now = stamp(w);
+    let node = w.files.node_mut(ino)?;
+    if let Kind::File { size, .. } = &mut node.kind {
+        *size = (*size).max(at + done as u64);
+    }
+    (node.mtime, node.ctime) = (now, now);
     Ok(done)
 }
 
 /// Sets the length of a file. Pages behind the new end are given back.
 pub fn truncate_node(w: &mut World, ino: Ino, to: u64) -> Result<(), Errno> {
-    let Kind::File { pages, size } = &mut w.files.node_mut(ino)?.kind else {
+    if to > FILE_MOST {
+        return Err(EFBIG);
+    }
+    let now = stamp(w);
+    let node = w.files.node_mut(ino)?;
+    let Kind::File { pages, size } = &mut node.kind else {
         return Err(EINVAL);
     };
     *size = to;
-    let keep = to.div_ceil(PAGE) as usize;
-    let gone: Vec<u32> = if pages.len() > keep {
-        pages.split_off(keep)
-    } else {
-        Vec::new()
-    };
+    let keep = to.div_ceil(PAGE) as u32;
+    let gone = pages.map.split_off(&keep);
     // The rest of the last page must read as zeros if the file grows again.
-    let last = if !to.is_multiple_of(PAGE) {
-        pages.get(keep - 1).copied().filter(|&p| p != HOLE)
-    } else {
+    let last = if to.is_multiple_of(PAGE) {
         None
+    } else {
+        pages.get(keep as usize - 1).copied()
     };
-    for page in gone.into_iter().filter(|&p| p != HOLE) {
+    (node.mtime, node.ctime) = (now, now);
+    for page in gone.into_values() {
         w.mem.pages.release(page);
     }
     if let Some(page) = last {
@@ -493,22 +1129,45 @@ pub fn read_all(w: &mut World, ino: Ino) -> Result<Vec<u8>, Errno> {
 
 /// Makes every folder of a path that is not there yet (like `mkdir -p`). Gives the last one.
 pub fn make_folders(w: &mut World, path: &[u8]) -> Result<Ino, Errno> {
+    let now = stamp(w);
     let mut at = ROOT;
     for name in path.split(|&c| c == b'/').filter(|n| !n.is_empty()) {
-        at = match w.files.folder(at)?.contains_key(name) {
-            true => w.files.walk(at, name, true)?, // it may be a link to a folder
-            false => w
+        at = match w.files.folder(at)?.get(name) {
+            Some(_) => w.files.walk(at, name, true)?, // it may be a link to a folder
+            None => w
                 .files
-                .add(at, name, Kind::Folder(BTreeMap::new()), 0o755)?,
+                .make(at, name, Kind::Folder(Dir::new()), 0o755, now)?,
         };
         w.files.folder(at)?;
     }
     Ok(at)
 }
 
-/// Builds the tree from the seed (contract, 8.1) and adds the devices of
-/// 8.6. The files of the seed stay where they are: their page lists point
-/// into the seed.
+/// Writes a whole file of the world kernel's own making, if it does not hold these bytes already.
+fn write_whole(w: &mut World, path: &[u8], bytes: &[u8]) -> Result<(), Errno> {
+    let open = open_path(w, &Fs::default(), ROOT, path, O_WRONLY | O_CREAT, 0o644)?;
+    let result = (|| {
+        let ino = ino_of(w, open).ok_or(EINVAL)?;
+        if read_all(w, ino)? == bytes {
+            return Ok(());
+        }
+        truncate_node(w, ino, 0)?;
+        match write_node(w, ino, 0, bytes)? {
+            n if n == bytes.len() => Ok(()),
+            _ => Err(ENOSPC),
+        }
+    })();
+    release(w, open);
+    result
+}
+
+// ---------------------------------------------------------------------------
+// The seed, /dev and /proc
+// ---------------------------------------------------------------------------
+
+/// Builds the tree from the seed (contract, 8.1) and adds the devices and
+/// `/proc` of 8.6. The files of the seed stay where they are: their page
+/// lists point into the seed.
 pub fn load_seed(w: &mut World) -> Result<(), &'static str> {
     let (pages, seed_at, seed_len) = (w.info().pages, w.info().seed, w.info().seed_len);
     let world_len = pages as u64 * PAGE;
@@ -520,6 +1179,11 @@ pub fn load_seed(w: &mut World) -> Result<(), &'static str> {
         || seed_len < 16
     {
         return Err(bad);
+    }
+    let now = stamp(w);
+    w.files.born = now;
+    for ino in [ROOT, ANON] {
+        w.files.touch(ino, now);
     }
     // SAFETY: the seed lies inside world memory, as just checked; SeedHead and
     // SeedEntry are plain numbers, read from addresses that are multiples of 8.
@@ -536,7 +1200,7 @@ pub fn load_seed(w: &mut World) -> Result<(), &'static str> {
         let e = unsafe { &*(seed.as_ptr().add(16 + i * 32) as *const SeedEntry) };
         let path = text(e.path, e.path_len)?;
         let kind = match e.kind {
-            SEED_FOLDER => Kind::Folder(BTreeMap::new()),
+            SEED_FOLDER => Kind::Folder(Dir::new()),
             SEED_LINK => Kind::Link(text(e.link, e.link_len)?.to_vec()),
             SEED_FILE => {
                 let count = e.data_len.div_ceil(PAGE);
@@ -546,9 +1210,11 @@ pub fn load_seed(w: &mut World) -> Result<(), &'static str> {
                 {
                     return Err(bad);
                 }
-                let pages: Vec<u32> = (first..first + count).map(|p| p as u32).collect();
-                for &page in &pages {
+                let mut pages = PageList::new();
+                for n in 0..count {
+                    let page = (first + n) as u32;
                     w.mem.pages.adopt(page); // the file is its holder now
+                    pages.map.insert(n as u32, page);
                 }
                 Kind::File {
                     pages,
@@ -561,11 +1227,12 @@ pub fn load_seed(w: &mut World) -> Result<(), &'static str> {
             .files
             .walk_parent(ROOT, path)
             .map_err(|_| "the seed names a file in a folder that it does not have")?;
+        let mode = if e.kind == SEED_LINK { 0o777 } else { e.mode };
         w.files
-            .add(dir, name, kind, e.mode)
+            .make(dir, name, kind, mode, now)
             .map_err(|_| "the seed names a path twice")?;
     }
-    // The devices (8.6). Root may remove them like any other file.
+    // The devices (8.6). They are files like any other: root may remove them.
     let dev = make_folders(w, b"/dev").map_err(|_| "/dev of the seed is not a folder")?;
     for (name, device) in [
         ("null", Dev::Null),
@@ -576,131 +1243,241 @@ pub fn load_seed(w: &mut World) -> Result<(), &'static str> {
         ("tty", Dev::Tty),
         ("world", Dev::World),
     ] {
+        let mode = if device == Dev::World { 0o600 } else { 0o666 };
         let _ = w
             .files
-            .add(dev, name.as_bytes(), Kind::Device(device), 0o666);
+            .make(dev, name.as_bytes(), Kind::Device(device), mode, now);
     }
-    // CONTRACT? 8.6 lists what /proc holds, not how it is made. Here it is plain
-    // nodes of the tree. The folder of a process is added when it starts and
-    // taken away when it is gone (`proc_started`, `proc_gone`).
+    // /proc (8.6). Its nodes are `fixed`: programs cannot change what is in it.
     let proc = make_folders(w, b"/proc").map_err(|_| "/proc of the seed is not a folder")?;
-    let _ = w.files.add(proc, b"self", Kind::SelfLink, 0o777);
-    for (name, source) in [
-        ("meminfo", Source::MemInfo),
-        ("version", Source::Version),
-        ("uptime", Source::Uptime),
-        ("filesystems", Source::Filesystems),
-        ("mounts", Source::Mounts),
-        ("cpuinfo", Source::CpuInfo),
+    let node = w.files.node_mut(proc).map_err(|_| bad)?;
+    (node.fixed, node.mode) = (true, 0o555);
+    let _ = w.files.make(proc, b"self", Kind::SelfLink, 0o777, now);
+    let folder = |w: &mut World, dir: Ino, name: &[u8]| {
+        w.files
+            .make(dir, name, Kind::Folder(Dir::new()), 0o555, now)
+            .unwrap_or(ROOT)
+    };
+    let pilot = folder(w, proc, b"pilot");
+    let sys = folder(w, proc, b"sys");
+    let vm = folder(w, sys, b"vm");
+    for (dir, name, source, mode) in [
+        (proc, "meminfo", Source::MemInfo, 0o444),
+        (proc, "version", Source::Version, 0o444),
+        (proc, "uptime", Source::Uptime, 0o444),
+        (proc, "filesystems", Source::Filesystems, 0o444),
+        (proc, "mounts", Source::Mounts, 0o444),
+        (proc, "cpuinfo", Source::CpuInfo, 0o444),
+        (pilot, "refused", Source::Refused, 0o444),
+        (pilot, "missing", Source::Missing, 0o444),
+        (vm, "overcommit_memory", Source::Overcommit, 0o644),
     ] {
-        let _ = w
-            .files
-            .add(proc, name.as_bytes(), Kind::Text(source), 0o444);
-    }
-    if let Ok(pilot) = make_folders(w, b"/proc/pilot") {
-        let _ = w
-            .files
-            .add(pilot, b"refused", Kind::Text(Source::Refused), 0o444);
+        if dir != ROOT {
+            let _ = w
+                .files
+                .make(dir, name.as_bytes(), Kind::Text(source), mode, now);
+        }
     }
     Ok(())
 }
 
+/// The folder `/proc/PID`, if it is there.
+fn proc_folder(w: &World, pid: Pid) -> Option<(Ino, Ino)> {
+    let proc = w.files.folder(ROOT).ok()?.get(b"proc")?;
+    let folder = w.files.folder(proc).ok()?.get(&number(pid as u64))?;
+    Some((proc, folder))
+}
+
+/// Moves the mark "a process stands here" of `pid` to the folder `to` (`None` = the process is gone).
+fn stand_in(w: &mut World, pid: Pid, to: Option<Ino>) {
+    if let Some(ino) = to
+        && let Ok(node) = w.files.node_mut(ino)
+    {
+        node.opened += 1;
+    }
+    let before = match to {
+        Some(ino) => w.files.cwds.insert(pid, ino),
+        None => w.files.cwds.remove(&pid),
+    };
+    if let Some(ino) = before {
+        let_go(w, ino);
+    }
+}
+
 /// A process has started: `/proc/PID` appears. proc.rs calls this.
 pub fn proc_started(w: &mut World, pid: Pid) {
-    let Ok(proc) = w.files.walk(ROOT, b"/proc", false) else {
+    let Some((cwd, exe)) = w.procs.get(pid).map(|p| (p.fs.cwd, p.exe.clone())) else {
         return;
-    }; // root has removed /proc
-    let Ok(folder) = w.files.add(
+    };
+    stand_in(w, pid, Some(cwd));
+    let now = w.files.born;
+    let Some(proc) = w.files.folder(ROOT).ok().and_then(|root| root.get(b"proc")) else {
+        return; // this world has no /proc
+    };
+    let Ok(folder) = w.files.make(
         proc,
         &number(pid as u64),
-        Kind::Folder(BTreeMap::new()),
+        Kind::Folder(Dir::new()),
         0o555,
+        now,
     ) else {
         return;
     };
-    for (name, source) in [
-        ("status", Source::Status(pid)),
-        ("stat", Source::Stat(pid)),
-        ("cmdline", Source::Cmdline(pid)),
-        ("maps", Source::Maps(pid)),
+    for (name, kind, mode) in [
+        ("status", Kind::Text(Source::Status(pid)), 0o444),
+        ("stat", Kind::Text(Source::Stat(pid)), 0o444),
+        ("cmdline", Kind::Text(Source::Cmdline(pid)), 0o444),
+        ("maps", Kind::Text(Source::Maps(pid)), 0o444),
+        ("mem", Kind::Mem(pid), 0o600),
+        ("exe", Kind::Link(exe), 0o777),
+        ("cwd", Kind::Cwd(pid), 0o777),
+        ("root", Kind::Link(b"/".to_vec()), 0o777),
+        ("fd", Kind::FdDir(pid), 0o500),
     ] {
-        let _ = w
-            .files
-            .add(folder, name.as_bytes(), Kind::Text(source), 0o444);
+        let _ = w.files.make(folder, name.as_bytes(), kind, mode, now);
     }
-    let exe = w.procs.get(pid).map(|p| p.exe.clone()).unwrap_or_default();
-    let cwd = w
-        .procs
-        .get(pid)
-        .map(|p| w.files.path_of(p.fs.cwd))
-        .unwrap_or_default();
-    let _ = w.files.add(folder, b"exe", Kind::Link(exe), 0o777);
-    let _ = w.files.add(folder, b"cwd", Kind::Link(cwd), 0o777);
 }
 
-/// The program or the folder of a process has changed (execve, chdir): its links in /proc follow.
+/// The program or the folder of a process has changed (execve, chdir): what /proc shows follows.
 pub fn proc_changed(w: &mut World, pid: Pid) {
-    let mut path = b"/proc/".to_vec();
-    path.extend(number(pid as u64));
-    let Ok(folder) = w.files.walk(ROOT, &path, false) else {
+    let Some((cwd, exe)) = w.procs.get(pid).map(|p| (p.fs.cwd, p.exe.clone())) else {
         return;
     };
-    let Some(proc) = w.procs.get(pid) else { return };
-    let (exe, cwd) = (proc.exe.clone(), w.files.path_of(proc.fs.cwd));
-    for (name, target) in [(&b"exe"[..], exe), (&b"cwd"[..], cwd)] {
-        let Some(&ino) = w
-            .files
-            .folder(folder)
-            .ok()
-            .and_then(|names| names.get(name))
-        else {
-            continue;
-        };
-        if let Ok(Node {
+    if w.files.cwds.get(&pid) != Some(&cwd) {
+        stand_in(w, pid, Some(cwd));
+    }
+    let link = proc_folder(w, pid)
+        .and_then(|(_, folder)| w.files.folder(folder).ok())
+        .and_then(|names| names.get(b"exe"));
+    if let Some(ino) = link
+        && let Ok(Node {
             kind: Kind::Link(to),
             ..
         }) = w.files.node_mut(ino)
-        {
-            *to = target;
-        }
+    {
+        *to = exe;
     }
 }
 
 /// A process is gone for good: `/proc/PID` disappears.
 pub fn proc_gone(w: &mut World, pid: Pid) {
-    let Ok(proc) = w.files.walk(ROOT, b"/proc", false) else {
-        return;
-    };
-    let name = number(pid as u64);
-    let Some(&folder) = w
-        .files
-        .folder(proc)
-        .ok()
-        .and_then(|names| names.get(name.as_slice()))
-    else {
+    stand_in(w, pid, None);
+    let Some((proc, folder)) = proc_folder(w, pid) else {
         return;
     };
     let inside: Vec<Vec<u8>> = w
         .files
         .folder(folder)
-        .map(|names| names.keys().cloned().collect())
+        .map(|names| names.names().map(|(name, _)| name.to_vec()).collect())
         .unwrap_or_default();
-    for entry in inside {
-        let _ = remove(w, folder, &entry, false);
+    let now = w.files.born;
+    for name in inside {
+        let _ = unname(w, folder, &name, now);
     }
-    let _ = remove(w, proc, &name, true);
+    let _ = unname(w, proc, &number(pid as u64), now);
+}
+
+/// Takes the name `name` out of the folder `dir`, whatever it is. The node
+/// lives on while it has other names or users.
+fn unname(w: &mut World, dir: Ino, name: &[u8], now: u64) -> Result<Ino, Errno> {
+    let ino = w.files.folder_mut(dir)?.remove(name).ok_or(ENOENT)?;
+    w.files.touch(dir, now);
+    if let Ok(node) = w.files.node_mut(ino) {
+        node.links = node.links.saturating_sub(1);
+        node.ctime = now;
+    }
+    forget_if_unused(w, ino);
+    Ok(ino)
+}
+
+/// Takes the name `name` out of the folder `dir`, as unlink does: a file or
+/// a link, not a folder. For the world kernel's own use (the hand removes old
+/// output files with it).
+pub fn unlink_name(w: &mut World, dir: Ino, name: &[u8]) -> Result<(), Errno> {
+    let ino = w.files.folder(dir)?.get(name).ok_or(ENOENT)?;
+    if matches!(w.files.node(ino)?.kind, Kind::Folder(_) | Kind::FdDir(_)) {
+        return Err(EISDIR);
+    }
+    let now = stamp(w);
+    unname(w, dir, name, now).map(|_| ())
+}
+
+/// The door has sent its list of places (`w.core.places`): `/etc/hosts` is
+/// written anew (contract, 8.6 and 8.7). Place number `i` has the address
+/// `10.77.0.i`. http.rs calls this when PLACES has come.
+///
+/// CONTRACT? 8.7 says the place gets "its name in /etc/hosts". A place has a
+/// name (`bank`) and a host (`bank.test`). Programs ask for the host, so the
+/// host stands first here, and the name follows as a second name of the line.
+pub fn places_changed(w: &mut World) {
+    let mut text = String::from("127.0.0.1 localhost\n");
+    // Only plain host names get into the file: a line break in a name would make a line of its own.
+    let plain = |s: &[u8]| {
+        !s.is_empty()
+            && s.iter()
+                .all(|c| c.is_ascii_alphanumeric() || b".-_".contains(c))
+    };
+    for (place, name, host) in &w.core.places {
+        let mut names: Vec<&[u8]> = Vec::new();
+        for one in [&host[..], &name[..]] {
+            if plain(one) && !names.contains(&one) {
+                names.push(one);
+            }
+        }
+        if names.is_empty() {
+            continue;
+        }
+        text.push_str(&format!("10.77.0.{place}"));
+        for one in names {
+            text.push(' ');
+            text.push_str(&String::from_utf8_lossy(one));
+        }
+        text.push('\n');
+    }
+    if make_folders(w, b"/etc")
+        .and_then(|_| write_whole(w, b"/etc/hosts", text.as_bytes()))
+        .is_err()
+    {
+        crate::log!("files: /etc/hosts could not be written");
+    }
 }
 
 /// The text of a file of /proc, as it is now.
 fn text_of(w: &mut World, source: Source) -> Vec<u8> {
-    use alloc::format;
-    let proc_text =
-        |w: &World, pid: Pid, f: &dyn Fn(&crate::proc::Proc) -> alloc::string::String| {
-            w.procs.get(pid).map(f).unwrap_or_default().into_bytes()
-        };
     let name_of = |p: &crate::proc::Proc| {
-        alloc::string::String::from_utf8_lossy(p.exe.rsplit(|&c| c == b'/').next().unwrap_or(b""))
-            .into_owned()
+        String::from_utf8_lossy(p.exe.rsplit(|&c| c == b'/').next().unwrap_or(b"")).into_owned()
+    };
+    // What a process is doing, as one letter: Z = ended, R = can run, S = waits.
+    let state_of = |w: &World, p: &crate::proc::Proc| {
+        if p.ended.is_some() {
+            'Z'
+        } else if p.threads.iter().any(|&t| {
+            w.core
+                .thread(t)
+                .is_some_and(|thread| thread.state == crate::core::State::Ready)
+        }) {
+            'R'
+        } else {
+            'S'
+        }
+    };
+    // (bytes promised, pages touched) of the memory of a process.
+    let memory_of = |w: &mut World, pid: Pid| -> (u64, u64) {
+        let Some(space) = w
+            .procs
+            .get(pid)
+            .filter(|p| p.ended.is_none())
+            .map(|p| p.space)
+        else {
+            return (0, 0);
+        };
+        mem::with(w, space, |m, _| {
+            (
+                m.areas().map(|(start, area)| area.end - start).sum(),
+                m.resident(),
+            )
+        })
+        .unwrap_or((0, 0))
     };
     match source {
         Source::MemInfo => {
@@ -708,7 +1485,11 @@ fn text_of(w: &mut World, source: Source) -> Vec<u8> {
                 w.mem.pages.total() as u64 * 4,
                 w.mem.pages.free() as u64 * 4,
             );
-            format!("MemTotal:       {total:8} kB\nMemFree:        {free:8} kB\nMemAvailable:   {free:8} kB\n").into_bytes()
+            format!(
+                "MemTotal:       {total:8} kB\nMemFree:        {free:8} kB\nMemAvailable:   {free:8} kB\n\
+                 Buffers:               0 kB\nCached:                0 kB\nSwapTotal:             0 kB\nSwapFree:              0 kB\n"
+            )
+            .into_bytes()
         }
         Source::Version => format!(
             "Linux version {}.6.0-pilot (pilot@world) #1 Pilot OS\n",
@@ -717,49 +1498,98 @@ fn text_of(w: &mut World, source: Source) -> Vec<u8> {
         .into_bytes(),
         Source::Uptime => {
             let now = crate::core::now(w);
-            format!(
-                "{}.{:02} 0.00\n",
+            let shown = format!(
+                "{}.{:02}",
                 now / 1_000_000_000,
                 now % 1_000_000_000 / 10_000_000
+            );
+            format!("{shown} {shown}\n").into_bytes()
+        }
+        Source::Filesystems => b"nodev\tpilot\nnodev\tproc\n".to_vec(),
+        Source::Mounts => b"pilot / pilot rw 0 0\nproc /proc proc rw 0 0\n".to_vec(),
+        Source::CpuInfo => {
+            b"processor\t: 0\nvendor_id\t: PilotOS\nmodel name\t: a world of Pilot OS\ncpu MHz\t\t: 1000.000\ncpu cores\t: 1\n\n".to_vec()
+        }
+        Source::Overcommit => b"1\n".to_vec(),
+        Source::Refused => crate::calls::refused_text(w).into_bytes(),
+        Source::Missing => {
+            let mut text = Vec::new();
+            for (path, count) in &w.files.missing {
+                for &c in path {
+                    // A byte that is not plain text is written as \x and two hex digits, so a line stays a line.
+                    if (0x21..0x7F).contains(&c) && c != b'\\' {
+                        text.push(c);
+                    } else {
+                        text.extend_from_slice(format!("\\x{c:02x}").as_bytes());
+                    }
+                }
+                text.extend_from_slice(format!(" {count}\n").as_bytes());
+            }
+            if w.files.missing_more {
+                text.extend_from_slice(b"more\n");
+            }
+            text
+        }
+        Source::Status(pid) => {
+            let (size, resident) = memory_of(w, pid);
+            let Some(p) = w.procs.get(pid) else {
+                return Vec::new();
+            };
+            let state = match state_of(w, p) {
+                'Z' => "Z (zombie)",
+                'R' => "R (running)",
+                _ => "S (sleeping)",
+            };
+            let (mut ignored, mut caught) = (0u64, 0u64);
+            for (signal, action) in p.actions.iter().enumerate().skip(1) {
+                match action.handler {
+                    SIG_DFL => {}
+                    SIG_IGN => ignored |= 1 << (signal - 1),
+                    _ => caught |= 1 << (signal - 1),
+                }
+            }
+            let first = p.threads.first().and_then(|&t| w.core.thread(t));
+            let (blocked, pending) = first.map_or((0, 0), |t| (t.mask, t.pending));
+            format!(
+                "Name:\t{}\nUmask:\t{:04o}\nState:\t{state}\nTgid:\t{}\nNgid:\t0\nPid:\t{}\nPPid:\t{}\nTracerPid:\t0\n\
+                 Uid:\t0\t0\t0\t0\nGid:\t0\t0\t0\t0\nFDSize:\t{}\nGroups:\t0 \n\
+                 VmSize:\t{:8} kB\nVmRSS:\t{:8} kB\nThreads:\t{}\n\
+                 SigPnd:\t{pending:016x}\nShdPnd:\t{:016x}\nSigBlk:\t{blocked:016x}\nSigIgn:\t{ignored:016x}\nSigCgt:\t{caught:016x}\n",
+                name_of(p),
+                p.fs.umask,
+                p.pid,
+                p.pid,
+                p.parent,
+                p.fds.list().len().next_multiple_of(64).max(64),
+                size / 1024,
+                resident * 4,
+                p.threads.len().max(1),
+                p.pending,
             )
             .into_bytes()
         }
-        Source::Filesystems => b"nodev\tpilot\n".to_vec(),
-        Source::Mounts => b"pilot / pilot rw 0 0\n".to_vec(),
-        Source::CpuInfo => b"processor\t: 0\nmodel name\t: a world of Pilot OS\n\n".to_vec(),
-        Source::Refused => crate::calls::refused_text(w).into_bytes(),
-        Source::Status(pid) => {
-            let space = w.procs.get(pid).map(|p| p.space);
-            let resident = space
-                .and_then(|space| crate::mem::with(w, space, |m, _| m.resident()).ok())
-                .unwrap_or(0)
-                * 4;
-            proc_text(w, pid, &|p| {
-                let state = if p.ended.is_some() {
-                    "Z (zombie)"
-                } else {
-                    "R (running)"
-                };
-                format!(
-                    "Name:\t{}\nState:\t{state}\nTgid:\t{}\nPid:\t{}\nPPid:\t{}\nUid:\t0\t0\t0\t0\nGid:\t0\t0\t0\t0\nVmRSS:\t{resident:8} kB\nThreads:\t{}\n",
-                    name_of(p),
-                    p.pid,
-                    p.pid,
-                    p.parent,
-                    p.threads.len().max(1)
-                )
-            })
-        }
-        Source::Stat(pid) => proc_text(w, pid, &|p| {
-            let state = if p.ended.is_some() { 'Z' } else { 'R' };
-            // pid (name) state ppid, then 48 more numbers that are all 0 here.
-            let mut line = format!("{} ({}) {state} {}", p.pid, name_of(p), p.parent);
-            for _ in 0..48 {
-                line.push_str(" 0");
+        Source::Stat(pid) => {
+            let (size, resident) = memory_of(w, pid);
+            let Some(p) = w.procs.get(pid) else {
+                return Vec::new();
+            };
+            // The 52 fields of Linux. What a world does not know is 0.
+            let mut fields = [0u64; 52];
+            fields[3] = p.parent as u64; // ppid
+            fields[4] = p.pid as u64; // process group
+            fields[5] = p.pid as u64; // session
+            fields[17] = 20; // priority
+            fields[19] = p.threads.len().max(1) as u64;
+            fields[22] = size;
+            fields[23] = resident;
+            fields[24] = u64::MAX; // no limit on the memory in use
+            let mut line = format!("{} ({}) {}", p.pid, name_of(p), state_of(w, p));
+            for field in &fields[3..] {
+                line.push_str(&format!(" {field}"));
             }
             line.push('\n');
-            line
-        }),
+            line.into_bytes()
+        }
         Source::Cmdline(pid) => w
             .procs
             .get(pid)
@@ -771,12 +1601,19 @@ fn text_of(w: &mut World, source: Source) -> Vec<u8> {
             })
             .unwrap_or_default(),
         Source::Maps(pid) => {
-            let Some(space) = w.procs.get(pid).map(|p| p.space) else {
+            let Some(space) = w.procs.get(pid).filter(|p| p.ended.is_none()).map(|p| p.space) else {
                 return Vec::new();
             };
-            let areas: Vec<(u64, crate::mem::Area)> =
-                crate::mem::with(w, space, |m, _| m.areas().collect()).unwrap_or_default();
-            let mut text = alloc::string::String::new();
+            let Ok((areas, heap)) = mem::with(w, space, |m, _| {
+                let heap = m.brk_start.div_ceil(PAGE) * PAGE;
+                (
+                    m.areas().collect::<Vec<(u64, mem::Area)>>(),
+                    (m.brk > m.brk_start).then_some(heap),
+                )
+            }) else {
+                return Vec::new();
+            };
+            let mut text = String::new();
             for (start, area) in areas {
                 let right =
                     |bit: u32, letter: char| if area.prot & bit != 0 { letter } else { '-' };
@@ -785,96 +1622,39 @@ fn text_of(w: &mut World, source: Source) -> Vec<u8> {
                 } else {
                     'p'
                 };
-                let (offset, path) = match area.file {
-                    Some((open, offset)) => (
-                        offset,
-                        ino_of(w, open)
-                            .map(|ino| w.files.path_of(ino))
-                            .unwrap_or_default(),
-                    ),
-                    None => (0, Vec::new()),
+                let (offset, ino, name) = match area.file {
+                    Some((open, offset)) => {
+                        let ino = ino_of(w, open).unwrap_or(0);
+                        (offset, ino, name_of_open(w, open))
+                    }
+                    None if Some(start) == heap => (0, 0, b"[heap]".to_vec()),
+                    None if start < mem::STACK_TOP && mem::STACK_TOP <= area.end => {
+                        (0, 0, b"[stack]".to_vec())
+                    }
+                    None => (0, 0, Vec::new()),
                 };
-                text.push_str(&format!(
-                    "{start:08x}-{:08x} {}{}{}{shared} {offset:08x} 00:00 0 {}\n",
+                let dev = if ino == 0 { 0 } else { DEV_TREE };
+                let mut line = format!(
+                    "{start:08x}-{:08x} {}{}{}{shared} {offset:08x} {:02x}:{:02x} {ino} ",
                     area.end,
                     right(PROT_READ, 'r'),
                     right(PROT_WRITE, 'w'),
                     right(PROT_EXEC, 'x'),
-                    alloc::string::String::from_utf8_lossy(&path)
-                ));
+                    dev >> 8,
+                    dev & 0xFF,
+                );
+                if !name.is_empty() {
+                    // Linux puts the name at column 73.
+                    while line.len() < 73 {
+                        line.push(' ');
+                    }
+                    line.push_str(&String::from_utf8_lossy(&name));
+                }
+                line.push('\n');
+                text.push_str(&line);
             }
             text.into_bytes()
         }
-    }
-}
-
-/// An open file of /proc: the text as it was when it was opened.
-struct TextOpen {
-    ino: Ino,
-    text: Vec<u8>,
-    pos: u64,
-}
-
-impl Open for TextOpen {
-    fn read(&mut self, _w: &mut World, at: Option<u64>, to: &mut [u8]) -> Io {
-        let from = (at.unwrap_or(self.pos) as usize).min(self.text.len());
-        let n = (self.text.len() - from).min(to.len());
-        to[..n].copy_from_slice(&self.text[from..from + n]);
-        if at.is_none() {
-            self.pos = (from + n) as u64;
-        }
-        Io::Done(n)
-    }
-
-    fn write(&mut self, _w: &mut World, _at: Option<u64>, _from: &[u8]) -> Io {
-        Io::Fail(EACCES)
-    }
-
-    fn ready(&self, _w: &World) -> u32 {
-        POLLIN
-    }
-
-    fn page(&mut self, _w: &mut World, _n: u64) -> Result<u32, Errno> {
-        Err(ENODEV)
-    }
-
-    fn ioctl(
-        &mut self,
-        _w: &mut World,
-        _what: u32,
-        _arg: u64,
-        _m: &mut Memory,
-    ) -> Result<i64, Errno> {
-        Err(ENOTTY)
-    }
-
-    fn stat(&self, w: &World) -> Result<Stat, Errno> {
-        w.files.stat(self.ino)
-    }
-
-    fn seek(&mut self, _w: &mut World, offset: i64, whence: u32) -> Result<u64, Errno> {
-        let base = match whence {
-            SEEK_SET => 0,
-            SEEK_CUR => self.pos as i64,
-            SEEK_END => self.text.len() as i64,
-            _ => return Err(EINVAL),
-        };
-        self.pos = base
-            .checked_add(offset)
-            .filter(|&to| to >= 0)
-            .ok_or(EINVAL)? as u64;
-        Ok(self.pos)
-    }
-
-    fn ino(&self) -> Option<Ino> {
-        Some(self.ino)
-    }
-
-    fn close(&mut self, w: &mut World) {
-        if let Ok(node) = w.files.node_mut(self.ino) {
-            node.opened = node.opened.saturating_sub(1);
-        }
-        forget_if_unused(w, self.ino);
     }
 }
 
@@ -886,6 +1666,10 @@ impl Open for TextOpen {
 /// http.rs have such things. The first five functions are those of the
 /// contract. The others have a body here, so a new kind of open file needs
 /// only what is special about it. New functions must come with a body too.
+///
+/// Who may read and who may write is not the object's business: `files::read`
+/// and `files::write` look at the way the file was opened (O_RDONLY,
+/// O_WRONLY, O_PATH) before they call it. O_APPEND is theirs too.
 pub trait Open {
     /// Reads. `at` = None reads at its own position, which then moves.
     fn read(&mut self, w: &mut World, at: Option<u64>, to: &mut [u8]) -> Io;
@@ -897,40 +1681,77 @@ pub trait Open {
     fn ioctl(&mut self, w: &mut World, what: u32, arg: u64, m: &mut Memory) -> Result<i64, Errno>;
 
     /// What fstat tells.
-    fn stat(&self, _w: &World) -> Result<Stat, Errno> {
-        Ok(Stat {
-            mode: S_IFCHR | 0o600,
-            blksize: PAGE as i64,
-            ..Stat::default()
-        })
+    fn stat(&self, w: &World) -> Result<Stat, Errno> {
+        w.files.stat(self.ino().unwrap_or(ANON))
     }
     /// lseek. `Err(ESPIPE)` for what has no position.
     fn seek(&mut self, _w: &mut World, _offset: i64, _whence: u32) -> Result<u64, Errno> {
         Err(ESPIPE)
     }
-    /// The file of the tree behind it, if it is one.
+    /// The node of the tree behind it, if it has one.
     fn ino(&self) -> Option<Ino> {
         None
     }
     /// The last holder let go.
     fn close(&mut self, _w: &mut World) {}
+
+    /// True if it can be read and written at a place of the caller's choice (pread64, pwrite64).
+    fn any_place(&self) -> bool {
+        false
+    }
+    /// True if poll and epoll can wait for it. A file or a folder is always
+    /// ready, and epoll refuses it (EPERM), as on Linux.
+    fn waits(&self) -> bool {
+        true
+    }
+    /// A count that moves whenever something new has come that `ready` may
+    /// show: more bytes, more room, the other side gone. Edge-triggered epoll
+    /// tells an event once for each move. A kind that leaves this at 0 is
+    /// told once each time its `ready` bits change.
+    fn pulse(&self, _w: &World) -> u64 {
+        0
+    }
+    /// What `readlink /proc/PID/fd/N` shows for a thing that has no path.
+    fn label(&self, _w: &World) -> Vec<u8> {
+        b"anon_inode:[file]".to_vec()
+    }
+    /// fcntl codes that only this kind knows (the size of a pipe).
+    fn control(&mut self, _w: &mut World, _what: u32, _arg: u64) -> Result<i64, Errno> {
+        Err(EINVAL)
+    }
+    /// The epoll set, if this is one.
+    fn epoll(&mut self) -> Option<&mut crate::pipes::Epoll> {
+        None
+    }
+}
+
+impl Files {
+    fn seat(&self, id: OpenId) -> Option<&Seat> {
+        self.opens.get(id as usize).filter(|s| s.holders > 0)
+    }
+
+    fn seat_mut(&mut self, id: OpenId) -> Option<&mut Seat> {
+        self.opens.get_mut(id as usize).filter(|s| s.holders > 0)
+    }
 }
 
 /// Puts a new open file into the table. It has one holder: the caller.
 /// `flags` are its O_ flags (how it was opened, O_APPEND, O_NONBLOCK).
 pub fn install(w: &mut World, open: Box<dyn Open>, flags: u32) -> OpenId {
-    let seat = Seat {
-        open: Some(open),
-        holders: 1,
-        flags,
-    };
-    match w.files.opens.iter().position(|s| s.holders == 0) {
+    match w.files.free_seats.pop() {
         Some(free) => {
-            w.files.opens[free] = seat;
-            free as OpenId
+            let seat = &mut w.files.opens[free as usize];
+            (seat.open, seat.holders, seat.flags) = (Some(open), 1, flags);
+            seat.turn = seat.turn.wrapping_add(1);
+            free
         }
         None => {
-            w.files.opens.push(seat);
+            w.files.opens.push(Seat {
+                open: Some(open),
+                holders: 1,
+                flags,
+                turn: 0,
+            });
             (w.files.opens.len() - 1) as OpenId
         }
     }
@@ -938,27 +1759,27 @@ pub fn install(w: &mut World, open: Box<dyn Open>, flags: u32) -> OpenId {
 
 /// One more holder of an open file: a file number, or a memory area.
 pub fn hold(w: &mut World, id: OpenId) {
-    if let Some(seat) = w.files.opens.get_mut(id as usize) {
+    if let Some(seat) = w.files.seat_mut(id) {
         seat.holders += 1;
     }
 }
 
 /// One holder less. The last one closes it.
 pub fn release(w: &mut World, id: OpenId) {
-    let Some(seat) = w.files.opens.get_mut(id as usize) else {
+    let Some(seat) = w.files.seat_mut(id) else {
         return;
     };
     if seat.holders > 1 {
         seat.holders -= 1;
         return;
     }
-    if seat.holders == 1 {
-        if let Some(mut open) = seat.open.take() {
-            open.close(w);
-        }
-        w.files.opens[id as usize].holders = 0;
-        crate::core::changed(w);
+    // The last holder. The seat stays taken until the object has closed.
+    if let Some(mut open) = seat.open.take() {
+        open.close(w);
     }
+    w.files.opens[id as usize].holders = 0;
+    w.files.free_seats.push(id);
+    crate::core::changed(w);
 }
 
 /// Runs `f` with an open file. While `f` runs, the object is not in the
@@ -970,9 +1791,7 @@ pub fn with_open<R>(
 ) -> Result<R, Errno> {
     let mut open = w
         .files
-        .opens
-        .get_mut(id as usize)
-        .filter(|s| s.holders > 0)
+        .seat_mut(id)
         .and_then(|s| s.open.take())
         .ok_or(EBADF)?;
     let result = f(open.as_mut(), w);
@@ -980,26 +1799,63 @@ pub fn with_open<R>(
     Ok(result)
 }
 
+/// Reads from an open file. EBADF if it was not opened for reading.
 pub fn read(w: &mut World, id: OpenId, at: Option<u64>, to: &mut [u8]) -> Io {
+    let flags = flags(w, id);
+    if flags & O_PATH != 0 || flags & O_ACCMODE == O_WRONLY {
+        return Io::Fail(EBADF);
+    }
     with_open(w, id, |open, w| open.read(w, at, to)).unwrap_or(Io::Fail(EBADF))
 }
 
+/// Writes to an open file. EBADF if it was not opened for writing. With
+/// O_APPEND every write goes to the end, wherever the position is, and
+/// whatever place the caller names (as on Linux).
 pub fn write(w: &mut World, id: OpenId, at: Option<u64>, from: &[u8]) -> Io {
-    with_open(w, id, |open, w| open.write(w, at, from)).unwrap_or(Io::Fail(EBADF))
+    let flags = flags(w, id);
+    if flags & O_PATH != 0 || flags & O_ACCMODE == O_RDONLY {
+        return Io::Fail(EBADF);
+    }
+    with_open(w, id, |open, w| {
+        if flags & O_APPEND == 0 {
+            return open.write(w, at, from);
+        }
+        match at {
+            None => {
+                let _ = open.seek(w, 0, SEEK_END);
+                open.write(w, None, from)
+            }
+            Some(_) => {
+                let end = open.stat(w).map_or(0, |s| s.size as u64);
+                open.write(w, Some(end), from)
+            }
+        }
+    })
+    .unwrap_or(Io::Fail(EBADF))
 }
 
 /// The epoll bits of an open file that are true now. POLLNVAL if it does not exist.
 pub fn ready(w: &World, id: OpenId) -> u32 {
-    match w
-        .files
-        .opens
-        .get(id as usize)
-        .filter(|s| s.holders > 0)
-        .and_then(|s| s.open.as_ref())
-    {
+    match w.files.seat(id).and_then(|s| s.open.as_ref()) {
         Some(open) => open.ready(w),
         None => POLLNVAL,
     }
+}
+
+/// See `Open::pulse`.
+pub fn pulse(w: &World, id: OpenId) -> u64 {
+    w.files
+        .seat(id)
+        .and_then(|s| s.open.as_ref())
+        .map_or(0, |open| open.pulse(w))
+}
+
+/// See `Open::waits`.
+pub fn waits(w: &World, id: OpenId) -> bool {
+    w.files
+        .seat(id)
+        .and_then(|s| s.open.as_ref())
+        .is_some_and(|open| open.waits())
 }
 
 /// The world page with bytes `n * 4096` onward of an open file, for mmap.
@@ -1009,15 +1865,26 @@ pub fn page(w: &mut World, id: OpenId, n: u64) -> Result<u32, Errno> {
 
 /// The O_ flags of an open file.
 pub fn flags(w: &World, id: OpenId) -> u32 {
-    w.files.opens.get(id as usize).map_or(0, |s| s.flags)
+    w.files.seat(id).map_or(0, |s| s.flags)
 }
 
-/// The file of the tree behind an open file.
+/// Changes O_ flags of an open file: those in `mask` become those in `to`.
+pub fn set_flags(w: &mut World, id: OpenId, mask: u32, to: u32) {
+    if let Some(seat) = w.files.seat_mut(id) {
+        seat.flags = seat.flags & !mask | to & mask;
+    }
+}
+
+/// A number that tells this open file from every other that ever had the
+/// same `OpenId`. For whoever keeps an id without holding it.
+pub fn turn_of(w: &World, id: OpenId) -> Option<u32> {
+    w.files.seat(id).map(|s| s.turn)
+}
+
+/// The node of the tree behind an open file.
 pub fn ino_of(w: &World, id: OpenId) -> Option<Ino> {
     w.files
-        .opens
-        .get(id as usize)
-        .filter(|s| s.holders > 0)
+        .seat(id)
         .and_then(|s| s.open.as_ref())
         .and_then(|o| o.ino())
 }
@@ -1027,18 +1894,54 @@ pub fn open_count(w: &World) -> usize {
     w.files.opens.iter().filter(|s| s.holders > 0).count()
 }
 
-/// An open file or folder of the tree.
+/// What `readlink /proc/PID/fd/N` shows: the path of the file, with
+/// ` (deleted)` if it has no name any more; or a label like `pipe:[7]`.
+fn name_of_open(w: &World, id: OpenId) -> Vec<u8> {
+    let Some(open) = w.files.seat(id).and_then(|s| s.open.as_ref()) else {
+        return Vec::new();
+    };
+    match open
+        .ino()
+        .and_then(|ino| w.files.node(ino).ok().map(|n| (ino, n)))
+    {
+        Some((ino, node)) if !matches!(node.kind, Kind::Pipe(_) | Kind::Anon) => {
+            let mut path = w.files.path_of(ino);
+            if node.links == 0 {
+                path.extend_from_slice(b" (deleted)");
+            }
+            path
+        }
+        _ => open.label(w),
+    }
+}
+
+/// Moves a position as lseek does. `end` is what SEEK_END counts from.
+fn seek_to(pos: u64, end: u64, offset: i64, whence: u32) -> Result<u64, Errno> {
+    let base = match whence {
+        SEEK_SET => 0,
+        SEEK_CUR => pos as i64,
+        SEEK_END => end as i64,
+        _ => return Err(EINVAL),
+    };
+    base.checked_add(offset)
+        .filter(|&to| to >= 0)
+        .map(|to| to as u64)
+        .ok_or(EINVAL)
+}
+
+/// What every open file of /dev and /proc answers to ioctl: "not a terminal" (8.5).
+fn no_terminal() -> Result<i64, Errno> {
+    Err(ENOTTY)
+}
+
+/// An open file of the tree.
 struct FileOpen {
     ino: Ino,
     pos: u64,
-    flags: u32,
 }
 
 impl Open for FileOpen {
     fn read(&mut self, w: &mut World, at: Option<u64>, to: &mut [u8]) -> Io {
-        if self.flags & O_ACCMODE == O_WRONLY {
-            return Io::Fail(EBADF);
-        }
         match read_node(w, self.ino, at.unwrap_or(self.pos), to) {
             Ok(n) => {
                 if at.is_none() {
@@ -1046,24 +1949,12 @@ impl Open for FileOpen {
                 }
                 Io::Done(n)
             }
-            Err(_) => Io::Fail(EISDIR),
+            Err(e) => Io::Fail(e),
         }
     }
 
     fn write(&mut self, w: &mut World, at: Option<u64>, from: &[u8]) -> Io {
-        if self.flags & O_ACCMODE == O_RDONLY {
-            return Io::Fail(EBADF);
-        }
-        let size = match w.files.node(self.ino).map(|n| &n.kind) {
-            Ok(Kind::File { size, .. }) => *size,
-            _ => return Io::Fail(EBADF),
-        };
-        // O_APPEND: every write goes to the end, wherever the position is.
-        let pos = if self.flags & O_APPEND != 0 {
-            size
-        } else {
-            at.unwrap_or(self.pos)
-        };
+        let pos = at.unwrap_or(self.pos);
         match write_node(w, self.ino, pos, from) {
             Ok(n) => {
                 if at.is_none() {
@@ -1083,10 +1974,76 @@ impl Open for FileOpen {
         let Kind::File { size, .. } = &w.files.node(self.ino)?.kind else {
             return Err(ENODEV);
         };
-        if n * PAGE >= *size {
+        if n.checked_mul(PAGE).is_none_or(|at| at >= *size) {
             return Err(ENXIO); // behind the end of the file
         }
         page_of_node(w, self.ino, n)
+    }
+
+    fn ioctl(&mut self, w: &mut World, what: u32, arg: u64, m: &mut Memory) -> Result<i64, Errno> {
+        match what {
+            FIONREAD => {
+                let size = w.files.stat(self.ino)?.size as u64;
+                let left = size.saturating_sub(self.pos).min(i32::MAX as u64) as i32;
+                m.put(w, arg, &left.to_le_bytes())?;
+                Ok(0)
+            }
+            _ => no_terminal(), // TCGETS, TIOCGWINSZ, TIOCGPGRP: "not a terminal" (8.5)
+        }
+    }
+
+    fn seek(&mut self, w: &mut World, offset: i64, whence: u32) -> Result<u64, Errno> {
+        let size = w.files.stat(self.ino)?.size as u64;
+        self.pos = match whence {
+            // Where data is, and where the next hole is. A file here is told as
+            // one piece of data with a hole at its end, which Linux allows.
+            SEEK_DATA | SEEK_HOLE if offset < 0 || offset as u64 >= size => return Err(ENXIO),
+            SEEK_DATA => offset as u64,
+            SEEK_HOLE => size,
+            _ => seek_to(self.pos, size, offset, whence)?,
+        };
+        Ok(self.pos)
+    }
+
+    fn ino(&self) -> Option<Ino> {
+        Some(self.ino)
+    }
+
+    fn close(&mut self, w: &mut World) {
+        let_go(w, self.ino);
+    }
+
+    fn any_place(&self) -> bool {
+        true
+    }
+
+    fn waits(&self) -> bool {
+        false
+    }
+}
+
+/// An open folder, or an open `/proc/PID/fd`. Its position is the place
+/// where getdents64 goes on (see `Dir`): 0 is `.`, 1 is `..`, then the names.
+struct DirOpen {
+    ino: Ino,
+    pos: u64,
+}
+
+impl Open for DirOpen {
+    fn read(&mut self, _w: &mut World, _at: Option<u64>, _to: &mut [u8]) -> Io {
+        Io::Fail(EISDIR)
+    }
+
+    fn write(&mut self, _w: &mut World, _at: Option<u64>, _from: &[u8]) -> Io {
+        Io::Fail(EBADF)
+    }
+
+    fn ready(&self, _w: &World) -> u32 {
+        POLLIN | POLLOUT
+    }
+
+    fn page(&mut self, _w: &mut World, _n: u64) -> Result<u32, Errno> {
+        Err(ENODEV)
     }
 
     fn ioctl(
@@ -1096,29 +2053,14 @@ impl Open for FileOpen {
         _arg: u64,
         _m: &mut Memory,
     ) -> Result<i64, Errno> {
-        Err(ENOTTY) // TCGETS, TIOCGWINSZ, TIOCGPGRP: "not a terminal" (8.5)
+        no_terminal()
     }
 
-    fn stat(&self, w: &World) -> Result<Stat, Errno> {
-        w.files.stat(self.ino)
-    }
-
-    fn seek(&mut self, w: &mut World, offset: i64, whence: u32) -> Result<u64, Errno> {
-        let size = match &w.files.node(self.ino)?.kind {
-            Kind::File { size, .. } => *size as i64,
-            _ => 0,
-        };
-        let base = match whence {
-            SEEK_SET => 0,
-            SEEK_CUR => self.pos as i64,
-            SEEK_END => size,
-            _ => return Err(EINVAL),
-        };
-        let to = base
-            .checked_add(offset)
-            .filter(|&to| to >= 0)
-            .ok_or(EINVAL)?;
-        self.pos = to as u64;
+    fn seek(&mut self, _w: &mut World, offset: i64, whence: u32) -> Result<u64, Errno> {
+        if whence == SEEK_END {
+            return Err(EINVAL);
+        }
+        self.pos = seek_to(self.pos, 0, offset, whence)?;
         Ok(self.pos)
     }
 
@@ -1127,10 +2069,11 @@ impl Open for FileOpen {
     }
 
     fn close(&mut self, w: &mut World) {
-        if let Ok(node) = w.files.node_mut(self.ino) {
-            node.opened = node.opened.saturating_sub(1);
-        }
-        forget_if_unused(w, self.ino);
+        let_go(w, self.ino);
+    }
+
+    fn waits(&self) -> bool {
+        false
     }
 }
 
@@ -1150,14 +2093,20 @@ impl Open for DevOpen {
                 Io::Done(to.len())
             }
             Dev::Random | Dev::Urandom => {
-                w.k.random(to);
+                // Straight from the kernel, each time: the world kernel keeps no
+                // random state of its own (8.5). One RANDOM call gives a page at most.
+                for part in to.chunks_mut(PAGE as usize) {
+                    crate::core::random(w, part);
+                }
                 Io::Done(to.len())
             }
             Dev::Tty => Io::Fail(ENXIO),
             Dev::World => {
                 // Any byte of the world by its offset, the running world kernel included (8.3).
                 let pos = at.unwrap_or(self.pos);
-                let n = ((w.pages as u64 * PAGE).saturating_sub(pos) as usize).min(to.len());
+                let n = (w.pages as u64 * PAGE)
+                    .saturating_sub(pos)
+                    .min(to.len() as u64) as usize;
                 // SAFETY: `pos + n` lies inside world memory.
                 unsafe {
                     core::ptr::copy_nonoverlapping(w.base.add(pos as usize), to.as_mut_ptr(), n)
@@ -1177,7 +2126,9 @@ impl Open for DevOpen {
             Dev::Tty => Io::Fail(ENXIO),
             Dev::World => {
                 let pos = at.unwrap_or(self.pos);
-                let n = ((w.pages as u64 * PAGE).saturating_sub(pos) as usize).min(from.len());
+                let n = (w.pages as u64 * PAGE)
+                    .saturating_sub(pos)
+                    .min(from.len() as u64) as usize;
                 if n == 0 && !from.is_empty() {
                     return Io::Fail(ENOSPC);
                 }
@@ -1212,25 +2163,85 @@ impl Open for DevOpen {
         _arg: u64,
         _m: &mut Memory,
     ) -> Result<i64, Errno> {
-        Err(ENOTTY)
-    }
-
-    fn stat(&self, w: &World) -> Result<Stat, Errno> {
-        w.files.stat(self.ino)
+        no_terminal()
     }
 
     fn seek(&mut self, w: &mut World, offset: i64, whence: u32) -> Result<u64, Errno> {
-        let base = match whence {
-            SEEK_SET => 0,
-            SEEK_CUR => self.pos as i64,
-            SEEK_END if self.dev == Dev::World => (w.pages as u64 * PAGE) as i64,
-            SEEK_END => 0,
-            _ => return Err(EINVAL),
+        let end = if self.dev == Dev::World {
+            w.pages as u64 * PAGE
+        } else {
+            0
         };
-        self.pos = base
-            .checked_add(offset)
-            .filter(|&to| to >= 0)
-            .ok_or(EINVAL)? as u64;
+        self.pos = seek_to(self.pos, end, offset, whence)?;
+        // The other devices have no place; Linux answers 0 for them.
+        Ok(if self.dev == Dev::World { self.pos } else { 0 })
+    }
+
+    fn ino(&self) -> Option<Ino> {
+        Some(self.ino)
+    }
+
+    fn close(&mut self, w: &mut World) {
+        let_go(w, self.ino);
+    }
+
+    fn any_place(&self) -> bool {
+        true
+    }
+
+    fn waits(&self) -> bool {
+        false
+    }
+}
+
+/// An open file of /proc: the text as it was when it was opened.
+struct TextOpen {
+    ino: Ino,
+    source: Source,
+    text: Vec<u8>,
+    pos: u64,
+}
+
+impl Open for TextOpen {
+    fn read(&mut self, _w: &mut World, at: Option<u64>, to: &mut [u8]) -> Io {
+        let from = at.unwrap_or(self.pos).min(self.text.len() as u64) as usize;
+        let n = (self.text.len() - from).min(to.len());
+        to[..n].copy_from_slice(&self.text[from..from + n]);
+        if at.is_none() {
+            self.pos = (from + n) as u64;
+        }
+        Io::Done(n)
+    }
+
+    fn write(&mut self, _w: &mut World, _at: Option<u64>, from: &[u8]) -> Io {
+        match self.source {
+            // Linux lets root write here. A world promises memory freely
+            // whatever is written (8.5), so the bytes are taken and dropped.
+            Source::Overcommit => Io::Done(from.len()),
+            _ => Io::Fail(EIO),
+        }
+    }
+
+    fn ready(&self, _w: &World) -> u32 {
+        POLLIN | POLLOUT
+    }
+
+    fn page(&mut self, _w: &mut World, _n: u64) -> Result<u32, Errno> {
+        Err(ENODEV)
+    }
+
+    fn ioctl(
+        &mut self,
+        _w: &mut World,
+        _what: u32,
+        _arg: u64,
+        _m: &mut Memory,
+    ) -> Result<i64, Errno> {
+        no_terminal()
+    }
+
+    fn seek(&mut self, _w: &mut World, offset: i64, whence: u32) -> Result<u64, Errno> {
+        self.pos = seek_to(self.pos, self.text.len() as u64, offset, whence)?;
         Ok(self.pos)
     }
 
@@ -1239,52 +2250,245 @@ impl Open for DevOpen {
     }
 
     fn close(&mut self, w: &mut World) {
-        if let Ok(node) = w.files.node_mut(self.ino) {
-            node.opened = node.opened.saturating_sub(1);
+        let_go(w, self.ino);
+    }
+
+    fn any_place(&self) -> bool {
+        true
+    }
+
+    fn waits(&self) -> bool {
+        false
+    }
+}
+
+/// An open `/proc/PID/mem`: the memory of a process, by address (8.3).
+struct MemOpen {
+    ino: Ino,
+    pid: Pid,
+    pos: u64,
+}
+
+impl MemOpen {
+    /// Moves bytes page by page, so that a range that is only partly there
+    /// gives its first part, as on Linux.
+    fn each_page(
+        &mut self,
+        w: &mut World,
+        at: Option<u64>,
+        len: usize,
+        mut one: impl FnMut(&mut Memory, &mut World, u64, usize, usize) -> Result<(), Errno>,
+    ) -> Io {
+        let Some(space) = w
+            .procs
+            .get(self.pid)
+            .filter(|p| p.ended.is_none())
+            .map(|p| p.space)
+        else {
+            return Io::Done(0); // the process has ended
+        };
+        let start = at.unwrap_or(self.pos);
+        let moved = mem::with(w, space, |m, w| {
+            let mut done = 0;
+            while done < len {
+                let Some(addr) = start.checked_add(done as u64) else {
+                    break;
+                };
+                let n = ((PAGE - addr % PAGE) as usize).min(len - done);
+                if one(m, w, addr, done, n).is_err() {
+                    break;
+                }
+                done += n;
+            }
+            done
+        });
+        match moved {
+            Ok(0) if len > 0 => Io::Fail(EIO),
+            Ok(done) => {
+                if at.is_none() {
+                    self.pos = start.wrapping_add(done as u64);
+                }
+                Io::Done(done)
+            }
+            Err(_) => Io::Fail(EIO),
         }
-        forget_if_unused(w, self.ino);
+    }
+}
+
+impl Open for MemOpen {
+    fn read(&mut self, w: &mut World, at: Option<u64>, to: &mut [u8]) -> Io {
+        let len = to.len();
+        self.each_page(w, at, len, |m, w, addr, done, n| {
+            m.get(w, addr, &mut to[done..done + n])
+        })
+    }
+
+    fn write(&mut self, w: &mut World, at: Option<u64>, from: &[u8]) -> Io {
+        // Root writes also where the program itself may only read (8.3).
+        self.each_page(w, at, from.len(), |m, w, addr, done, n| {
+            m.put_as(w, addr, &from[done..done + n], true)
+        })
+    }
+
+    fn ready(&self, _w: &World) -> u32 {
+        POLLIN | POLLOUT
+    }
+
+    fn page(&mut self, _w: &mut World, _n: u64) -> Result<u32, Errno> {
+        Err(ENODEV)
+    }
+
+    fn ioctl(
+        &mut self,
+        _w: &mut World,
+        _what: u32,
+        _arg: u64,
+        _m: &mut Memory,
+    ) -> Result<i64, Errno> {
+        no_terminal()
+    }
+
+    fn seek(&mut self, _w: &mut World, offset: i64, whence: u32) -> Result<u64, Errno> {
+        // An address can be above the largest positive offset, so the sum wraps on purpose.
+        self.pos = match whence {
+            SEEK_SET => offset as u64,
+            SEEK_CUR => self.pos.wrapping_add(offset as u64),
+            _ => return Err(EINVAL),
+        };
+        Ok(self.pos)
+    }
+
+    fn ino(&self) -> Option<Ino> {
+        Some(self.ino)
+    }
+
+    fn close(&mut self, w: &mut World) {
+        let_go(w, self.ino);
+    }
+
+    fn any_place(&self) -> bool {
+        true
+    }
+
+    fn waits(&self) -> bool {
+        false
+    }
+}
+
+/// A node opened with O_PATH: it only names the node. Reading and writing
+/// are refused by `files::read` and `files::write`.
+struct PathOpen {
+    ino: Ino,
+}
+
+impl Open for PathOpen {
+    fn read(&mut self, _w: &mut World, _at: Option<u64>, _to: &mut [u8]) -> Io {
+        Io::Fail(EBADF)
+    }
+
+    fn write(&mut self, _w: &mut World, _at: Option<u64>, _from: &[u8]) -> Io {
+        Io::Fail(EBADF)
+    }
+
+    fn ready(&self, _w: &World) -> u32 {
+        POLLNVAL
+    }
+
+    fn page(&mut self, _w: &mut World, _n: u64) -> Result<u32, Errno> {
+        Err(EBADF)
+    }
+
+    fn ioctl(
+        &mut self,
+        _w: &mut World,
+        _what: u32,
+        _arg: u64,
+        _m: &mut Memory,
+    ) -> Result<i64, Errno> {
+        Err(EBADF)
+    }
+
+    fn seek(&mut self, _w: &mut World, _offset: i64, _whence: u32) -> Result<u64, Errno> {
+        Err(EBADF)
+    }
+
+    fn ino(&self) -> Option<Ino> {
+        Some(self.ino)
+    }
+
+    fn close(&mut self, w: &mut World) {
+        let_go(w, self.ino);
+    }
+
+    fn waits(&self) -> bool {
+        false
     }
 }
 
 /// Opens a node of the tree. Gives a new open file with one holder.
 pub fn open_node(w: &mut World, ino: Ino, flags: u32) -> Result<OpenId, Errno> {
-    if let Kind::Text(source) = w.files.node(ino)?.kind {
-        if flags & O_ACCMODE != O_RDONLY {
-            return Err(EACCES);
+    let node = w.files.node(ino)?;
+    if flags & O_PATH != 0 {
+        if flags & O_DIRECTORY != 0 && !matches!(node.kind, Kind::Folder(_) | Kind::FdDir(_)) {
+            return Err(ENOTDIR);
         }
-        let text = text_of(w, source);
         w.files.node_mut(ino)?.opened += 1;
-        return Ok(install(
-            w,
-            Box::new(TextOpen { ino, text, pos: 0 }),
-            O_RDONLY,
-        ));
+        let kept = flags & (O_PATH | O_DIRECTORY | O_NOFOLLOW);
+        return Ok(install(w, Box::new(PathOpen { ino }), kept));
     }
-    let node = w.files.node_mut(ino)?;
-    let open: Box<dyn Open> = match &node.kind {
-        Kind::Folder(_) if flags & O_ACCMODE != O_RDONLY => return Err(EISDIR),
-        Kind::Link(_) | Kind::SelfLink | Kind::Text(_) => return Err(ELOOP),
+    if flags & O_ACCMODE == O_ACCMODE {
+        return Err(EINVAL);
+    }
+    let wants_folder = flags & O_DIRECTORY != 0;
+    let writes = flags & O_ACCMODE != O_RDONLY;
+    // What the node is, in a form that does not borrow the tree.
+    enum What {
+        Folder,
+        File,
+        Device(Dev),
+        Text(Source),
+        Mem(Pid),
+        Pipe(usize),
+    }
+    let what = match &node.kind {
+        Kind::Folder(_) | Kind::FdDir(_) if writes || flags & (O_CREAT | O_TRUNC) != 0 => {
+            return Err(EISDIR);
+        }
+        Kind::Folder(_) | Kind::FdDir(_) => What::Folder,
+        _ if wants_folder => return Err(ENOTDIR),
+        Kind::Link(_) | Kind::SelfLink | Kind::Cwd(_) => return Err(ELOOP),
         Kind::Device(Dev::Tty) => return Err(ENXIO), // there is no terminal (8.6)
-        Kind::Device(dev) => Box::new(DevOpen {
-            dev: *dev,
-            ino,
-            pos: 0,
-        }),
-        Kind::File { .. } if flags & O_DIRECTORY != 0 => return Err(ENOTDIR),
-        Kind::Folder(_) | Kind::File { .. } => Box::new(FileOpen { ino, pos: 0, flags }),
+        Kind::Device(dev) => What::Device(*dev),
+        Kind::File { .. } => What::File,
+        Kind::Text(source) => What::Text(*source),
+        Kind::Mem(pid) => What::Mem(*pid),
+        Kind::Pipe(pipe) => What::Pipe(*pipe),
+        Kind::Anon => return Err(ENXIO),
     };
-    node.opened += 1;
-    if flags & O_TRUNC != 0
-        && flags & O_ACCMODE != O_RDONLY
-        && matches!(node.kind, Kind::File { .. })
-    {
+    let truncate = matches!(what, What::File) && flags & O_TRUNC != 0;
+    let open: Box<dyn Open> = match what {
+        What::Folder => Box::new(DirOpen { ino, pos: 0 }),
+        What::File => Box::new(FileOpen { ino, pos: 0 }),
+        What::Device(dev) => Box::new(DevOpen { dev, ino, pos: 0 }),
+        What::Text(source) => {
+            let text = text_of(w, source);
+            Box::new(TextOpen {
+                ino,
+                source,
+                text,
+                pos: 0,
+            })
+        }
+        What::Mem(pid) => Box::new(MemOpen { ino, pid, pos: 0 }),
+        What::Pipe(pipe) => crate::pipes::open_end(w, pipe, ino, flags)?,
+    };
+    w.files.node_mut(ino)?.opened += 1;
+    if truncate {
+        // Linux cuts the file also when it is opened for reading only.
         truncate_node(w, ino, 0)?;
     }
-    Ok(install(
-        w,
-        open,
-        flags & !(O_CREAT | O_EXCL | O_TRUNC | O_NOCTTY | O_CLOEXEC),
-    ))
+    let kept = flags & !(O_CREAT | O_EXCL | O_TRUNC | O_NOCTTY | O_CLOEXEC) | O_LARGEFILE;
+    Ok(install(w, open, kept))
 }
 
 /// What openat does: follows `path` from the folder `from`, makes the file
@@ -1297,35 +2501,51 @@ pub fn open_path(
     flags: u32,
     mode: u32,
 ) -> Result<OpenId, Errno> {
-    let follow = flags & O_NOFOLLOW == 0;
-    let ino = match w.files.walk(from, path, follow) {
-        Ok(_) if flags & O_CREAT != 0 && flags & O_EXCL != 0 => return Err(EEXIST),
-        Ok(ino) => ino,
-        Err(ENOENT) if flags & O_CREAT != 0 => {
-            // A link whose target is missing: make the target.
-            let (dir, name) = w.files.walk_parent(from, path)?;
-            match w.files.folder(dir)?.get(name).copied() {
-                Some(link) => match &w.files.node(link)?.kind {
-                    Kind::Link(to) if follow => {
-                        let to = to.clone();
-                        return open_path(w, fs, dir, &to, flags, mode);
-                    }
-                    _ => return Err(ENOENT),
-                },
-                None => w.files.add(
-                    dir,
-                    name,
-                    Kind::File {
-                        pages: Vec::new(),
-                        size: 0,
-                    },
-                    (mode & !fs.umask) as u16,
-                )?,
-            }
-        }
-        Err(e) => return Err(e),
+    if flags & O_TMPFILE == O_TMPFILE {
+        return Err(EOPNOTSUPP); // a file without a name: programs then make one with a name
+    }
+    let only_names = flags & O_PATH != 0;
+    let create = flags & O_CREAT != 0 && !only_names;
+    if create && flags & O_DIRECTORY != 0 {
+        return Err(EINVAL);
+    }
+    // O_EXCL: the name itself must be free, also if it is a link to nothing.
+    let follow = if flags & O_NOFOLLOW != 0 || (create && flags & O_EXCL != 0) {
+        Follow::No
+    } else {
+        Follow::Yes
     };
-    open_node(w, ino, flags)
+    let spot = locate(view(w), from, path, follow, &mut 0)?;
+    match spot.found {
+        Some(_) => {
+            if create && flags & O_EXCL != 0 {
+                return Err(EEXIST);
+            }
+            let ino = match spot.existing(view(w))? {
+                Found::Node(ino) => ino,
+                Found::FdLink(..) => return Err(ELOOP),
+            };
+            open_node(w, ino, flags)
+        }
+        None if !create => {
+            missed(w, from, path);
+            Err(ENOENT)
+        }
+        None if spot.slash => Err(EISDIR),
+        None => {
+            if w.files.node(spot.dir)?.fixed {
+                return Err(ENOENT); // nothing can be made in /proc
+            }
+            let now = stamp(w);
+            let kind = Kind::File {
+                pages: PageList::new(),
+                size: 0,
+            };
+            let rights = (mode & 0o7777 & !fs.umask) as u16;
+            let ino = w.files.make(spot.dir, &spot.name, kind, rights, now)?;
+            open_node(w, ino, flags & !O_TRUNC)
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1344,21 +2564,20 @@ impl Fds {
         Fds::default()
     }
 
-    /// The open file behind a file number.
-    pub fn get(&self, fd: i32) -> Result<OpenId, Errno> {
+    fn slot(&self, fd: i32) -> Result<(OpenId, bool), Errno> {
         usize::try_from(fd)
             .ok()
             .and_then(|fd| self.slots.get(fd).copied().flatten())
-            .map(|s| s.0)
             .ok_or(EBADF)
     }
 
+    /// The open file behind a file number.
+    pub fn get(&self, fd: i32) -> Result<OpenId, Errno> {
+        self.slot(fd).map(|s| s.0)
+    }
+
     pub fn cloexec(&self, fd: i32) -> Result<bool, Errno> {
-        usize::try_from(fd)
-            .ok()
-            .and_then(|fd| self.slots.get(fd).copied().flatten())
-            .map(|s| s.1)
-            .ok_or(EBADF)
+        self.slot(fd).map(|s| s.1)
     }
 
     pub fn set_cloexec(&mut self, fd: i32, on: bool) -> Result<(), Errno> {
@@ -1372,7 +2591,7 @@ impl Fds {
     }
 
     /// Gives the lowest free file number from `from` on to an open file. The
-    /// table takes over the caller's hold on it.
+    /// table takes over the caller's hold on it. EMFILE if no number is free.
     pub fn add(&mut self, id: OpenId, cloexec: bool, from: usize) -> Result<i32, Errno> {
         let fd = (from..FDS_MOST)
             .find(|&fd| self.slots.get(fd).is_none_or(|s| s.is_none()))
@@ -1454,25 +2673,68 @@ fn fs_of(w: &World, t: Tid) -> Result<Fs, Errno> {
     Ok(w.procs.get(w.pid_of(t)).ok_or(ESRCH)?.fs)
 }
 
-/// The folder that a path of an `...at` call starts from.
-fn base_of(w: &World, t: Tid, dirfd: i32) -> Result<Ino, Errno> {
+/// The folder that a path of an `...at` call starts from. A path that begins
+/// with `/` does not look at `dirfd` at all.
+fn start_of(w: &World, t: Tid, dirfd: i32, path: &[u8]) -> Result<Ino, Errno> {
+    if path.first() == Some(&b'/') {
+        return Ok(ROOT);
+    }
     if dirfd == AT_FDCWD {
         return Ok(fs_of(w, t)?.cwd);
     }
     let ino = ino_of(w, open_of(w, t, dirfd)?).ok_or(ENOTDIR)?;
-    w.files.folder(ino)?;
+    view(w).need_folder(ino)?;
     Ok(ino)
 }
 
 /// Reads a path out of the memory of the calling program.
 fn path_arg(w: &mut World, t: Tid, at: u64) -> Result<Vec<u8>, Errno> {
     let space = w.space_of(t)?;
-    mem::get_str(w, space, at, 4096)
+    mem::get_str(w, space, at, PATH_MOST)
 }
 
 fn with_fds<R>(w: &mut World, t: Tid, f: impl FnOnce(&mut Fds) -> R) -> Result<R, Errno> {
     let pid = w.pid_of(t);
     Ok(f(&mut w.procs.get_mut(pid).ok_or(ESRCH)?.fds))
+}
+
+/// Gives the lowest free file number from `from` on to a new open file. If
+/// there is none, the open file is closed again.
+fn give_fd(w: &mut World, t: Tid, id: OpenId, cloexec: bool, from: usize) -> Res {
+    match with_fds(w, t, |fds| fds.add(id, cloexec, from)) {
+        Ok(Ok(fd)) => Ok(fd as i64),
+        Ok(Err(e)) | Err(e) => {
+            release(w, id);
+            Err(e)
+        }
+    }
+}
+
+/// EMFILE if the process has no file number left. Asked before anything is
+/// made, so a call that fails for this reason has changed nothing.
+fn need_free_fd(w: &mut World, t: Tid) -> Result<(), Errno> {
+    with_fds(w, t, |fds| {
+        let free = (0..FDS_MOST).any(|fd| fds.slots.get(fd).is_none_or(|s| s.is_none()));
+        if free { Ok(()) } else { Err(EMFILE) }
+    })?
+}
+
+/// Finds what a path names, which must be there. A path under /proc, /sys or
+/// /dev that is not there is noted for `/proc/pilot/missing`.
+fn look(w: &mut World, from: Ino, path: &[u8], follow: Follow) -> Result<Found, Errno> {
+    let found = locate(view(w), from, path, follow, &mut 0).and_then(|spot| spot.existing(view(w)));
+    if found == Err(ENOENT) {
+        missed(w, from, path);
+    }
+    found
+}
+
+/// Like `look`, for callers that need a node: the link `/proc/PID/fd/N` itself is none.
+fn look_node(w: &mut World, from: Ino, path: &[u8], follow: Follow) -> Result<Ino, Errno> {
+    match look(w, from, path, follow)? {
+        Found::Node(ino) => Ok(ino),
+        Found::FdLink(..) => Err(EPERM),
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1485,20 +2747,11 @@ const CHUNK: usize = 65_536;
 pub fn sys_openat(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
     let (dirfd, flags, mode) = (a[0] as i32, a[2] as u32, a[3] as u32);
     let path = path_arg(w, t, a[1])?;
-    let from = if path.first() == Some(&b'/') {
-        ROOT
-    } else {
-        base_of(w, t, dirfd)?
-    };
+    let from = start_of(w, t, dirfd, &path)?;
     let fs = fs_of(w, t)?;
+    need_free_fd(w, t)?;
     let id = open_path(w, &fs, from, &path, flags, mode)?;
-    match with_fds(w, t, |fds| fds.add(id, flags & O_CLOEXEC != 0, 0))? {
-        Ok(fd) => Ok(fd as i64),
-        Err(e) => {
-            release(w, id);
-            Err(e)
-        }
-    }
+    give_fd(w, t, id, flags & O_CLOEXEC != 0, 0)
 }
 
 pub fn sys_open(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
@@ -1511,10 +2764,29 @@ pub fn sys_close(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
     Ok(0)
 }
 
+/// What pread64 and pwrite64 ask first: a place that makes sense, on a thing that has places.
+fn check_place(w: &World, id: OpenId, at: Option<u64>) -> Result<(), Errno> {
+    let Some(at) = at else { return Ok(()) };
+    if at > i64::MAX as u64 {
+        return Err(EINVAL);
+    }
+    let has_places = w
+        .files
+        .seat(id)
+        .and_then(|s| s.open.as_ref())
+        .is_some_and(|open| open.any_place());
+    if has_places { Ok(()) } else { Err(ESPIPE) }
+}
+
 fn read_into(w: &mut World, t: Tid, fd: i32, to: u64, count: u64, at: Option<u64>) -> Res {
     let id = open_of(w, t, fd)?;
     let space = w.space_of(t)?;
-    let nonblock = flags(w, id) & O_NONBLOCK != 0;
+    let how = flags(w, id);
+    if how & O_PATH != 0 || how & O_ACCMODE == O_WRONLY {
+        return Err(EBADF);
+    }
+    check_place(w, id, at)?;
+    let count = count.min(CALL_MOST);
     let mut buffer = vec![0u8; (count as usize).min(CHUNK)];
     let mut done = 0u64;
     while done < count {
@@ -1528,7 +2800,7 @@ fn read_into(w: &mut World, t: Tid, fd: i32, to: u64, count: u64, at: Option<u64
                 }
             }
             Io::Wait if done > 0 => break,
-            Io::Wait if nonblock => return Err(EAGAIN),
+            Io::Wait if how & O_NONBLOCK != 0 => return Err(EAGAIN),
             Io::Wait => return Err(crate::WAIT),
             Io::Fail(_) if done > 0 => break,
             Io::Fail(e) => return Err(e),
@@ -1537,34 +2809,54 @@ fn read_into(w: &mut World, t: Tid, fd: i32, to: u64, count: u64, at: Option<u64
     Ok(done as i64)
 }
 
+/// One step of a write. `Err` is what the call answers if nothing was written
+/// before: EAGAIN or WAIT for a thing that is full, EPIPE (with the signal)
+/// for a pipe that nobody reads.
+fn put_bytes(
+    w: &mut World,
+    t: Tid,
+    id: OpenId,
+    at: Option<u64>,
+    from: &[u8],
+) -> Result<usize, Errno> {
+    match write(w, id, at, from) {
+        Io::Done(n) => Ok(n),
+        Io::Wait if flags(w, id) & O_NONBLOCK != 0 => Err(EAGAIN),
+        Io::Wait => Err(crate::WAIT),
+        Io::Fail(EPIPE) => {
+            crate::proc::signal_thread(w, t, SIGPIPE);
+            Err(EPIPE)
+        }
+        Io::Fail(e) => Err(e),
+    }
+}
+
 fn write_from(w: &mut World, t: Tid, fd: i32, from: u64, count: u64, at: Option<u64>) -> Res {
     let id = open_of(w, t, fd)?;
     let space = w.space_of(t)?;
-    let nonblock = flags(w, id) & O_NONBLOCK != 0;
+    let how = flags(w, id);
+    if how & O_PATH != 0 || how & O_ACCMODE == O_RDONLY {
+        return Err(EBADF);
+    }
+    check_place(w, id, at)?;
+    let count = count.min(CALL_MOST);
     let mut buffer = vec![0u8; (count as usize).min(CHUNK)];
     let mut done = 0u64;
-    while done < count || count == 0 {
+    loop {
         let want = ((count - done) as usize).min(CHUNK);
         mem::get(w, space, from + done, &mut buffer[..want])?;
-        match write(w, id, at.map(|at| at + done), &buffer[..want]) {
-            Io::Done(n) => {
+        match put_bytes(w, t, id, at.map(|at| at + done), &buffer[..want]) {
+            Ok(n) => {
                 done += n as u64;
-                if n < want || count == 0 {
+                if n < want || done >= count {
                     break;
                 }
             }
             // A call that has already moved bytes when it must wait ends with the
             // count so far (8.2, the restart rule). Linux does the same when a
             // signal interrupts such a write.
-            Io::Wait if done > 0 => break,
-            Io::Wait if nonblock => return Err(EAGAIN),
-            Io::Wait => return Err(crate::WAIT),
-            Io::Fail(_) if done > 0 => break,
-            Io::Fail(EPIPE) => {
-                crate::proc::signal_thread(w, t, SIGPIPE);
-                return Err(EPIPE);
-            }
-            Io::Fail(e) => return Err(e),
+            Err(_) if done > 0 => break,
+            Err(e) => return Err(e),
         }
     }
     Ok(done as i64)
@@ -1586,14 +2878,204 @@ pub fn sys_pwrite64(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
     write_from(w, t, a[0] as i32, a[1], a[2], Some(a[3]))
 }
 
+/// `struct iovec`.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct IoVec {
+    base: u64,
+    len: u64,
+}
+
+/// writev and pwritev: the pieces of memory go out one after the other.
+fn write_pieces(w: &mut World, t: Tid, fd: i32, list: u64, pieces: u64, at: Option<u64>) -> Res {
+    let id = open_of(w, t, fd)?;
+    let space = w.space_of(t)?;
+    let how = flags(w, id);
+    if how & O_PATH != 0 || how & O_ACCMODE == O_RDONLY {
+        return Err(EBADF);
+    }
+    check_place(w, id, at)?;
+    if pieces > 1024 {
+        return Err(EINVAL);
+    }
+    let mut all = Vec::with_capacity(pieces as usize);
+    let mut total = 0u64;
+    for i in 0..pieces {
+        let piece: IoVec = mem::read(w, space, list + 16 * i)?;
+        total = total
+            .checked_add(piece.len)
+            .filter(|&sum| sum <= i64::MAX as u64)
+            .ok_or(EINVAL)?;
+        all.push(piece);
+    }
+    if total <= CHUNK as u64 {
+        // Small pieces go as one write, so that a pipe takes them whole, as Linux does.
+        let mut bytes = vec![0u8; total as usize];
+        let mut filled = 0;
+        for piece in &all {
+            let len = piece.len as usize;
+            mem::get(w, space, piece.base, &mut bytes[filled..filled + len])?;
+            filled += len;
+        }
+        return put_bytes(w, t, id, at, &bytes).map(|n| n as i64);
+    }
+    let mut done = 0u64;
+    for piece in all.iter().filter(|p| p.len > 0) {
+        match write_from(w, t, fd, piece.base, piece.len, at.map(|at| at + done)) {
+            Ok(n) => {
+                done += n as u64;
+                if (n as u64) < piece.len {
+                    break;
+                }
+            }
+            Err(_) if done > 0 => break,
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(done as i64)
+}
+
+pub fn sys_writev(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
+    write_pieces(w, t, a[0] as i32, a[1], a[2], None)
+}
+
+pub fn sys_pwritev(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
+    // The place comes in two halves; on x86-64 the first one is all of it.
+    write_pieces(w, t, a[0] as i32, a[1], a[2], Some(a[3]))
+}
+
+/// sendfile: copies from a file to anything that can be written, inside the
+/// world kernel. The source must be a thing with places (a file); a pipe is
+/// refused with EINVAL, as on Linux, and programs then copy by read and write.
+pub fn sys_sendfile(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
+    let (out_fd, in_fd, place_at, count) = (a[0] as i32, a[1] as i32, a[2], a[3].min(CALL_MOST));
+    let from = open_of(w, t, in_fd)?;
+    let to = open_of(w, t, out_fd)?;
+    let space = w.space_of(t)?;
+    let (how_from, how_to) = (flags(w, from), flags(w, to));
+    if (how_from | how_to) & O_PATH != 0
+        || how_from & O_ACCMODE == O_WRONLY
+        || how_to & O_ACCMODE == O_RDONLY
+    {
+        return Err(EBADF);
+    }
+    let is_folder = ino_of(w, from).is_some_and(|ino| view(w).need_folder(ino).is_ok());
+    if how_to & O_APPEND != 0 || is_folder || check_place(w, from, Some(0)).is_err() {
+        return Err(EINVAL);
+    }
+    let start = if place_at != 0 {
+        let place: i64 = mem::read(w, space, place_at)?;
+        u64::try_from(place).map_err(|_| EINVAL)?
+    } else {
+        with_open(w, from, |open, w| open.seek(w, 0, SEEK_CUR))??
+    };
+    let mut buffer = vec![0u8; (count as usize).min(CHUNK)];
+    let mut done = 0u64;
+    let mut result = Ok(());
+    while done < count {
+        let want = ((count - done) as usize).min(CHUNK);
+        let n = match read(w, from, Some(start + done), &mut buffer[..want]) {
+            Io::Done(0) => break,
+            Io::Done(n) => n,
+            Io::Wait => break,
+            Io::Fail(e) => {
+                result = Err(e);
+                break;
+            }
+        };
+        match put_bytes(w, t, to, None, &buffer[..n]) {
+            Ok(moved) => {
+                done += moved as u64;
+                if moved < n {
+                    break;
+                }
+            }
+            Err(e) => {
+                result = Err(e);
+                break;
+            }
+        }
+    }
+    if done == 0 {
+        result?; // nothing has changed: the call can wait and run again (8.2)
+    }
+    if place_at != 0 {
+        mem::write(w, space, place_at, &((start + done) as i64))?;
+    } else {
+        with_open(w, from, |open, w| {
+            open.seek(w, (start + done) as i64, SEEK_SET)
+        })??;
+    }
+    Ok(done as i64)
+}
+
 pub fn sys_lseek(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
     let id = open_of(w, t, a[0] as i32)?;
     with_open(w, id, |open, w| open.seek(w, a[1] as i64, a[2] as u32))?.map(|pos| pos as i64)
 }
 
+/// What lstat tells about the link `/proc/PID/fd/N` itself.
+fn fd_link_stat(w: &World, pid: Pid, fd: i32) -> Result<Stat, Errno> {
+    let id = view(w).open_at(pid, fd).ok_or(ENOENT)?;
+    let rights = match flags(w, id) & O_ACCMODE {
+        O_RDONLY => 0o500,
+        O_WRONLY => 0o300,
+        _ => 0o700,
+    };
+    Ok(Stat {
+        dev: DEV_PROC,
+        ino: (pid as u64) << 16 | fd as u64,
+        nlink: 1,
+        mode: S_IFLNK | rights,
+        size: 64,
+        blksize: 1024,
+        atime: sec(w.files.born),
+        mtime: sec(w.files.born),
+        ctime: sec(w.files.born),
+        ..Stat::default()
+    })
+}
+
+/// What fstat tells about an open file.
+fn stat_of_open(w: &mut World, id: OpenId) -> Result<Stat, Errno> {
+    with_open(w, id, |open, w| open.stat(w))?
+}
+
+/// stat by path, for newfstatat and statx.
+fn stat_at(w: &mut World, t: Tid, dirfd: i32, path: &[u8], flags: u32) -> Result<Stat, Errno> {
+    if path.is_empty() {
+        if flags & AT_EMPTY_PATH == 0 {
+            return Err(ENOENT);
+        }
+        if dirfd == AT_FDCWD {
+            return w.files.stat(fs_of(w, t)?.cwd);
+        }
+        let id = open_of(w, t, dirfd)?;
+        return stat_of_open(w, id);
+    }
+    let from = start_of(w, t, dirfd, path)?;
+    let follow = if flags & AT_SYMLINK_NOFOLLOW != 0 {
+        Follow::No
+    } else {
+        Follow::Yes
+    };
+    match look(w, from, path, follow)? {
+        Found::Node(ino) => w.files.stat(ino),
+        Found::FdLink(pid, fd) => fd_link_stat(w, pid, fd),
+    }
+}
+
+/// The path of an `...at` call that may be left out when AT_EMPTY_PATH is given.
+fn path_or_empty(w: &mut World, t: Tid, at: u64, flags: u32) -> Result<Vec<u8>, Errno> {
+    if at == 0 && flags & AT_EMPTY_PATH != 0 {
+        return Ok(Vec::new());
+    }
+    path_arg(w, t, at)
+}
+
 pub fn sys_fstat(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
     let id = open_of(w, t, a[0] as i32)?;
-    let stat = with_open(w, id, |open, w| open.stat(w))??;
+    let stat = stat_of_open(w, id)?;
     let space = w.space_of(t)?;
     mem::write(w, space, a[1], &stat)?;
     Ok(0)
@@ -1601,21 +3083,11 @@ pub fn sys_fstat(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
 
 pub fn sys_newfstatat(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
     let (dirfd, flags) = (a[0] as i32, a[3] as u32);
-    let path = path_arg(w, t, a[1])?;
-    let stat = if path.is_empty() && flags & AT_EMPTY_PATH != 0 {
-        let id = open_of(w, t, dirfd)?;
-        with_open(w, id, |open, w| open.stat(w))??
-    } else {
-        let from = if path.first() == Some(&b'/') {
-            ROOT
-        } else {
-            base_of(w, t, dirfd)?
-        };
-        let ino = w
-            .files
-            .walk(from, &path, flags & AT_SYMLINK_NOFOLLOW == 0)?;
-        w.files.stat(ino)?
-    };
+    if flags & !(AT_SYMLINK_NOFOLLOW | AT_NO_AUTOMOUNT | AT_EMPTY_PATH) != 0 {
+        return Err(EINVAL);
+    }
+    let path = path_or_empty(w, t, a[1], flags)?;
+    let stat = stat_at(w, t, dirfd, &path, flags)?;
     let space = w.space_of(t)?;
     mem::write(w, space, a[2], &stat)?;
     Ok(0)
@@ -1626,44 +3098,227 @@ pub fn sys_stat(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
 }
 
 pub fn sys_lstat(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
-    sys_newfstatat(
-        w,
-        t,
-        &[
-            AT_FDCWD as u64,
-            a[0],
-            a[1],
-            AT_SYMLINK_NOFOLLOW as u64,
-            0,
-            0,
-        ],
-    )
+    let flags = AT_SYMLINK_NOFOLLOW as u64;
+    sys_newfstatat(w, t, &[AT_FDCWD as u64, a[0], a[1], flags, 0, 0])
+}
+
+/// A time as statx tells it.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct StatxTime {
+    sec: i64,
+    nsec: u32,
+    pad: i32,
+}
+
+/// `struct statx`, 256 bytes.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct Statx {
+    mask: u32,
+    blksize: u32,
+    attributes: u64,
+    nlink: u32,
+    uid: u32,
+    gid: u32,
+    mode: u16,
+    pad: u16,
+    ino: u64,
+    size: u64,
+    blocks: u64,
+    attributes_mask: u64,
+    atime: StatxTime,
+    btime: StatxTime,
+    ctime: StatxTime,
+    mtime: StatxTime,
+    rdev_major: u32,
+    rdev_minor: u32,
+    dev_major: u32,
+    dev_minor: u32,
+    mount: u64,
+    spare: [u64; 13],
+}
+
+/// statx: what stat tells, in the newer form. It gives the basic facts (the
+/// mask says so), not the time of birth.
+pub fn sys_statx(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
+    let (dirfd, flags, mask) = (a[0] as i32, a[2] as u32, a[3] as u32);
+    let known = AT_SYMLINK_NOFOLLOW | AT_NO_AUTOMOUNT | AT_EMPTY_PATH | AT_STATX_SYNC;
+    if flags & !known != 0 || flags & AT_STATX_SYNC == AT_STATX_SYNC || mask & 0x8000_0000 != 0 {
+        return Err(EINVAL);
+    }
+    let path = path_or_empty(w, t, a[1], flags)?;
+    let s = stat_at(w, t, dirfd, &path, flags)?;
+    let time = |sec: i64, nsec: i64| StatxTime {
+        sec,
+        nsec: nsec as u32,
+        pad: 0,
+    };
+    let x = Statx {
+        mask: 0x7FF, // STATX_BASIC_STATS
+        blksize: s.blksize as u32,
+        nlink: s.nlink as u32,
+        uid: s.uid,
+        gid: s.gid,
+        mode: s.mode as u16,
+        ino: s.ino,
+        size: s.size as u64,
+        blocks: s.blocks as u64,
+        atime: time(s.atime, s.atime_ns),
+        ctime: time(s.ctime, s.ctime_ns),
+        mtime: time(s.mtime, s.mtime_ns),
+        rdev_major: (s.rdev >> 8) as u32,
+        rdev_minor: (s.rdev & 0xFF) as u32,
+        dev_major: (s.dev >> 8) as u32,
+        dev_minor: (s.dev & 0xFF) as u32,
+        ..Statx::default()
+    };
+    let space = w.space_of(t)?;
+    mem::write(w, space, a[4], &x)?;
+    Ok(0)
+}
+
+/// `struct statfs`, 120 bytes.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct StatFs {
+    kind: i64,
+    block: i64,
+    blocks: u64,
+    free: u64,
+    available: u64,
+    files: u64,
+    files_free: u64,
+    id: [i32; 2],
+    name_most: i64,
+    fragment: i64,
+    flags: i64,
+    spare: [i64; 4],
+}
+
+/// statfs: how much room the tree has. All files of a world lie in its
+/// memory, so the room is the world's pages. It tells Linux's number for a
+/// file system in memory (and Linux's own number for /proc).
+pub fn sys_statfs(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
+    let path = path_arg(w, t, a[0])?;
+    let cwd = fs_of(w, t)?.cwd;
+    let in_proc = match look(w, cwd, &path, Follow::Yes)? {
+        Found::Node(ino) => w.files.node(ino)?.fixed,
+        Found::FdLink(..) => true,
+    };
+    let free = w.mem.pages.free() as u64;
+    let facts = if in_proc {
+        StatFs {
+            kind: 0x9FA0,
+            block: PAGE as i64,
+            name_most: NAME_MOST as i64,
+            fragment: PAGE as i64,
+            flags: 0x20,
+            ..StatFs::default()
+        }
+    } else {
+        StatFs {
+            kind: 0x0102_1994,
+            block: PAGE as i64,
+            blocks: w.mem.pages.total() as u64,
+            free,
+            available: free,
+            files: w.files.nodes.len() as u64 + free,
+            files_free: free,
+            id: [DEV_TREE as i32, 0],
+            name_most: NAME_MOST as i64,
+            fragment: PAGE as i64,
+            flags: 0x20 | 0x400, // the answer is whole; reading does not change times
+            ..StatFs::default()
+        }
+    };
+    let space = w.space_of(t)?;
+    mem::write(w, space, a[1], &facts)?;
+    Ok(0)
+}
+
+/// access and faccessat2. Every process is user 0, and nothing is checked
+/// (8.3): what exists can be read and written. Running is the one thing that
+/// Linux refuses even root: a file without any x bit.
+fn access_at(w: &mut World, t: Tid, dirfd: i32, path_at: u64, mode: u32, flags: u32) -> Res {
+    if mode & !7 != 0 || flags & !(AT_EACCESS | AT_SYMLINK_NOFOLLOW | AT_EMPTY_PATH) != 0 {
+        return Err(EINVAL);
+    }
+    let path = path_or_empty(w, t, path_at, flags)?;
+    let found = if path.is_empty() {
+        if flags & AT_EMPTY_PATH == 0 {
+            return Err(ENOENT);
+        }
+        let ino = match dirfd {
+            AT_FDCWD => Some(fs_of(w, t)?.cwd),
+            _ => ino_of(w, open_of(w, t, dirfd)?),
+        };
+        Found::Node(ino.unwrap_or(ANON))
+    } else {
+        let from = start_of(w, t, dirfd, &path)?;
+        let follow = if flags & AT_SYMLINK_NOFOLLOW != 0 {
+            Follow::No
+        } else {
+            Follow::Yes
+        };
+        look(w, from, &path, follow)?
+    };
+    if mode & 1 != 0
+        && let Found::Node(ino) = found
+    {
+        let node = w.files.node(ino)?;
+        let folder = matches!(node.kind, Kind::Folder(_) | Kind::FdDir(_));
+        if !folder && node.mode & 0o111 == 0 {
+            return Err(EACCES);
+        }
+    }
+    Ok(0)
 }
 
 pub fn sys_access(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
-    // Every process is user 0, and there are no permission checks (8.3): a file that exists can be used.
-    let path = path_arg(w, t, a[0])?;
-    let cwd = fs_of(w, t)?.cwd;
-    w.files.walk(cwd, &path, true).map(|_| 0)
+    access_at(w, t, AT_FDCWD, a[0], a[1] as u32, 0)
+}
+
+pub fn sys_faccessat2(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
+    access_at(w, t, a[0] as i32, a[1], a[2] as u32, a[3] as u32)
+}
+
+/// Where a link points, as readlink tells it. `None` if it is no link.
+fn link_text(w: &World, found: Found) -> Option<Vec<u8>> {
+    match found {
+        Found::FdLink(pid, fd) => Some(name_of_open(w, view(w).open_at(pid, fd)?)),
+        Found::Node(ino) => match &w.files.node(ino).ok()?.kind {
+            Kind::Link(to) => Some(to.clone()),
+            Kind::SelfLink => Some(number(w.files.caller as u64)),
+            Kind::Cwd(pid) => {
+                let cwd = *w.files.cwds.get(pid)?;
+                let mut path = w.files.path_of(cwd);
+                if w.files.node(cwd).is_ok_and(|n| n.links == 0) {
+                    path.extend_from_slice(b" (deleted)");
+                }
+                Some(path)
+            }
+            _ => None,
+        },
+    }
 }
 
 pub fn sys_readlinkat(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
-    let (dirfd, to, room) = (a[0] as i32, a[2], a[3] as usize);
+    let (dirfd, to, room) = (a[0] as i32, a[2], a[3] as i32);
+    if room <= 0 {
+        return Err(EINVAL);
+    }
     let path = path_arg(w, t, a[1])?;
-    let target = {
-        let from = if path.first() == Some(&b'/') {
-            ROOT
-        } else {
-            base_of(w, t, dirfd)?
-        };
-        let ino = w.files.walk(from, &path, false)?;
-        match &w.files.node(ino)?.kind {
-            Kind::Link(target) => target.clone(),
-            Kind::SelfLink => number(w.files.caller as u64),
-            _ => return Err(EINVAL),
-        }
+    let target = if path.is_empty() {
+        // The file number itself, if it names a link (opened with O_PATH and O_NOFOLLOW).
+        let ino = ino_of(w, open_of(w, t, dirfd)?).ok_or(ENOENT)?;
+        link_text(w, Found::Node(ino)).ok_or(ENOENT)?
+    } else {
+        let from = start_of(w, t, dirfd, &path)?;
+        let found = look(w, from, &path, Follow::No)?;
+        link_text(w, found).ok_or(EINVAL)?
     };
-    let n = target.len().min(room);
+    let n = target.len().min(room as usize);
     let space = w.space_of(t)?;
     mem::put(w, space, to, &target[..n])?;
     Ok(n as i64)
@@ -1674,7 +3329,11 @@ pub fn sys_readlink(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
 }
 
 pub fn sys_getcwd(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
-    let mut path = w.files.path_of(fs_of(w, t)?.cwd);
+    let cwd = fs_of(w, t)?.cwd;
+    if cwd != ROOT && w.files.node(cwd)?.links == 0 {
+        return Err(ENOENT); // the folder was removed while the process stood in it
+    }
+    let mut path = w.files.path_of(cwd);
     path.push(0);
     if path.len() as u64 > a[1] {
         return Err(ERANGE);
@@ -1687,63 +3346,142 @@ pub fn sys_getcwd(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
 pub fn sys_chdir(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
     let path = path_arg(w, t, a[0])?;
     let cwd = fs_of(w, t)?.cwd;
-    let ino = w.files.walk(cwd, &path, true)?;
-    w.files.folder(ino)?;
+    let ino = match look(w, cwd, &path, Follow::Yes)? {
+        Found::Node(ino) => ino,
+        Found::FdLink(..) => return Err(ENOTDIR),
+    };
+    view(w).need_folder(ino)?;
     let pid = w.pid_of(t);
     w.procs.get_mut(pid).ok_or(ESRCH)?.fs.cwd = ino;
+    stand_in(w, pid, Some(ino));
     Ok(0)
+}
+
+/// Where a new name goes, for the calls that make something: the folder and
+/// the name. EEXIST if the name is taken (also by a link to nothing, and for
+/// `.`, `..` and `/`); ENOENT in /proc, where nothing can be made.
+fn free_spot(w: &World, from: Ino, path: &[u8]) -> Result<Spot, Errno> {
+    let spot = locate(view(w), from, path, Follow::Never, &mut 0)?;
+    if spot.found.is_some() {
+        return Err(EEXIST);
+    }
+    if w.files.node(spot.dir)?.fixed {
+        return Err(ENOENT);
+    }
+    Ok(spot)
 }
 
 pub fn sys_mkdir(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
     let path = path_arg(w, t, a[0])?;
     let fs = fs_of(w, t)?;
-    let (dir, name) = w.files.walk_parent(fs.cwd, &path)?;
-    w.files.add(
-        dir,
-        name,
-        Kind::Folder(BTreeMap::new()),
-        (a[1] as u32 & !fs.umask) as u16,
-    )?;
+    let spot = free_spot(w, fs.cwd, &path)?;
+    let now = stamp(w);
+    // Of the special bits only the sticky one is kept for a new folder.
+    let mode = (a[1] as u32 & 0o1777 & !fs.umask) as u16;
+    w.files
+        .make(spot.dir, &spot.name, Kind::Folder(Dir::new()), mode, now)?;
     Ok(0)
-}
-
-/// Takes the name `name` out of the folder `dir`.
-fn remove(w: &mut World, dir: Ino, name: &[u8], folder: bool) -> Result<(), Errno> {
-    let ino = *w.files.folder(dir)?.get(name).ok_or(ENOENT)?;
-    match (&w.files.node(ino)?.kind, folder) {
-        (Kind::Folder(names), true) if !names.is_empty() => return Err(ENOTEMPTY),
-        (Kind::Folder(_), true) => {}
-        (Kind::Folder(_), false) => return Err(EISDIR),
-        (_, true) => return Err(ENOTDIR),
-        (_, false) => {}
-    }
-    w.files.folder_mut(dir)?.remove(name);
-    let node = w.files.node_mut(ino)?;
-    node.links = node.links.saturating_sub(1);
-    forget_if_unused(w, ino);
-    Ok(())
 }
 
 pub fn sys_unlink(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
     let path = path_arg(w, t, a[0])?;
     let cwd = fs_of(w, t)?.cwd;
-    let (dir, name) = w.files.walk_parent(cwd, &path)?;
-    remove(w, dir, name, false).map(|()| 0)
+    let spot = locate(view(w), cwd, &path, Follow::Never, &mut 0)?;
+    if spot.last != Last::Name {
+        return Err(EISDIR);
+    }
+    let ino = match spot.found.ok_or(ENOENT)? {
+        Found::Node(ino) => ino,
+        Found::FdLink(..) => return Err(EPERM),
+    };
+    let node = w.files.node(ino)?;
+    if matches!(node.kind, Kind::Folder(_) | Kind::FdDir(_)) {
+        return Err(EISDIR);
+    }
+    if spot.slash {
+        return Err(ENOTDIR);
+    }
+    if node.fixed {
+        return Err(EPERM);
+    }
+    let now = stamp(w);
+    unname(w, spot.dir, &spot.name, now).map(|_| 0)
 }
 
 pub fn sys_rmdir(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
     let path = path_arg(w, t, a[0])?;
     let cwd = fs_of(w, t)?.cwd;
-    let (dir, name) = w.files.walk_parent(cwd, &path)?;
-    remove(w, dir, name, true).map(|()| 0)
+    let spot = locate(view(w), cwd, &path, Follow::Never, &mut 0)?;
+    match spot.last {
+        Last::Name => {}
+        Last::Dot => return Err(EINVAL),
+        Last::DotDot => return Err(ENOTEMPTY),
+        Last::Root => return Err(EBUSY),
+    }
+    let ino = match spot.found.ok_or(ENOENT)? {
+        Found::Node(ino) => ino,
+        Found::FdLink(..) => return Err(ENOTDIR),
+    };
+    let node = w.files.node(ino)?;
+    match &node.kind {
+        Kind::Folder(_) | Kind::FdDir(_) if node.fixed => return Err(EPERM),
+        Kind::Folder(names) if !names.is_empty() => return Err(ENOTEMPTY),
+        Kind::Folder(_) => {}
+        _ => return Err(ENOTDIR),
+    }
+    let now = stamp(w);
+    unname(w, spot.dir, &spot.name, now).map(|_| 0)
 }
 
 pub fn sys_symlink(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
     let target = path_arg(w, t, a[0])?;
     let path = path_arg(w, t, a[1])?;
+    if target.is_empty() {
+        return Err(ENOENT);
+    }
     let cwd = fs_of(w, t)?.cwd;
-    let (dir, name) = w.files.walk_parent(cwd, &path)?;
-    w.files.add(dir, name, Kind::Link(target), 0o777)?;
+    let spot = free_spot(w, cwd, &path)?;
+    if spot.slash {
+        return Err(ENOENT);
+    }
+    let now = stamp(w);
+    w.files
+        .make(spot.dir, &spot.name, Kind::Link(target), 0o777, now)?;
+    Ok(0)
+}
+
+/// link: one more name for a file. A link is not followed: the new name is
+/// one more name of the link itself, as on Linux.
+pub fn sys_link(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
+    let old = path_arg(w, t, a[0])?;
+    let new = path_arg(w, t, a[1])?;
+    let cwd = fs_of(w, t)?.cwd;
+    let ino = match look(w, cwd, &old, Follow::No)? {
+        Found::Node(ino) => ino,
+        Found::FdLink(..) => return Err(EXDEV),
+    };
+    let spot = free_spot(w, cwd, &new)?;
+    if spot.slash {
+        return Err(ENOENT);
+    }
+    let node = w.files.node(ino)?;
+    if matches!(node.kind, Kind::Folder(_) | Kind::FdDir(_)) {
+        return Err(EPERM);
+    }
+    if node.fixed {
+        return Err(EXDEV); // /proc is another file system
+    }
+    let sort = dtype(&node.kind);
+    let now = stamp(w);
+    w.files.check_name(spot.dir, &spot.name, false)?;
+    let name = w.files.folder_mut(spot.dir)?.insert(&spot.name, ino, sort);
+    w.files.touch(spot.dir, now);
+    let node = w.files.node_mut(ino)?;
+    node.links += 1;
+    node.ctime = now;
+    // The newest name is the one the node remembers: programs often link a
+    // file to its final name and then remove the first one.
+    (node.parent, node.name) = (spot.dir, name);
     Ok(0)
 }
 
@@ -1751,30 +3489,114 @@ pub fn sys_rename(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
     let from = path_arg(w, t, a[0])?;
     let to = path_arg(w, t, a[1])?;
     let cwd = fs_of(w, t)?.cwd;
-    let (from_dir, from_name) = w.files.walk_parent(cwd, &from)?;
-    let (to_dir, to_name) = w.files.walk_parent(cwd, &to)?;
-    let ino = *w.files.folder(from_dir)?.get(from_name).ok_or(ENOENT)?;
-    let is_folder = matches!(w.files.node(ino)?.kind, Kind::Folder(_));
-    if let Some(&there) = w.files.folder(to_dir)?.get(to_name) {
-        if there == ino {
-            return Ok(0);
-        }
-        // What is at the new name goes away, if it is of the same kind.
-        remove(w, to_dir, to_name, is_folder)?;
+    let old = locate(view(w), cwd, &from, Follow::Never, &mut 0)?;
+    let new = locate(view(w), cwd, &to, Follow::Never, &mut 0)?;
+    if old.last != Last::Name || new.last != Last::Name {
+        return Err(EBUSY); // `.`, `..` and `/` cannot be moved or replaced
     }
-    w.files.folder_mut(from_dir)?.remove(from_name);
-    w.files.folder_mut(to_dir)?.insert(to_name.to_vec(), ino);
+    let ino = match old.found.ok_or(ENOENT)? {
+        Found::Node(ino) => ino,
+        Found::FdLink(..) => return Err(EPERM),
+    };
+    let node = w.files.node(ino)?;
+    let is_folder = matches!(node.kind, Kind::Folder(_) | Kind::FdDir(_));
+    if !is_folder && (old.slash || new.slash) {
+        return Err(ENOTDIR);
+    }
+    let into_proc = w.files.node(new.dir)?.fixed;
+    if node.fixed || into_proc {
+        // Nothing in /proc moves, and nothing moves into it.
+        return Err(match (node.fixed, into_proc) {
+            (true, true) if new.found.is_none() => ENOENT,
+            (true, true) => EPERM,
+            _ => EXDEV,
+        });
+    }
+    // A folder cannot move into itself or below itself.
+    let below = |start: Ino, top: Ino| {
+        let mut at = start;
+        for _ in 0..PATH_MOST {
+            if at == top {
+                return true;
+            }
+            if at == ROOT {
+                break;
+            }
+            match w.files.node(at) {
+                Ok(n) => at = n.parent,
+                Err(_) => break,
+            }
+        }
+        false
+    };
+    if is_folder && below(new.dir, ino) {
+        return Err(EINVAL);
+    }
+    let there = match new.found {
+        Some(Found::Node(there)) => Some(there),
+        Some(Found::FdLink(..)) => return Err(EPERM),
+        None => None,
+    };
+    if let Some(there) = there {
+        if below(old.dir, there) {
+            return Err(ENOTEMPTY); // the new name is a folder that holds the old one
+        }
+        if there == ino {
+            return Ok(0); // two names of one file: nothing happens
+        }
+        match &w.files.node(there)?.kind {
+            Kind::Folder(_) if !is_folder => return Err(EISDIR),
+            Kind::Folder(names) if !names.is_empty() => return Err(ENOTEMPTY),
+            Kind::Folder(_) => {}
+            _ if is_folder => return Err(ENOTDIR),
+            _ => {}
+        }
+    }
+    w.files.check_name(new.dir, &new.name, true)?;
+    let now = stamp(w);
+    // What is at the new name goes away; then the name changes hands.
+    if there.is_some() {
+        unname(w, new.dir, &new.name, now)?;
+    }
+    let sort = dtype(&w.files.node(ino)?.kind);
+    w.files.folder_mut(old.dir)?.remove(&old.name);
+    let name = w.files.folder_mut(new.dir)?.insert(&new.name, ino, sort);
+    w.files.touch(old.dir, now);
+    w.files.touch(new.dir, now);
     let node = w.files.node_mut(ino)?;
-    node.parent = to_dir;
-    node.name = to_name.to_vec();
+    (node.parent, node.name, node.ctime) = (new.dir, name, now);
     Ok(0)
 }
 
 pub fn sys_chmod(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
     let path = path_arg(w, t, a[0])?;
     let cwd = fs_of(w, t)?.cwd;
-    let ino = w.files.walk(cwd, &path, true)?;
-    w.files.node_mut(ino)?.mode = (a[1] & 0o7777) as u16;
+    let ino = look_node(w, cwd, &path, Follow::Yes)?;
+    let now = stamp(w);
+    let node = w.files.node_mut(ino)?;
+    (node.mode, node.ctime) = ((a[1] & 0o7777) as u16, now);
+    Ok(0)
+}
+
+/// fchown: every process is user 0 and nothing is checked against the owner
+/// (8.3). The numbers are kept and shown by stat, as on Linux. -1 leaves one as it is.
+pub fn sys_fchown(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
+    let id = open_of(w, t, a[0] as i32)?;
+    if flags(w, id) & O_PATH != 0 {
+        return Err(EBADF);
+    }
+    let Some(ino) = ino_of(w, id).filter(|&ino| ino != ANON) else {
+        return Ok(0);
+    };
+    let now = stamp(w);
+    let node = w.files.node_mut(ino)?;
+    if a[1] as u32 != u32::MAX {
+        node.uid = a[1] as u32;
+    }
+    if a[2] as u32 != u32::MAX {
+        node.gid = a[2] as u32;
+    }
+    node.ctime = now;
     Ok(0)
 }
 
@@ -1785,6 +3607,86 @@ pub fn sys_umask(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
     Ok(core::mem::replace(&mut fs.umask, a[0] as u32 & 0o777) as i64)
 }
 
+/// fsync and fdatasync: all files of a world lie in its memory, and the floor
+/// saves that. There is nothing to do. A pipe cannot be asked, as on Linux.
+pub fn sys_fsync(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
+    let id = open_of(w, t, a[0] as i32)?;
+    if flags(w, id) & O_PATH != 0 {
+        return Err(EBADF);
+    }
+    match ino_of(w, id).and_then(|ino| w.files.node(ino).ok()) {
+        Some(node) if !matches!(node.kind, Kind::Pipe(_) | Kind::Anon) => Ok(0),
+        _ => Err(EINVAL),
+    }
+}
+
+pub fn sys_fdatasync(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
+    sys_fsync(w, t, a)
+}
+
+/// fadvise64: advice about how a file will be read. Nothing here needs it.
+pub fn sys_fadvise64(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
+    let id = open_of(w, t, a[0] as i32)?;
+    if flags(w, id) & O_PATH != 0 {
+        return Err(EBADF);
+    }
+    if a[3] > 5 {
+        return Err(EINVAL);
+    }
+    match ino_of(w, id).and_then(|ino| w.files.node(ino).ok()) {
+        Some(node) if matches!(node.kind, Kind::Pipe(_)) => Err(ESPIPE),
+        _ => Ok(0),
+    }
+}
+
+/// Sets the times of a file. `touch`, `cp -p` and `tar` ask for it.
+///
+/// CONTRACT? utimensat (call 280) is in none of the four lists of 8.4, so the
+/// call table does not lead here and programs get -38. The function is ready
+/// for the day the contract names the call.
+pub fn sys_utimensat(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
+    let (dirfd, times_at, flags) = (a[0] as i32, a[2], a[3] as u32);
+    if flags & !(AT_SYMLINK_NOFOLLOW | AT_EMPTY_PATH) != 0 {
+        return Err(EINVAL);
+    }
+    let space = w.space_of(t)?;
+    let now = stamp(w);
+    let mut set = [Some(now), Some(now)];
+    if times_at != 0 {
+        let times: [Timespec; 2] = mem::read(w, space, times_at)?;
+        for (slot, time) in set.iter_mut().zip(times) {
+            *slot = match time.nsec {
+                UTIME_NOW => Some(now),
+                UTIME_OMIT => None,
+                nsec if !(0..1_000_000_000).contains(&nsec) || time.sec < 0 => return Err(EINVAL),
+                nsec => Some(time.sec as u64 * 1_000_000_000 + nsec as u64),
+            };
+        }
+    }
+    let ino = if a[1] == 0 {
+        // No path: the file number itself (futimens).
+        ino_of(w, open_of(w, t, dirfd)?).ok_or(EINVAL)?
+    } else {
+        let path = path_arg(w, t, a[1])?;
+        let from = start_of(w, t, dirfd, &path)?;
+        let follow = if flags & AT_SYMLINK_NOFOLLOW != 0 {
+            Follow::No
+        } else {
+            Follow::Yes
+        };
+        look_node(w, from, &path, follow)?
+    };
+    let node = w.files.node_mut(ino)?;
+    if let Some(time) = set[0] {
+        node.atime = time;
+    }
+    if let Some(time) = set[1] {
+        node.mtime = time;
+    }
+    node.ctime = now;
+    Ok(0)
+}
+
 pub fn sys_dup2(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
     let (old, new) = (a[0] as i32, a[1] as i32);
     let id = open_of(w, t, old)?;
@@ -1792,14 +3694,14 @@ pub fn sys_dup2(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
         return Ok(new as i64);
     }
     hold(w, id);
-    match with_fds(w, t, |fds| fds.put(new, id, false))? {
-        Ok(before) => {
+    match with_fds(w, t, |fds| fds.put(new, id, false)) {
+        Ok(Ok(before)) => {
             if let Some(before) = before {
                 release(w, before);
             }
             Ok(new as i64)
         }
-        Err(e) => {
+        Ok(Err(e)) | Err(e) => {
             release(w, id);
             Err(e)
         }
@@ -1811,16 +3713,11 @@ pub fn sys_fcntl(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
     let id = open_of(w, t, fd)?;
     match what {
         F_DUPFD | F_DUPFD_CLOEXEC => {
-            hold(w, id);
-            match with_fds(w, t, |fds| {
-                fds.add(id, what == F_DUPFD_CLOEXEC, arg as usize)
-            })? {
-                Ok(new) => Ok(new as i64),
-                Err(e) => {
-                    release(w, id);
-                    Err(e)
-                }
+            if arg >= FDS_MOST as u64 {
+                return Err(EINVAL);
             }
+            hold(w, id);
+            give_fd(w, t, id, what == F_DUPFD_CLOEXEC, arg as usize)
         }
         F_GETFD => Ok(with_fds(w, t, |fds| fds.cloexec(fd))?? as i64),
         F_SETFD => with_fds(w, t, |fds| {
@@ -1829,90 +3726,130 @@ pub fn sys_fcntl(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
         .map(|()| 0),
         F_GETFL => Ok(flags(w, id) as i64),
         F_SETFL => {
-            let can_change = O_APPEND | O_NONBLOCK;
-            let seat = &mut w.files.opens[id as usize];
-            seat.flags = seat.flags & !can_change | arg as u32 & can_change;
+            if flags(w, id) & O_PATH != 0 {
+                return Err(EBADF);
+            }
+            // Only these can change after the opening; the others are passed over, as on Linux.
+            set_flags(
+                w,
+                id,
+                O_APPEND | O_NONBLOCK | O_DIRECT | O_NOATIME,
+                arg as u32,
+            );
             Ok(0)
         }
-        _ => Err(EINVAL),
+        F_GETPIPE_SZ | F_SETPIPE_SZ => with_open(w, id, |open, w| open.control(w, what, arg))?,
+        _ => {
+            // Not built, among others: locks on parts of a file (F_GETLK, F_SETLK, F_SETLKW).
+            let _ = (F_GETLK, F_SETLK, F_SETLKW);
+            crate::calls::refused_code(w, "fcntl", what as u64);
+            Err(EINVAL)
+        }
     }
 }
 
 pub fn sys_ioctl(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
-    let (what, arg) = (a[1] as u32, a[2]);
-    let id = open_of(w, t, a[0] as i32)?;
-    let space = w.space_of(t)?;
-    if what == FIONBIO {
-        // FIONBIO works on everything (8.5): it is the O_NONBLOCK flag.
-        let on: u32 = mem::read(w, space, arg)?;
-        let seat = &mut w.files.opens[id as usize];
-        seat.flags = seat.flags & !O_NONBLOCK | if on != 0 { O_NONBLOCK } else { 0 };
-        return Ok(0);
+    let (fd, what, arg) = (a[0] as i32, a[1] as u32, a[2]);
+    let id = open_of(w, t, fd)?;
+    if flags(w, id) & O_PATH != 0 {
+        return Err(EBADF);
     }
-    mem::with(w, space, |m, w| {
-        with_open(w, id, |open, w| open.ioctl(w, what, arg, m))
-    })??
+    let space = w.space_of(t)?;
+    match what {
+        FIONBIO => {
+            // FIONBIO works on everything (8.5): it is the O_NONBLOCK flag.
+            let on: u32 = mem::read(w, space, arg)?;
+            set_flags(w, id, O_NONBLOCK, if on != 0 { O_NONBLOCK } else { 0 });
+            Ok(0)
+        }
+        FIOCLEX | FIONCLEX => {
+            with_fds(w, t, |fds| fds.set_cloexec(fd, what == FIOCLEX))??;
+            Ok(0)
+        }
+        _ => {
+            let result = mem::with(w, space, |m, w| {
+                with_open(w, id, |open, w| open.ioctl(w, what, arg, m))
+            })??;
+            if result == Err(ENOTTY) {
+                // TCGETS, TIOCGWINSZ and TIOCGPGRP answer "not a terminal" on pipes
+                // and files (8.5); so does every code that nothing here knows.
+                crate::calls::refused_code(w, "ioctl", what as u64);
+            }
+            result
+        }
+    }
 }
 
-/// getdents64: the names in a folder. Thin: one record after another, `.` and `..` first.
+/// getdents64: the names in a folder, as records of Linux: the number of the
+/// node (8 bytes), the place to go on from (8), the length of the record (2),
+/// the kind (1), the name with a zero byte, filled up to a multiple of 8.
 pub fn sys_getdents64(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
-    let (to, room) = (a[1], a[2] as usize);
+    let (to, room) = (a[1], (a[2] as usize).min(CHUNK));
     let id = open_of(w, t, a[0] as i32)?;
+    if flags(w, id) & O_PATH != 0 {
+        return Err(EBADF);
+    }
     let ino = ino_of(w, id).ok_or(ENOTDIR)?;
-    let parent = w.files.node(ino)?.parent;
-    let mut entries: Vec<(Vec<u8>, Ino)> = vec![(b".".to_vec(), ino), (b"..".to_vec(), parent)];
-    entries.extend(
-        w.files
-            .folder(ino)?
-            .iter()
-            .map(|(name, ino)| (name.clone(), *ino)),
-    );
-    // The position of the open folder counts the entries already given.
-    let start = with_open(w, id, |open, w| open.seek(w, 0, SEEK_CUR))?? as usize;
-    let mut out = Vec::new();
-    let mut given = 0;
-    for (name, entry) in entries.iter().skip(start) {
+    view(w).need_folder(ino)?;
+    let start = with_open(w, id, |open, w| open.seek(w, 0, SEEK_CUR))??;
+    let node = w.files.node(ino)?;
+    let mut out: Vec<u8> = Vec::new();
+    let mut pos = start;
+    let mut full = false;
+    // Adds one record. False if it does not fit any more.
+    let mut emit = |next: u64, name: &[u8], ino: u64, kind: u8| {
         let len = (19 + name.len() + 1).div_ceil(8) * 8;
         if out.len() + len > room {
-            break;
+            return false;
         }
-        let kind = match w.files.node(*entry).map(|n| &n.kind) {
-            Ok(Kind::Folder(_)) => 4,
-            Ok(Kind::Link(_) | Kind::SelfLink) => 10,
-            Ok(Kind::Device(_)) => 2,
-            _ => 8,
-        };
         let at = out.len();
         out.resize(at + len, 0);
-        out[at..at + 8].copy_from_slice(&(*entry as u64).to_le_bytes());
-        out[at + 8..at + 16].copy_from_slice(&((start + given + 1) as u64).to_le_bytes());
+        out[at..at + 8].copy_from_slice(&ino.to_le_bytes());
+        out[at + 8..at + 16].copy_from_slice(&next.to_le_bytes());
         out[at + 16..at + 18].copy_from_slice(&(len as u16).to_le_bytes());
         out[at + 18] = kind;
         out[at + 19..at + 19 + name.len()].copy_from_slice(name);
-        given += 1;
+        true
+    };
+    // A folder that was removed has no names left, not even `.` and `..`.
+    if node.links > 0 {
+        for (place, name, to) in [(0, &b"."[..], ino), (1, &b".."[..], node.parent)] {
+            if pos == place && !full {
+                full = !emit(place + 1, name, to as u64, DT_DIR);
+                pos += !full as u64;
+            }
+        }
+        match &node.kind {
+            Kind::Folder(names) if !full && pos >= 2 => {
+                for (place, name, to, kind) in names.from(pos - 2) {
+                    if !emit(place + 3, name, to as u64, kind) {
+                        full = true;
+                        break;
+                    }
+                    pos = place + 3;
+                }
+            }
+            Kind::FdDir(pid) if !full && pos >= 2 => {
+                // One link for each file number of the process, worked out now.
+                let numbers = w.procs.get(*pid).map(|p| p.fds.list()).unwrap_or_default();
+                let first = pos - 2;
+                for (fd, _) in numbers.into_iter().filter(|(fd, _)| *fd as u64 >= first) {
+                    let shown = (*pid as u64) << 16 | fd as u64;
+                    if !emit(fd as u64 + 3, &number(fd as u64), shown, DT_LNK) {
+                        full = true;
+                        break;
+                    }
+                    pos = fd as u64 + 3;
+                }
+            }
+            _ => {}
+        }
     }
-    if given == 0 && start < entries.len() {
-        return Err(EINVAL); // the buffer is too small for one name
+    if out.is_empty() && full {
+        return Err(EINVAL); // the room is too small for one name
     }
-    with_open(w, id, |open, w| {
-        open.seek(w, (start + given) as i64, SEEK_SET)
-    })??;
     let space = w.space_of(t)?;
     mem::put(w, space, to, &out)?;
+    with_open(w, id, |open, w| open.seek(w, pos as i64, SEEK_SET))??;
     Ok(out.len() as i64)
 }
-
-// Calls of this file that the first slice does not have yet.
-crate::not_yet!(
-    sys_pwritev,
-    sys_sendfile,
-    sys_statfs,
-    sys_statx,
-    sys_faccessat2,
-    sys_fadvise64,
-    sys_fchown,
-    sys_fdatasync,
-    sys_fsync,
-    sys_link,
-    sys_writev,
-);

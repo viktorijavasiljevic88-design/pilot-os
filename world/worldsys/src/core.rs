@@ -9,14 +9,29 @@
 //!
 //! # The loop (contract, 8.2)
 //!
-//! One thread, no locks. `turn` is one round:
+//! One thread of control, no locks. `turn` is one round:
 //!
 //! 1. If `WorldInfo.epoch` changed, the world was put back: `after_put_back`.
-//! 2. Take the messages of the door.
+//! 2. Take the messages of the door; wake what waits for a time that has come.
 //! 3. If the thread that ran last can go on and its turn is not over, it
 //!    goes on. Else every waiting call runs again (if something has changed,
 //!    or a time has come), and the next thread in line is chosen.
-//! 4. If a thread can run: ENTER, then handle why it came back. Else WAIT.
+//! 4. If a thread can run: its signals are taken, then ENTER, then the reason
+//!    why it came back is handled. Else WAIT, for a message from the door or
+//!    until the nearest time that something waits for.
+//!
+//! CONTRACT? 8.2 shows "take messages; wake threads" in every round. Here the
+//! loop asks the kernel for messages and for the time only in every 32nd
+//! round, and whenever ENTER says TIMEUP or WAIT comes back. A kernel call
+//! for each, in every round, would cost more than the Linux call that the
+//! round is for. Nothing is lost by it: ENTER gets the nearest waiting time
+//! as its `until`, so the kernel itself says when a time has come, and a
+//! message from the door waits 10 ms at most.
+//!
+//! **Fair turns.** A thread keeps the processor until its call waits, until
+//! ENTER says TIMEUP (10 ms at most), or until 32 rounds are over. Then the
+//! next thread that can run gets its turn, in the order of their numbers. So a
+//! busy loop cannot starve the shell: every other thread runs after 10 ms.
 //!
 //! # The restart rule (contract, 8.2)
 //!
@@ -34,7 +49,35 @@
 //! The small note of 8.2 ("until when it waits, and whether it was woken") is
 //! `Thread.note`. `wait_until` sets it at the first run of a call and reads
 //! it at every later run, so a time limit does not start again from zero.
-//! The note is forgotten when the call has ended.
+//! `futex` marks a waiter as woken there, so a wake is not lost. The note is
+//! forgotten when the call has ended. The broken build `bad_note` forgets it
+//! at every run; tests/process_restart.rs then fails.
+//!
+//! # Signals
+//!
+//! A signal is first only noted: for a process in `Proc.pending` (kill), for
+//! one thread in `Thread.pending` (tgkill, a broken pipe). What it carries
+//! (`Info`) is kept next to it. The loop acts on it when a thread that may
+//! take it is about to run, or while its call waits: `take_signal`. What
+//! happens then is the process's choice (`Proc.actions`): nothing, the end or
+//! the stop of the process, or a handler. Three signals act when they are
+//! sent, because nothing can hold them back: SIGKILL ends the process,
+//! SIGSTOP stops it, SIGCONT lets it go on.
+//!
+//! For a handler the loop builds Linux's frame on the program's stack, or on
+//! the second stack that the program named with `sigaltstack` (8.5): the
+//! return address, the saved registers, the signal's details, and the
+//! 512-byte floating-point image. The handler returns through
+//! `rt_sigreturn`, which loads every register from the frame as the handler
+//! left it.
+//!
+//! A handler that comes while a call waits ends that call with EINTR. If the
+//! program asked for SA_RESTART, the call runs again after the handler; calls
+//! that wait for a time or for a signal (sleep, poll, pause, a futex with a
+//! time limit) end with EINTR all the same, as on Linux.
+//!
+//! A fault of the program itself (a bad address, an instruction that is not
+//! allowed) becomes a signal with the address and the reason in its details.
 //!
 //! # The world's clock
 //!
@@ -42,13 +85,23 @@
 //! value after a put-back and never jumps back. All waiting times are kept on
 //! it. The date (`wall`) comes from the kernel as it is.
 //!
+//! # A mistake inside the world kernel
+//!
+//! The world kernel does not repair itself. If it finds its own books wrong
+//! it panics: one line in the log, then `ud2` (bare.rs). The kernel marks the
+//! world as Broken (7.1), and the floor puts the whole world back to its last
+//! moment (10.7). So nothing half-changed stays: all of world memory is
+//! replaced. What a program can cause is never a panic: a fault that cannot
+//! be handed to the program as a signal (no room for the frame, no way back
+//! from the handler) ends that process with SIGSEGV, and a thread that the
+//! kernel refuses to enter ends its process with SIGKILL.
+//!
 //! # What is thin here
 //!
-//! Signals work for one thread per process: settings, masks, handlers,
-//! `rt_sigreturn`, `rt_sigsuspend`. Missing: a second stack for handlers
-//! (sigaltstack), stopping and continuing a process (SIGSTOP, SIGCONT), more
-//! than one signal of a kind at a time, and the choice of a thread when a
-//! process has several. Threads of one process and futex are missing.
+//! Real-time signals (32 to 64) do not queue: a second one of the same number
+//! that comes before the first is handled is merged with it, like a plain
+//! signal. Processor time per thread is an estimate: the time between two
+//! looks at the clock, shared out by rounds.
 
 use crate::linux::nr;
 use crate::linux::*;
@@ -77,9 +130,75 @@ pub struct Note {
     pub until: u64,
     /// Someone has woken this call on purpose (futex).
     pub woken: bool,
-    /// For the call's own use: what it has already done (vfork: the child it made).
+    /// For the call's own use: what it has already done (vfork: the child it
+    /// made), or what it waits for (futex: the address).
     pub value: u64,
+    /// Counts the waits of the world: who began to wait first is woken first.
+    pub order: u64,
 }
+
+/// The second stack for handlers that a thread named with `sigaltstack`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct AltStack {
+    pub sp: u64,
+    /// 0 = there is none.
+    pub size: u64,
+    /// The flags as the program gave them: 0, SS_AUTODISARM, or SS_DISABLE
+    /// after it switched the stack off. A frame carries them as they are.
+    pub flags: u32,
+}
+
+/// What a signal carries: the part of Linux's `siginfo` that this world kernel fills.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Info {
+    pub signal: u32,
+    /// si_code: `SI_USER` (kill), `SI_TKILL`, `SI_KERNEL`, or a reason of this signal (`SEGV_MAPERR`).
+    pub code: i32,
+    /// kill, tgkill: the process that sent it. SIGCHLD: the child.
+    pub pid: Pid,
+    /// SIGCHLD: the exit code, or the signal that ended or stopped the child.
+    pub status: i32,
+    /// A fault: the address.
+    pub addr: u64,
+    /// A fault: the exception number and the error code of the processor, for the saved context.
+    pub trap: u64,
+    pub error: u64,
+}
+
+impl Info {
+    /// A signal that a process sent with kill.
+    pub fn from(signal: u32, sender: Pid) -> Info {
+        Info {
+            signal,
+            code: SI_USER,
+            pid: sender,
+            ..Info::default()
+        }
+    }
+}
+
+// si_code values of Linux's public headers.
+pub const SI_USER: i32 = 0;
+pub const SI_KERNEL: i32 = 0x80;
+pub const SI_TKILL: i32 = -6;
+pub const SEGV_MAPERR: i32 = 1;
+pub const SEGV_ACCERR: i32 = 2;
+pub const BUS_ADRALN: i32 = 1;
+pub const BUS_ADRERR: i32 = 2;
+pub const ILL_ILLOPN: i32 = 2;
+pub const FPE_INTDIV: i32 = 1;
+pub const TRAP_BRKPT: i32 = 1;
+pub const CLD_EXITED: i32 = 1;
+pub const CLD_KILLED: i32 = 2;
+pub const CLD_DUMPED: i32 = 3;
+pub const CLD_STOPPED: i32 = 5;
+pub const CLD_CONTINUED: i32 = 6;
+
+// sigaltstack.
+const SS_ONSTACK: u32 = 1;
+const SS_DISABLE: u32 = 2;
+const SS_AUTODISARM: u32 = 1 << 31;
+const MINSIGSTKSZ: u64 = 2048;
 
 pub struct Thread {
     pub tid: Tid,
@@ -93,6 +212,8 @@ pub struct Thread {
     /// Signals for this thread that have come and were not handled yet.
     /// (Signals for the whole process are in `proc::Proc.pending`.)
     pub pending: u64,
+    /// What each pending signal carries.
+    pub infos: Vec<Info>,
     /// While the thread waits in rt_sigsuspend: the mask to go back to.
     pub suspended: Option<u64>,
     /// set_tid_address and set_robust_list: kept for the end of the thread.
@@ -100,6 +221,12 @@ pub struct Thread {
     pub robust_list: u64,
     /// Which table of each kind it uses (14.3). Copied from its maker.
     pub tables: crate::Tables,
+    /// The second stack for handlers.
+    pub alt: AltStack,
+    /// Processor time that this thread has used, in nanoseconds (an estimate).
+    pub cpu: u64,
+    /// Its name (prctl PR_SET_NAME), up to 15 bytes; all zero = the name of the program.
+    pub name: [u8; 16],
 }
 
 pub struct Core {
@@ -118,6 +245,8 @@ pub struct Core {
     /// Counts changes. Waiting calls run again when it has moved.
     changes: u64,
     retried_at: u64,
+    /// Counts the waits that began (`Note.order`).
+    waits: u64,
     /// Messages for the door that found no room on the wire yet.
     outbox: VecDeque<Vec<u8>>,
     /// Room for one message from the door.
@@ -130,10 +259,18 @@ pub struct Core {
     /// A kernel call for each, in every round, would cost more than the Linux
     /// call that the round is for. 0 = look now.
     look_in: u32,
+    /// Which threads ran since the loop last looked at the clock, and for how
+    /// many rounds each. The time between two looks is shared out by these.
+    ran: Vec<(Tid, u32)>,
+    /// The world's clock at the last look.
+    cpu_mark: u64,
     /// Messages that could not be used, for the log.
     pub dropped: u32,
     /// The places of the door: (number, name, host).
     pub places: Vec<(u8, Vec<u8>, Vec<u8>)>,
+    /// Only in the broken build `bad_random_pool` (T11): random bytes kept for later.
+    #[cfg(feature = "bad_random_pool")]
+    pool: Vec<u8>,
 }
 
 impl Default for Core {
@@ -155,14 +292,19 @@ impl Core {
             seen_epoch: u64::MAX,
             changes: 0,
             retried_at: 0,
+            waits: 0,
             outbox: VecDeque::new(),
             inbox: Vec::new(),
             door_ready: false,
             hello_id: 0,
             next_id: 1,
             look_in: 0,
+            ran: Vec::new(),
+            cpu_mark: 0,
             dropped: 0,
             places: Vec::new(),
+            #[cfg(feature = "bad_random_pool")]
+            pool: Vec::new(),
         }
     }
 
@@ -203,6 +345,14 @@ fn new_frame(w: &mut World) -> Result<u64, Errno> {
     Ok(w.core.free_frames.pop().unwrap())
 }
 
+/// The floating-point registers of a program that starts, and of a handler
+/// that starts: everything zero but the two control words (8.1).
+fn fresh_fx(fx: &mut [u8; 512]) {
+    fx.fill(0);
+    fx[0..2].copy_from_slice(&abi::FCW_START.to_le_bytes());
+    fx[24..28].copy_from_slice(&abi::MXCSR_START.to_le_bytes());
+}
+
 /// Registers of a program that starts: everything zero but these.
 fn fresh(f: &mut Frame, rip: u64, rsp: u64) {
     // SAFETY: a Frame is plain numbers; all zero is a valid one.
@@ -210,8 +360,7 @@ fn fresh(f: &mut Frame, rip: u64, rsp: u64) {
     f.rip = rip;
     f.gpr[7] = rsp;
     f.rflags = abi::RFLAGS_SET;
-    f.fx[0..2].copy_from_slice(&abi::FCW_START.to_le_bytes());
-    f.fx[24..28].copy_from_slice(&abi::MXCSR_START.to_le_bytes());
+    fresh_fx(&mut f.fx);
 }
 
 /// Makes a thread of process `pid` with the number `tid`.
@@ -219,7 +368,8 @@ fn fresh(f: &mut Frame, rip: u64, rsp: u64) {
 /// - `like` = None: a program starts at `rip` with the stack pointer `rsp`.
 /// - `like` = Some(t): fork or clone. The new thread gets the registers of
 ///   thread `t` as they are after its call, with 0 as the result of the call,
-///   and `rsp` as its stack pointer if that is not 0.
+///   and `rsp` as its stack pointer if that is not 0. It also gets the mask,
+///   the tables and the second stack of `t`.
 pub fn new_thread(
     w: &mut World,
     pid: Pid,
@@ -229,16 +379,15 @@ pub fn new_thread(
     rsp: u64,
 ) -> Result<Tid, Errno> {
     let at = new_frame(w)?;
-    let mut mask = 0;
     // SAFETY: as in `frame`.
     let f = unsafe { &mut *(w.base.add(at as usize) as *mut Frame) };
-    match like {
-        Some(t) => {
-            let from = w.core.threads[&t].frame;
+    let (mut mask, mut alt, mut tables) = (0, AltStack::default(), crate::Tables::default());
+    match like.and_then(|t| w.core.threads.get(&t)) {
+        Some(maker) => {
             // SAFETY: two different frames inside world memory, 1,024 bytes each.
             unsafe {
                 core::ptr::copy_nonoverlapping(
-                    w.base.add(from as usize),
+                    w.base.add(maker.frame as usize),
                     w.base.add(at as usize),
                     1024,
                 )
@@ -247,14 +396,11 @@ pub fn new_thread(
             if rsp != 0 {
                 f.gpr[7] = rsp;
             }
-            mask = w.core.threads[&t].mask;
+            // A new thread or process copies the handles of its maker (14.3).
+            (mask, alt, tables) = (maker.mask, maker.alt, maker.tables);
         }
         None => fresh(f, rip, rsp),
     }
-    // A new thread or process copies the handles of its maker (14.3).
-    let tables = like
-        .and_then(|maker| w.core.thread(maker))
-        .map_or(crate::Tables::default(), |maker| maker.tables);
     let thread = Thread {
         tid,
         pid,
@@ -263,10 +409,14 @@ pub fn new_thread(
         note: Note::default(),
         mask,
         pending: 0,
+        infos: Vec::new(),
         suspended: None,
         clear_tid: 0,
         robust_list: 0,
         tables,
+        alt,
+        cpu: 0,
+        name: [0; 16],
     };
     w.core.threads.insert(tid, thread);
     if let Some(proc) = w.procs.get_mut(pid) {
@@ -282,154 +432,390 @@ pub fn end_thread(w: &mut World, t: Tid) {
     }
 }
 
-/// execve: the thread starts a new program.
+/// execve: the thread starts a new program. Its mask and its pending signals stay.
 pub fn restart_thread(w: &mut World, t: Tid, rip: u64, rsp: u64) {
     fresh(frame(w, t), rip, rsp);
     if let Some(thread) = w.core.thread_mut(t) {
         thread.state = State::Ready;
         thread.note = Note::default();
+        thread.suspended = None;
         thread.clear_tid = 0;
         thread.robust_list = 0;
+        thread.alt = AltStack::default();
+        thread.name = [0; 16];
     }
 }
 
-// ---------------------------------------------------------------------------
-// Signals
-// ---------------------------------------------------------------------------
-//
-// A signal is first only noted: for a process in `Proc.pending` (kill), for
-// one thread in `Thread.pending`. The loop acts on it when the thread is about
-// to run, or while its call waits: `take_signal`. What happens then is the
-// process's choice (`Proc.actions`): nothing, the end of the process, or a
-// handler. For a handler the loop builds what Linux builds on the program's
-// stack (the saved registers, the signal's facts), and points the thread at
-// the handler. The handler returns through rt_sigreturn, which puts the
-// saved registers back.
-//
-// A handler that comes while a call waits ends that call with EINTR, or, if
-// the program asked for SA_RESTART, lets it run again after the handler.
+/// execve by a thread that is not the first one of its process: it becomes
+/// the first one and gets the number of the process. No thread may have
+/// that number any more.
+pub fn renumber_thread(w: &mut World, t: Tid, to: Tid) {
+    if t == to || w.core.threads.contains_key(&to) {
+        return;
+    }
+    if let Some(mut thread) = w.core.threads.remove(&t) {
+        thread.tid = to;
+        w.core.threads.insert(to, thread);
+        if w.core.last_run == t {
+            w.core.last_run = to;
+        }
+    }
+}
 
-/// Notes a signal for one thread.
-pub fn pend(w: &mut World, t: Tid, signal: u32) {
-    if let Some(thread) = w.core.thread_mut(t).filter(|_| (1..=64).contains(&signal)) {
-        thread.pending |= 1 << (signal - 1);
+/// True if thread `t` exists and its process is not stopped.
+fn runs(w: &World, t: Tid) -> bool {
+    w.core
+        .thread(t)
+        .is_some_and(|thread| w.procs.get(thread.pid).is_some_and(|p| p.stopped == 0))
+}
+
+fn is_ready(w: &World, t: Tid) -> bool {
+    w.core
+        .thread(t)
+        .is_some_and(|thread| thread.state == State::Ready)
+        && runs(w, t)
+}
+
+fn is_waiting(w: &World, t: Tid) -> bool {
+    w.core
+        .thread(t)
+        .is_some_and(|thread| thread.state == State::Waiting)
+        && runs(w, t)
+}
+
+// ---------------------------------------------------------------------------
+// Signals: sending
+// ---------------------------------------------------------------------------
+
+const fn bit(signal: u32) -> u64 {
+    1 << (signal - 1)
+}
+
+/// SIGKILL and SIGSTOP cannot be blocked.
+const ALWAYS_OPEN: u64 = bit(SIGKILL) | bit(SIGSTOP);
+const STOPPERS: u64 = bit(SIGSTOP) | bit(SIGTSTP) | bit(SIGTTIN) | bit(SIGTTOU);
+
+/// What a signal does to a process that has not said what to do with it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ByDefault {
+    /// The process ends.
+    End,
+    /// The process ends; Linux would also write its memory into a file. A
+    /// world writes no such file, so the status never carries that flag.
+    Core,
+    Ignore,
+    Stop,
+}
+
+/// The default action of every signal, as signal(7) lists them.
+pub fn by_default(signal: u32) -> ByDefault {
+    const SIGXCPU: u32 = 24;
+    const SIGXFSZ: u32 = 25;
+    const SIGSYS: u32 = 31;
+    match signal {
+        SIGCHLD | SIGURG | SIGWINCH | SIGCONT => ByDefault::Ignore,
+        SIGSTOP => ByDefault::Stop,
+        // These three stop a process only if its group has a parent that can
+        // let it go on again. Linux drops them for a group without one (an
+        // "orphaned" group). Every group in a world is such a group: it was
+        // started by the hand, and the world kernel is no shell.
+        SIGTSTP | SIGTTIN | SIGTTOU => ByDefault::Ignore,
+        SIGQUIT | SIGILL | SIGTRAP | SIGABRT | SIGBUS | SIGFPE | SIGSEGV | SIGXCPU | SIGXFSZ
+        | SIGSYS => ByDefault::Core,
+        _ => ByDefault::End,
+    }
+}
+
+/// Keeps what a pending signal carries. A signal that is pending already keeps what it had.
+fn keep_info(infos: &mut Vec<Info>, info: Info) {
+    if !infos.iter().any(|i| i.signal == info.signal) {
+        infos.push(info);
+    }
+}
+
+fn take_info(infos: &mut Vec<Info>, signal: u32) -> Option<Info> {
+    let at = infos.iter().position(|i| i.signal == signal)?;
+    Some(infos.swap_remove(at))
+}
+
+/// Forgets pending signals of a process and of all its threads.
+fn forget_pending(w: &mut World, pid: Pid, signals: u64) {
+    let Some(proc) = w.procs.get_mut(pid) else {
+        return;
+    };
+    proc.pending &= !signals;
+    proc.infos.retain(|i| bit(i.signal) & signals == 0);
+    for t in proc.threads.clone() {
+        if let Some(thread) = w.core.threads.get_mut(&t) {
+            thread.pending &= !signals;
+            thread.infos.retain(|i| bit(i.signal) & signals == 0);
+        }
+    }
+}
+
+/// Sends a signal: to the process `pid` (`thread` = None), or to one of its
+/// threads. Nothing happens if there is no such process or thread.
+///
+/// SIGKILL ends the process at once, SIGSTOP stops it at once, and SIGCONT
+/// lets a stopped process go on at once. Every other signal is noted, and
+/// `take_signal` acts on it when a thread can take it.
+pub fn raise(w: &mut World, pid: Pid, thread: Option<Tid>, info: Info) {
+    let signal = info.signal;
+    if signal == 0 || signal > 64 {
+        return;
+    }
+    let Some(proc) = w.procs.get(pid).filter(|p| p.ended.is_none()) else {
+        return;
+    };
+    if thread.is_some_and(|t| !proc.threads.contains(&t)) {
+        return;
+    }
+    match signal {
+        SIGKILL => return proc::end_process(w, pid, SIGKILL as i32),
+        SIGSTOP => {
+            forget_pending(w, pid, bit(SIGCONT));
+            return proc::stop(w, pid, SIGSTOP);
+        }
+        SIGCONT => {
+            forget_pending(w, pid, STOPPERS);
+            proc::resume(w, pid);
+        }
+        _ if STOPPERS & bit(signal) != 0 => forget_pending(w, pid, bit(SIGCONT)),
+        _ => {}
+    }
+    match thread {
+        Some(t) => {
+            if let Some(thread) = w.core.threads.get_mut(&t) {
+                thread.pending |= bit(signal);
+                keep_info(&mut thread.infos, info);
+            }
+        }
+        None => {
+            if let Some(proc) = w.procs.get_mut(pid) {
+                proc.pending |= bit(signal);
+                keep_info(&mut proc.infos, info);
+            }
+        }
     }
     changed(w);
 }
 
-/// SIGKILL and SIGSTOP cannot be blocked.
-const ALWAYS_OPEN: u64 = 1 << (SIGKILL - 1) | 1 << (SIGSTOP - 1);
+/// Notes a signal for one thread.
+pub fn pend(w: &mut World, t: Tid, signal: u32) {
+    let pid = w.pid_of(t);
+    let info = Info {
+        signal,
+        code: SI_TKILL,
+        ..Info::default()
+    };
+    raise(w, pid, Some(t), info);
+}
+
+/// A process has chosen to ignore these signals: those that are pending are dropped.
+fn drop_ignored(w: &mut World, pid: Pid, signal: u32, action: &SigAction) {
+    let ignored = action.handler == SIG_IGN
+        || (action.handler == SIG_DFL && by_default(signal) == ByDefault::Ignore);
+    if ignored {
+        forget_pending(w, pid, bit(signal));
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Signals: taking
+// ---------------------------------------------------------------------------
 
 /// The signals that thread `t` can take now.
 fn open_signals(w: &World, t: Tid) -> u64 {
     let Some(thread) = w.core.thread(t) else {
         return 0;
     };
-    let for_all = w.procs.get(thread.pid).map_or(0, |p| p.pending);
-    (thread.pending | for_all) & !thread.mask
+    let Some(proc) = w.procs.get(thread.pid) else {
+        return 0;
+    };
+    let mut open = thread.pending & !thread.mask;
+    let for_all = proc.pending & !thread.mask;
+    if for_all != 0 {
+        // A signal for the whole process goes to its first thread. Another
+        // thread takes only what the first thread has blocked, or everything
+        // if the first thread is gone.
+        open |= match w.core.thread(proc.pid).filter(|_| t != proc.pid) {
+            Some(first) => for_all & first.mask,
+            None => for_all,
+        };
+    }
+    open
 }
 
-/// Calls that end with EINTR when a handler comes, even with SA_RESTART.
+/// Calls that end with EINTR when a handler comes, even with SA_RESTART
+/// (signal(7): calls that wait for a time or for a signal).
 fn never_runs_again(number: u64) -> bool {
     [
         nr("clock_nanosleep"),
         nr("poll"),
         nr("epoll_pwait"),
         nr("rt_sigsuspend"),
+        nr("pause"),
     ]
     .contains(&number)
 }
 
-/// Acts on one signal that thread `t` can take. False if there was none.
-/// Afterwards the thread, and its whole process, may be gone.
-fn take_signal(w: &mut World, t: Tid) -> bool {
-    let open = open_signals(w, t);
-    if open == 0 {
-        return false;
-    }
-    let signal = open.trailing_zeros() + 1;
-    let bit = 1u64 << (signal - 1);
-    let pid = w.pid_of(t);
-    // A parent that waits for its vfork child shares its memory with the child
-    // and must not run, also not a handler. Its signals wait with it.
-    let in_vfork = w
+/// True while thread `t` waits for a child that runs in its memory (vfork).
+/// It must not run, also not a handler.
+fn lends_memory(w: &mut World, t: Tid) -> bool {
+    let waits = w
         .core
         .thread(t)
         .is_some_and(|thread| thread.state == State::Waiting && thread.note.value != 0);
-    if in_vfork && [nr("clone"), nr("vfork")].contains(&frame(w, t).gpr[0]) {
+    waits && [nr("clone"), nr("vfork")].contains(&frame(w, t).gpr[0])
+}
+
+/// Acts on one signal that thread `t` can take. False if there was none.
+/// Afterwards the thread, and its whole process, may be gone or stopped.
+fn take_signal(w: &mut World, t: Tid) -> bool {
+    if !runs(w, t) {
         return false;
     }
-    let Some(proc) = w.procs.get_mut(pid) else {
+    let open = open_signals(w, t);
+    if open == 0 || lends_memory(w, t) {
         return false;
-    };
-    proc.pending &= !bit;
-    let action = proc.actions[signal as usize];
+    }
+    let signal = open.trailing_zeros() + 1;
+    let pid = w.pid_of(t);
+    // Take it out of the books: the thread's own first, else the one for the whole process.
     let thread = w.core.threads.get_mut(&t).unwrap();
-    thread.pending &= !bit;
-    if action.handler == SIG_IGN || (action.handler == SIG_DFL && !proc::ends_by_default(signal)) {
+    let info = if thread.pending & bit(signal) != 0 {
+        thread.pending &= !bit(signal);
+        take_info(&mut thread.infos, signal)
+    } else {
+        let proc = w.procs.get_mut(pid).unwrap();
+        proc.pending &= !bit(signal);
+        take_info(&mut proc.infos, signal)
+    };
+    let info = info.unwrap_or(Info::from(signal, 0));
+    let action = w.procs.get(pid).unwrap().actions[signal as usize];
+    if action.handler == SIG_IGN {
         return true; // nothing happens
     }
     if action.handler == SIG_DFL {
-        proc::end_process(w, pid, signal as i32);
+        match by_default(signal) {
+            ByDefault::Ignore => {}
+            ByDefault::Stop => proc::stop(w, pid, signal),
+            ByDefault::End | ByDefault::Core => proc::end_process(w, pid, signal as i32),
+        }
         return true;
     }
+    let thread = w.core.threads.get_mut(&t).unwrap();
     if thread.state == State::Waiting {
         // The call that waits is over, or it runs again after the handler.
+        let note = thread.note;
         thread.state = State::Ready;
         thread.note = Note::default();
         let f = frame(w, t);
-        if action.flags & SA_RESTART == 0 || never_runs_again(f.gpr[0]) {
+        let (number, a) = (f.gpr[0], [f.gpr[5], f.gpr[4], f.gpr[3], f.gpr[10]]);
+        let limited = note.set && note.until != NO_LIMIT;
+        let again = action.flags & SA_RESTART != 0
+            && !never_runs_again(number)
+            && !(number == nr("futex") && limited);
+        if !again {
             f.gpr[0] = -(EINTR as i64) as u64;
             f.rip += 2;
         }
+        if number == nr("clock_nanosleep") && a[1] as u32 & TIMER_ABSTIME == 0 && a[3] != 0 {
+            // A sleep for a length of time tells how much of it is left.
+            let left = note.until.saturating_sub(now(w));
+            if let Ok(space) = w.space_of(t) {
+                let _ = mem::write(w, space, a[3], &timespec(left));
+            }
+        }
     }
-    run_handler(w, t, signal, &action, 0, 0);
+    run_handler(w, t, &action, &info);
     true
 }
 
-// Where things lie in what Linux puts on the stack for a handler (x86-64).
-const SIG_FRAME: usize = 440; // return address 8, context 304, facts 128
+// Where things lie in what Linux puts on the stack for a handler (x86-64,
+// `struct rt_sigframe` of the public headers): the return address, the
+// context (`ucontext`: flags, link, the stack, the registers, the mask), the
+// signal's details (`siginfo`).
+const SIG_FRAME: usize = 440; // return address 8, context 304, details 128
 const SIG_CONTEXT: usize = 8;
+const SIG_STACK: usize = SIG_CONTEXT + 16; // ss_sp 8, ss_flags 4 (+4), ss_size 8
 const SIG_REGS: usize = SIG_CONTEXT + 40;
 const SIG_MASK: usize = SIG_CONTEXT + 296;
 const SIG_FACTS: usize = SIG_CONTEXT + 304;
+/// The flag word of the context (8.5): the saved ss is valid and is put back
+/// strictly. Bit 0 would say that the floating-point image is longer than
+/// 512 bytes; a world has no such image.
+const UC_FLAGS: u64 = 6;
 /// The order of the registers in the saved context, as indexes into `Frame.gpr`:
 /// r8 to r15, rdi, rsi, rbp, rbx, rdx, rax, rcx, rsp.
 const SIG_ORDER: [usize; 16] = [8, 9, 10, 11, 12, 13, 14, 15, 5, 4, 6, 1, 3, 0, 2, 7];
 
-/// Points thread `t` at its handler for `signal`. `code` and `addr` are the
-/// facts of a fault (0 for a signal that someone sent).
-fn run_handler(w: &mut World, t: Tid, signal: u32, action: &SigAction, code: i32, addr: u64) {
+/// True if the stack pointer `sp` lies on the second stack `alt`.
+fn on_alt(alt: &AltStack, sp: u64) -> bool {
+    alt.size != 0 && alt.flags & SS_AUTODISARM == 0 && sp > alt.sp && sp - alt.sp <= alt.size
+}
+
+/// Points thread `t` at its handler for a signal: builds Linux's frame on
+/// the program's stack and sets the registers as 8.5 says.
+fn run_handler(w: &mut World, t: Tid, action: &SigAction, info: &Info) {
+    let signal = info.signal;
     let pid = w.pid_of(t);
     let Ok(space) = w.space_of(t) else { return };
     let thread = w.core.threads.get_mut(&t).unwrap();
     // The mask to go back to: the one from before rt_sigsuspend, if the thread was in it.
     let old_mask = thread.suspended.take().unwrap_or(thread.mask);
+    let alt = thread.alt;
     let f = frame(w, t);
-    // Below the program's stack pointer, leaving the 128 bytes that a function may use there.
-    let fx_at = (f.gpr[7].wrapping_sub(128 + 512)) & !63;
+    let sp = f.gpr[7];
+    // Below the program's stack pointer, leaving the 128 bytes that a function
+    // may use there. Or at the top of the second stack, if the program asked
+    // for that and is not on it already.
+    let mut top = sp.wrapping_sub(128);
+    let was_on_alt = on_alt(&alt, sp);
+    if action.flags & SA_ONSTACK != 0 && alt.size != 0 && !was_on_alt {
+        top = alt.sp.wrapping_add(alt.size);
+    }
+    let fx_at = top.wrapping_sub(512) & !63;
     let at = (fx_at.wrapping_sub(SIG_FRAME as u64) & !15).wrapping_sub(8);
     let mut b = [0u8; SIG_FRAME];
     let mut put = |at: usize, v: u64| b[at..at + 8].copy_from_slice(&v.to_le_bytes());
     put(0, action.restorer);
-    put(SIG_CONTEXT + 24, 2); // no other stack for signals
+    put(SIG_CONTEXT, UC_FLAGS);
+    // The second stack as the thread has it now. (Seen on Linux: the flags
+    // are those that the program gave, 0 if it never named a stack; whether
+    // the program runs on that stack right now is not told here.)
+    put(SIG_STACK, alt.sp);
+    put(SIG_STACK + 8, alt.flags as u64);
+    put(SIG_STACK + 16, alt.size);
     for (i, reg) in SIG_ORDER.into_iter().enumerate() {
         put(SIG_REGS + 8 * i, f.gpr[reg]);
     }
     put(SIG_REGS + 128, f.rip);
     put(SIG_REGS + 136, f.rflags);
     put(SIG_REGS + 144, 0x002B_0000_0000_0033); // cs, gs, fs, ss
+    put(SIG_REGS + 152, info.error);
+    put(SIG_REGS + 160, info.trap);
     put(SIG_REGS + 168, old_mask);
-    put(SIG_REGS + 176, addr);
+    put(SIG_REGS + 176, info.addr); // cr2
     put(SIG_REGS + 184, fx_at);
     put(SIG_MASK, old_mask);
-    put(SIG_FACTS, signal as u64); // si_signo, si_errno
-    put(SIG_FACTS + 8, code as u32 as u64); // si_code
-    put(SIG_FACTS + 16, if code != 0 { addr } else { pid as u64 }); // si_addr, or si_pid and si_uid
+    // The details: number, error number 0, reason; then what belongs to the reason.
+    put(SIG_FACTS, signal as u64);
+    put(SIG_FACTS + 8, info.code as u32 as u64);
+    let is_fault = info.code > 0 && [SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGTRAP].contains(&signal);
+    if is_fault {
+        put(SIG_FACTS + 16, info.addr);
+    } else {
+        put(SIG_FACTS + 16, info.pid as u64); // si_pid, and si_uid 0
+        if signal == SIGCHLD && info.code > 0 {
+            put(SIG_FACTS + 24, info.status as u32 as u64);
+        }
+    }
     let fx = f.fx;
     let written = mem::put(w, space, fx_at, &fx).and_then(|()| mem::put(w, space, at, &b));
-    if written.is_err() || action.restorer == 0 {
-        // No room for it on the stack, or no way back: the program cannot handle this signal.
+    if written.is_err() || action.flags & SA_RESTORER == 0 || action.restorer == 0 {
+        // No room for it on the stack, or no way back from the handler: the
+        // program cannot handle this signal. Linux ends it with SIGSEGV then.
         crate::log!("core: process {pid} cannot run its handler for signal {signal}; it ends");
         proc::end_process(w, pid, SIGSEGV as i32);
         return;
@@ -442,13 +828,22 @@ fn run_handler(w: &mut World, t: Tid, signal: u32, action: &SigAction, code: i32
     f.gpr[3] = at + SIG_CONTEXT as u64; // rdx
     f.gpr[0] = 0;
     f.rflags &= !0x500; // no single step, direction forward
+    fresh_fx(&mut f.fx); // a handler starts with fresh floating-point registers, as on Linux
     let thread = w.core.threads.get_mut(&t).unwrap();
     let own = if action.flags & SA_NODEFER != 0 {
         0
     } else {
-        1 << (signal - 1)
+        bit(signal)
     };
     thread.mask = (old_mask | action.mask | own) & !ALWAYS_OPEN;
+    if alt.flags & SS_AUTODISARM != 0 {
+        // The second stack is switched off while the handler runs; rt_sigreturn puts it back.
+        thread.alt = AltStack {
+            sp: 0,
+            size: 0,
+            flags: SS_DISABLE,
+        };
+    }
     if action.flags & SA_RESETHAND != 0
         && let Some(proc) = w.procs.get_mut(pid)
     {
@@ -456,8 +851,35 @@ fn run_handler(w: &mut World, t: Tid, signal: u32, action: &SigAction, code: i32
     }
 }
 
-/// rt_sigreturn: the end of a handler. Puts back the registers and the mask
-/// that `run_handler` saved on the program's stack.
+/// A fault of the program itself: its handler runs at once, if it has one
+/// and has not blocked the signal. Else the process ends.
+fn fatal(w: &mut World, t: Tid, info: Info) {
+    let signal = info.signal;
+    let pid = w.pid_of(t);
+    let action = w
+        .procs
+        .get(pid)
+        .map(|p| p.actions[signal as usize])
+        .unwrap_or_default();
+    let blocked = w
+        .core
+        .thread(t)
+        .is_none_or(|thread| thread.mask & bit(signal) != 0);
+    if action.handler > SIG_IGN && !blocked && signal != SIGKILL {
+        run_handler(w, t, &action, &info);
+        return;
+    }
+    let rip = frame(w, t).rip;
+    crate::log!(
+        "core: process {pid} ends by signal {signal}: address {:#x}, rip {rip:#x}",
+        info.addr
+    );
+    proc::end_process(w, pid, signal as i32);
+}
+
+/// rt_sigreturn: the end of a handler. Loads every register from the frame
+/// on the program's stack, as the handler left it (8.5), and the mask and
+/// the second stack that were saved there.
 pub fn sys_rt_sigreturn(w: &mut World, t: Tid, _a: &[u64; 6]) -> Res {
     let space = w.space_of(t)?;
     // The handler has returned into the restorer, which took the return address off the stack.
@@ -482,7 +904,18 @@ pub fn sys_rt_sigreturn(w: &mut World, t: Tid, _a: &[u64; 6]) -> Res {
     if has_fx {
         f.fx = fx;
     }
-    w.core.threads.get_mut(&t).unwrap().mask = get(&b, 296) & !ALWAYS_OPEN;
+    let sp = f.gpr[7];
+    let thread = w.core.threads.get_mut(&t).unwrap();
+    thread.mask = get(&b, 296) & !ALWAYS_OPEN;
+    // The second stack as the frame has it, taken as sigaltstack would take
+    // it: what makes no sense there changes nothing.
+    let saved = StackT {
+        sp: get(&b, 16),
+        flags: get(&b, 24) as u32,
+        pad: 0,
+        size: get(&b, 32),
+    };
+    let _ = set_alt(thread, sp, &saved);
     Err(GONE) // every register has its value; there is no result to write
 }
 
@@ -500,6 +933,124 @@ pub fn sys_rt_sigsuspend(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
         thread.mask = mask & !ALWAYS_OPEN;
     }
     Err(WAIT)
+}
+
+/// pause: waits until a handler has run. Then `take_signal` ends it with EINTR.
+pub fn sys_pause(_w: &mut World, _t: Tid, _a: &[u64; 6]) -> Res {
+    Err(WAIT)
+}
+
+/// `stack_t` of Linux.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct StackT {
+    sp: u64,
+    flags: u32,
+    pad: u32,
+    size: u64,
+}
+
+/// Gives a thread a new second stack, or switches it off, as sigaltstack does.
+/// `sp` is the thread's stack pointer: a stack that is in use cannot be changed.
+fn set_alt(thread: &mut Thread, sp: u64, wanted: &StackT) -> Result<(), Errno> {
+    if on_alt(&thread.alt, sp) {
+        return Err(EPERM); // not while a handler runs on it
+    }
+    let mode = wanted.flags & !SS_AUTODISARM;
+    if mode != 0 && mode != SS_DISABLE && mode != SS_ONSTACK {
+        return Err(EINVAL);
+    }
+    thread.alt = if mode == SS_DISABLE {
+        AltStack {
+            sp: 0,
+            size: 0,
+            flags: wanted.flags,
+        }
+    } else if wanted.size < MINSIGSTKSZ {
+        return Err(ENOMEM);
+    } else {
+        AltStack {
+            sp: wanted.sp,
+            size: wanted.size,
+            flags: wanted.flags,
+        }
+    };
+    Ok(())
+}
+
+/// sigaltstack: names a second stack for handlers, and tells the present one.
+pub fn sys_sigaltstack(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
+    let (new, old) = (a[0], a[1]);
+    let space = w.space_of(t)?;
+    let sp = frame(w, t).gpr[7];
+    let alt = w.core.thread(t).ok_or(ESRCH)?.alt;
+    if new != 0 {
+        let wanted: StackT = mem::read(w, space, new)?;
+        set_alt(w.core.thread_mut(t).ok_or(ESRCH)?, sp, &wanted)?;
+    }
+    if old != 0 {
+        // "There is none", "you are on it", or neither; and the wish to have it switched off in handlers.
+        let state = if alt.size == 0 {
+            SS_DISABLE
+        } else if on_alt(&alt, sp) {
+            SS_ONSTACK
+        } else {
+            0
+        };
+        let was = StackT {
+            sp: alt.sp,
+            flags: state | alt.flags & SS_AUTODISARM,
+            pad: 0,
+            size: alt.size,
+        };
+        mem::write(w, space, old, &was)?;
+    }
+    Ok(0)
+}
+
+pub fn sys_rt_sigaction(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
+    let (signal, new, old) = (a[0] as usize, a[1], a[2]);
+    if signal == 0 || signal > 64 || a[3] != 8 {
+        return Err(EINVAL);
+    }
+    let pid = w.pid_of(t);
+    let space = w.space_of(t)?;
+    let before = w.procs.get(pid).ok_or(ESRCH)?.actions[signal];
+    if new != 0 {
+        if signal == SIGKILL as usize || signal == SIGSTOP as usize {
+            return Err(EINVAL);
+        }
+        let action: SigAction = mem::read(w, space, new)?;
+        w.procs.get_mut(pid).ok_or(ESRCH)?.actions[signal] = action;
+        drop_ignored(w, pid, signal as u32, &action);
+    }
+    if old != 0 {
+        mem::write(w, space, old, &before)?;
+    }
+    Ok(0)
+}
+
+pub fn sys_rt_sigprocmask(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
+    let (how, new, old) = (a[0] as u32, a[1], a[2]);
+    if a[3] != 8 {
+        return Err(EINVAL);
+    }
+    let space = w.space_of(t)?;
+    let before = w.core.thread(t).ok_or(ESRCH)?.mask;
+    if new != 0 {
+        let set: u64 = mem::read(w, space, new)?;
+        let mask = match how {
+            SIG_BLOCK => before | set,
+            SIG_UNBLOCK => before & !set,
+            SIG_SETMASK => set,
+            _ => return Err(EINVAL),
+        };
+        w.core.thread_mut(t).ok_or(ESRCH)?.mask = mask & !ALWAYS_OPEN;
+    }
+    if old != 0 {
+        mem::write(w, space, old, &before)?;
+    }
+    Ok(0)
 }
 
 // ---------------------------------------------------------------------------
@@ -553,27 +1104,63 @@ pub fn wait_until(w: &mut World, t: Tid, ns: Option<u64>) -> u64 {
         Some(ns) => now(w).saturating_add(ns).min(NO_LIMIT - 1),
         None => NO_LIMIT,
     };
+    w.core.waits += 1;
+    let order = w.core.waits;
     if let Some(thread) = w.core.thread_mut(t) {
         thread.note = Note {
             set: true,
             until,
             woken: false,
-            value: 0,
+            // What the call has noted for itself before it asked for the time stays.
+            value: thread.note.value,
+            order,
         };
     }
-    w.core.look_in = 0;
     until
 }
 
-/// The nearest time at which a waiting call or the hand wants to go on.
+/// The nearest time at which a waiting call, the hand or an alarm wants to go on.
 fn next_time(w: &World) -> Option<u64> {
     let calls = w
         .core
         .threads
         .values()
         .filter(|t| t.state == State::Waiting && t.note.set && t.note.until != NO_LIMIT)
+        .filter(|t| w.procs.get(t.pid).is_some_and(|p| p.stopped == 0))
         .map(|t| t.note.until);
-    calls.chain(hand::next_time(w)).min()
+    calls
+        .chain(hand::next_time(w))
+        .chain(proc::next_time(w))
+        .min()
+}
+
+/// The loop shall look at the wire and at the clock in its next round, and
+/// give the next thread its turn. For a call that has set a new time to wait for.
+pub fn look_soon(w: &mut World) {
+    w.core.look_in = 0;
+}
+
+/// Random bytes for a program: straight from the kernel's RANDOM call, at
+/// the moment they are asked for (8.5). The world kernel keeps no random
+/// state of its own, so a world that was put back gets new bytes.
+///
+/// For getrandom, /dev/random, /dev/urandom and the AT_RANDOM bytes of a new program.
+pub fn random(w: &mut World, to: &mut [u8]) {
+    // The broken build of T11: 4,096 random bytes are kept in world memory and
+    // handed out piece by piece. After a put-back the same pieces come again.
+    #[cfg(feature = "bad_random_pool")]
+    {
+        for byte in to.iter_mut() {
+            if w.core.pool.is_empty() {
+                let mut pool = vec![0u8; 4096];
+                w.k.random(&mut pool);
+                w.core.pool = pool;
+            }
+            *byte = w.core.pool.pop().unwrap();
+        }
+    }
+    #[cfg(not(feature = "bad_random_pool"))]
+    w.k.random(to);
 }
 
 // ---------------------------------------------------------------------------
@@ -665,16 +1252,32 @@ const LOOK_EVERY: u32 = 32;
 /// 8.2 says first: read `WorldInfo` again (`wire`, `pages`, `name`) and keep
 /// no value from before. The wire is read from page 0 at every use (see
 /// `bare::Real` and the WAIT of the loop), and the name is not used.
-/// CONTRACT? `pages` is still the number from the first start (`World.pages`):
-/// the page allocator and the heap were laid out for it, and they came back
-/// with the memory. What shall a world kernel do if a put-back gives it
-/// another number of pages? Here nothing; the case cannot happen in version 1.
+/// CONTRACT? `pages`: the page allocator and the heap were laid out for the
+/// number of pages at the first start, and they came back with the memory. A
+/// world kernel cannot follow another number. If the world has grown, the
+/// new pages stay unused and the log says so. If it has shrunk, the books
+/// name pages that are not there: the world kernel stops with a line that
+/// says so (a broken world, 7.1). Neither can happen in version 1.
 fn after_put_back(w: &mut World) {
     w.core.seen_epoch = w.info().epoch;
     w.core.look_in = 0;
+    let pages = w.info().pages;
+    if pages < w.pages {
+        panic!(
+            "this world has {pages} pages now, but its books were made for {}",
+            w.pages
+        );
+    } else if pages > w.pages {
+        crate::log!(
+            "core: the world has {pages} pages now; the world kernel goes on with its first {}",
+            w.pages
+        );
+    }
     // The clock goes on from its last value, on whatever day this is.
     let (kernel, _) = w.k.time();
     w.core.clock_add = w.core.clock_last as i64 - kernel as i64;
+    w.core.cpu_mark = w.core.clock_last;
+    w.core.ran.clear();
     // Every space of the kernel is empty now.
     mem::after_put_back(w);
     // What was on its way to the door, or from it, belongs to another time.
@@ -683,6 +1286,7 @@ fn after_put_back(w: &mut World) {
     let mut steps = hand::after_put_back(w);
     http::after_put_back(w);
     steps.sort_unstable();
+    steps.truncate(u16::MAX as usize);
     let id = new_id(w);
     w.core.hello_id = id;
     let mut hello = Put::new(kind::HELLO, id).u16(steps.len() as u16);
@@ -709,6 +1313,20 @@ pub fn run(w: &mut World) -> ! {
     }
 }
 
+/// Shares the time since the last look at the clock among the threads that ran since then.
+fn account(w: &mut World, now: u64) {
+    let spent = now.saturating_sub(w.core.cpu_mark);
+    w.core.cpu_mark = now;
+    let rounds: u64 = w.core.ran.iter().map(|r| r.1 as u64).sum();
+    for i in 0..w.core.ran.len() {
+        let (t, n) = w.core.ran[i];
+        if let Some(thread) = w.core.threads.get_mut(&t) {
+            thread.cpu += spent / rounds * n as u64;
+        }
+    }
+    w.core.ran.clear();
+}
+
 /// One round of the loop.
 pub fn turn(w: &mut World) {
     if w.info().epoch != w.core.seen_epoch {
@@ -719,12 +1337,12 @@ pub fn turn(w: &mut World) {
         w.core.look_in = LOOK_EVERY;
         take_messages(w);
         flush(w);
-        if let Some(time) = next_time(w) {
-            let now = now(w);
-            hand::tick(w, now);
-            if now >= time {
-                changed(w);
-            }
+        let now = now(w);
+        account(w, now);
+        hand::tick(w, now);
+        proc::tick(w, now);
+        if next_time(w).is_some_and(|time| now >= time) {
+            changed(w);
         }
     } else {
         w.core.look_in -= 1;
@@ -734,73 +1352,69 @@ pub fn turn(w: &mut World) {
     // it is another thread's turn do the waiting calls run again. So what a
     // thread does to others (it fills a pipe, it sends a signal) reaches them
     // when it stops running, not in the middle of its next lines.
-    let stay = !look
-        && w.core
-            .thread(w.core.last_run)
-            .is_some_and(|thread| thread.state == State::Ready);
+    let stay = !look && is_ready(w, w.core.last_run);
     if !stay {
         // Run the waiting calls again until nothing changes any more.
         while w.core.changes != w.core.retried_at {
             w.core.retried_at = w.core.changes;
             for t in w.core.tids() {
-                let waits = |w: &World| {
-                    w.core
-                        .thread(t)
-                        .is_some_and(|thread| thread.state == State::Waiting)
-                };
-                if waits(w) {
+                if is_waiting(w, t) {
                     call_again(w, t);
                 }
                 // A call that still waits gives way to a signal.
-                while waits(w) && take_signal(w, t) {}
+                while is_waiting(w, t) && take_signal(w, t) {}
             }
         }
     }
     let until = kernel_time(w, next_time(w).unwrap_or(NO_LIMIT));
     let next = if stay { Some(w.core.last_run) } else { pick(w) };
-    match next {
-        Some(t) => {
-            // Signals come first. A handler changes where the thread goes on; the default may end it.
-            let mut took = false;
-            while take_signal(w, t) {
-                took = true;
-            }
-            if took
-                && !w
-                    .core
-                    .thread(t)
-                    .is_some_and(|thread| thread.state == State::Ready)
-            {
-                return;
-            }
-            let Ok(space) = w.space_of(t) else {
-                crate::log!("core: thread {t} has no process; it ends");
-                end_thread(w, t);
-                return;
-            };
-            let at = w.core.threads[&t].frame;
-            // One ENTER never lasts longer than 10 ms, whatever `until` says (section 7).
-            let reason = w.k.enter(space, at, until);
-            if reason == TIMEUP as i64 {
-                w.core.look_in = 0; // time has passed: look around (section 7)
-            }
-            handle(w, t, reason);
+    let Some(t) = next else {
+        // Nothing can run: sleep until the door has a message, there is room
+        // for ours again, or the nearest time has come.
+        if !w.core.ran.is_empty() {
+            let now = now(w);
+            account(w, now);
         }
-        None => {
-            let wire = w.info().wire;
-            let mut mask = abi::msg(wire);
-            if !w.core.outbox.is_empty() {
-                mask |= abi::room(wire);
-            }
-            w.k.wait(mask, until);
-            w.core.look_in = 0;
+        let wire = w.info().wire;
+        let mut mask = abi::msg(wire);
+        if !w.core.outbox.is_empty() {
+            mask |= abi::room(wire);
         }
+        w.k.wait(mask, until);
+        w.core.look_in = 0;
+        return;
+    };
+    // Signals come first. A handler changes where the thread goes on; the
+    // default may end or stop its process.
+    let mut took = false;
+    while take_signal(w, t) {
+        took = true;
     }
+    if took && !is_ready(w, t) {
+        return;
+    }
+    let Ok(space) = w.space_of(t) else {
+        crate::log!("core: thread {t} has no process; it ends");
+        end_thread(w, t);
+        return;
+    };
+    let at = w.core.threads[&t].frame;
+    // One ENTER never lasts longer than 10 ms, whatever `until` says (section 7).
+    let reason = w.k.enter(space, at, until);
+    match w.core.ran.last_mut() {
+        Some(last) if last.0 == t => last.1 += 1,
+        _ => w.core.ran.push((t, 1)),
+    }
+    if reason == TIMEUP as i64 {
+        w.core.look_in = 0; // time has passed: look around (section 7)
+    }
+    handle(w, t, reason);
 }
 
 /// The next thread that can run, in turn.
 fn pick(w: &mut World) -> Option<Tid> {
-    let ready = |t: &&Thread| t.state == State::Ready;
+    let ready =
+        |t: &&Thread| t.state == State::Ready && w.procs.get(t.pid).is_some_and(|p| p.stopped == 0);
     let after = w
         .core
         .threads
@@ -812,30 +1426,72 @@ fn pick(w: &mut World) -> Option<Tid> {
     Some(t)
 }
 
+/// What the floating-point status says about a fault of the kind SIGFPE.
+/// `flags` are the six low bits of the status, `masks` the six bits that switch them off.
+fn fpe_code(flags: u32, masks: u32) -> i32 {
+    // FPE_FLTINV 7, FPE_FLTUND 5, FPE_FLTDIV 3, FPE_FLTOVF 4, FPE_FLTUND 5, FPE_FLTRES 6
+    const CODES: [i32; 6] = [7, 5, 3, 4, 5, 6];
+    let raised = flags & !masks & 0x3F;
+    CODES
+        .iter()
+        .enumerate()
+        .find(|(i, _)| raised & (1 << i) != 0)
+        .map_or(0, |(_, code)| *code)
+}
+
 fn handle(w: &mut World, t: Tid, reason: i64) {
     match reason as u64 {
         SYSCALL => linux_call(w, t),
         TIMEUP => {}
         FAULT => {
             let f = frame(w, t);
-            let (addr, error, rip) = (f.addr, f.error, f.rip);
+            let (addr, error) = (f.addr, f.error);
             let Ok(space) = w.space_of(t) else { return };
             // The error code of a page fault: bit 1 = it was a write, bit 4 = it was a fetch.
             if let Err(signal) = mem::fault(w, space, addr, error & 2 != 0, error & 0x10 != 0) {
-                fatal(w, t, signal, addr, rip);
+                // "Nothing is there" or "it is there, but not for this": the two reasons of SIGSEGV.
+                let there = mem::with(w, space, |m, _| m.area_at(addr).is_some()).unwrap_or(false);
+                let code = match signal {
+                    SIGSEGV if there => SEGV_ACCERR,
+                    SIGSEGV => SEGV_MAPERR,
+                    SIGBUS => BUS_ADRERR,
+                    _ => SI_KERNEL,
+                };
+                let info = Info {
+                    signal,
+                    code,
+                    addr,
+                    trap: 14,
+                    error: error | 4, // bit 2: the fault came from a program
+                    ..Info::default()
+                };
+                fatal(w, t, info);
             }
         }
         EXC => {
             let f = frame(w, t);
             let (vector, rip) = (f.vector, f.rip);
-            let signal = match vector {
-                0 | 16 | 19 => SIGFPE,
-                1 | 3 => SIGTRAP,
-                6 => SIGILL,
-                17 => SIGBUS,
-                _ => SIGSEGV,
+            let word = |at: usize| u32::from_le_bytes(f.fx[at..at + 4].try_into().unwrap());
+            // Which signal, which reason, and whether the address of the instruction belongs to it.
+            let (signal, code, at_rip) = match vector {
+                0 => (SIGFPE, FPE_INTDIV, true),
+                1 => (SIGTRAP, TRAP_BRKPT, true),
+                3 => (SIGTRAP, SI_KERNEL, false),
+                6 => (SIGILL, ILL_ILLOPN, true),
+                12 => (SIGBUS, SI_KERNEL, false),
+                16 => (SIGFPE, fpe_code(word(2), word(0)), true),
+                17 => (SIGBUS, BUS_ADRALN, false),
+                19 => (SIGFPE, fpe_code(word(24), word(24) >> 7), true),
+                _ => (SIGSEGV, SI_KERNEL, false),
             };
-            fatal(w, t, signal, 0, rip);
+            let info = Info {
+                signal,
+                code,
+                addr: if at_rip { rip } else { 0 },
+                trap: vector,
+                ..Info::default()
+            };
+            fatal(w, t, info);
         }
         // An error of ENTER itself: this thread cannot run.
         _ if reason < 0 => {
@@ -845,27 +1501,6 @@ fn handle(w: &mut World, t: Tid, reason: i64) {
         // A reason of a later version: like TIMEUP (section 7, ENTER). Look around and enter again.
         _ => w.core.look_in = 0,
     }
-}
-
-/// A fault of the program itself: its handler runs at once, if it has one
-/// and has not blocked the signal. Else the process ends.
-fn fatal(w: &mut World, t: Tid, signal: u32, addr: u64, rip: u64) {
-    let pid = w.pid_of(t);
-    let action = w
-        .procs
-        .get(pid)
-        .map(|p| p.actions[signal as usize])
-        .unwrap_or_default();
-    let blocked = w
-        .core
-        .thread(t)
-        .is_none_or(|thread| thread.mask & (1 << (signal - 1)) != 0);
-    if action.handler > SIG_IGN && !blocked {
-        run_handler(w, t, signal, &action, 1, addr);
-        return;
-    }
-    crate::log!("core: process {pid} ends by signal {signal}: address {addr:#x}, rip {rip:#x}");
-    proc::end_process(w, pid, signal as i32);
 }
 
 /// The thread came back from ENTER at a `syscall` instruction.
@@ -880,6 +1515,10 @@ fn linux_call(w: &mut World, t: Tid) {
             // The restart rule: back onto the instruction, and sleep.
             frame(w, t).rip -= 2;
             w.core.threads.get_mut(&t).unwrap().state = State::Waiting;
+            // A signal that the thread can take now does not wait for the next
+            // change in the world: rt_sigsuspend has just opened its mask for
+            // one that came before.
+            while is_waiting(w, t) && take_signal(w, t) {}
             return;
         }
         Err(GONE) => {}
@@ -896,6 +1535,12 @@ fn linux_call(w: &mut World, t: Tid) {
 /// Runs the call of a waiting thread again, without going through the
 /// kernel: its registers are those from before the `syscall` instruction.
 fn call_again(w: &mut World, t: Tid) {
+    // The broken build `bad_note`: the call does not find its note. Its time
+    // limit starts again from zero, and a wake that came meanwhile is lost.
+    #[cfg(feature = "bad_note")]
+    if let Some(thread) = w.core.threads.get_mut(&t) {
+        (thread.note.set, thread.note.woken) = (false, false);
+    }
     frame(w, t).rip += 2;
     linux_call(w, t);
 }
@@ -924,53 +1569,11 @@ pub fn sys_arch_prctl(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
             let value = frame(w, t).gs_base;
             mem::write(w, space, a[1], &value).map(|()| 0)
         }
-        _ => Err(EINVAL),
-    }
-}
-
-pub fn sys_rt_sigaction(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
-    let (signal, new, old) = (a[0] as usize, a[1], a[2]);
-    if signal == 0 || signal > 64 || a[3] != 8 {
-        return Err(EINVAL);
-    }
-    let pid = w.pid_of(t);
-    let space = w.space_of(t)?;
-    let before = w.procs.get(pid).ok_or(ESRCH)?.actions[signal];
-    if new != 0 {
-        if signal == SIGKILL as usize || signal == SIGSTOP as usize {
-            return Err(EINVAL);
+        other => {
+            calls::refused_code(w, "arch_prctl", other);
+            Err(EINVAL)
         }
-        let action: SigAction = mem::read(w, space, new)?;
-        w.procs.get_mut(pid).ok_or(ESRCH)?.actions[signal] = action;
     }
-    if old != 0 {
-        mem::write(w, space, old, &before)?;
-    }
-    Ok(0)
-}
-
-pub fn sys_rt_sigprocmask(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
-    let (how, new, old) = (a[0] as u32, a[1], a[2]);
-    if a[3] != 8 {
-        return Err(EINVAL);
-    }
-    let space = w.space_of(t)?;
-    let before = w.core.thread(t).ok_or(ESRCH)?.mask;
-    if new != 0 {
-        let set: u64 = mem::read(w, space, new)?;
-        let can = !ALWAYS_OPEN;
-        let mask = match how {
-            SIG_BLOCK => before | set,
-            SIG_UNBLOCK => before & !set,
-            SIG_SETMASK => set,
-            _ => return Err(EINVAL),
-        };
-        w.core.thread_mut(t).ok_or(ESRCH)?.mask = mask & can;
-    }
-    if old != 0 {
-        mem::write(w, space, old, &before)?;
-    }
-    Ok(0)
 }
 
 fn timespec(ns: u64) -> Timespec {
@@ -980,25 +1583,52 @@ fn timespec(ns: u64) -> Timespec {
     }
 }
 
-/// What a clock of Linux shows: the date for CLOCK_REALTIME (and its coarse
-/// form), the world's own clock for all others.
-fn clock(w: &mut World, which: u32) -> u64 {
+/// The length of time that a program gave as `timespec`, in nanoseconds.
+pub fn duration(time: &Timespec) -> Result<u64, Errno> {
+    if time.sec < 0 || !(0..1_000_000_000).contains(&time.nsec) {
+        return Err(EINVAL);
+    }
+    Ok((time.sec as u64)
+        .saturating_mul(1_000_000_000)
+        .saturating_add(time.nsec as u64))
+}
+
+// The clocks of Linux.
+const CLOCK_PROCESS_CPUTIME_ID: u32 = 2;
+const CLOCK_THREAD_CPUTIME_ID: u32 = 3;
+const CLOCK_MONOTONIC_RAW: u32 = 4;
+const CLOCK_REALTIME_COARSE: u32 = 5;
+const CLOCK_MONOTONIC_COARSE: u32 = 6;
+const CLOCK_BOOTTIME: u32 = 7;
+const CLOCK_REALTIME_ALARM: u32 = 8;
+const CLOCK_BOOTTIME_ALARM: u32 = 9;
+const CLOCK_TAI: u32 = 11;
+
+/// What a clock of Linux shows for thread `t`: the date for CLOCK_REALTIME
+/// and its kin, the world's own clock for the clocks that only count, and
+/// the processor time that the process or the thread has used.
+pub fn clock(w: &mut World, t: Tid, which: u32) -> Result<u64, Errno> {
     match which {
-        CLOCK_REALTIME | 5 => wall(w),
-        _ => now(w),
+        CLOCK_REALTIME | CLOCK_REALTIME_COARSE | CLOCK_REALTIME_ALARM | CLOCK_TAI => Ok(wall(w)),
+        CLOCK_MONOTONIC
+        | CLOCK_MONOTONIC_RAW
+        | CLOCK_MONOTONIC_COARSE
+        | CLOCK_BOOTTIME
+        | CLOCK_BOOTTIME_ALARM => Ok(now(w)),
+        CLOCK_PROCESS_CPUTIME_ID => Ok(proc::cpu_of(w, w.pid_of(t))),
+        CLOCK_THREAD_CPUTIME_ID => Ok(w.core.thread(t).ok_or(ESRCH)?.cpu),
+        _ => Err(EINVAL),
     }
 }
 
 pub fn sys_clock_gettime(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
-    if a[0] > 11 {
-        return Err(EINVAL);
-    }
-    let time = timespec(clock(w, a[0] as u32));
+    let time = timespec(clock(w, t, a[0] as u32)?);
     let space = w.space_of(t)?;
     mem::write(w, space, a[1], &time).map(|()| 0)
 }
 
 pub fn sys_clock_getres(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
+    clock(w, t, a[0] as u32)?;
     if a[1] != 0 {
         let space = w.space_of(t)?;
         mem::write(w, space, a[1], &Timespec { sec: 0, nsec: 1 })?;
@@ -1007,14 +1637,18 @@ pub fn sys_clock_getres(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
 }
 
 pub fn sys_gettimeofday(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
+    let space = w.space_of(t)?;
     if a[0] != 0 {
         let ns = wall(w);
         let time = Timeval {
             sec: (ns / 1_000_000_000) as i64,
             usec: (ns % 1_000_000_000 / 1000) as i64,
         };
-        let space = w.space_of(t)?;
         mem::write(w, space, a[0], &time)?;
+    }
+    if a[1] != 0 {
+        // The time zone of the kernel: none (minutes west 0, no summer time), as on every Linux of today.
+        mem::write(w, space, a[1], &[0u32; 2])?;
     }
     Ok(0)
 }
@@ -1028,39 +1662,69 @@ pub fn sys_time(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
     Ok(seconds)
 }
 
+/// How long from now until clock `which` shows `time`, in nanoseconds.
+pub fn time_left(w: &mut World, t: Tid, which: u32, time: u64) -> Result<u64, Errno> {
+    Ok(time.saturating_sub(clock(w, t, which)?))
+}
+
 /// clock_nanosleep: sleeps for a time, or until a time of a clock. It follows
-/// the restart rule: the end of the sleep is noted at the first run.
+/// the restart rule: the end of the sleep is noted at the first run, on the
+/// world's own clock, so it stays right when the world is put back on another day.
 pub fn sys_clock_nanosleep(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
     let (which, flags, request) = (a[0] as u32, a[1] as u32, a[2]);
-    let space = w.space_of(t)?;
-    let asked: Timespec = mem::read(w, space, request)?;
-    if asked.sec < 0 || !(0..1_000_000_000).contains(&asked.nsec) {
+    if flags & !TIMER_ABSTIME != 0 || which == CLOCK_THREAD_CPUTIME_ID {
         return Err(EINVAL);
     }
-    let asked = (asked.sec as u64)
-        .saturating_mul(1_000_000_000)
-        .saturating_add(asked.nsec as u64);
+    if which == CLOCK_PROCESS_CPUTIME_ID {
+        return Err(EOPNOTSUPP); // nobody can sleep on the time that a process uses while it runs
+    }
+    clock(w, t, which)?;
+    let space = w.space_of(t)?;
     let set = w.core.thread(t).is_some_and(|thread| thread.note.set);
     let ns = if set {
         0 // not used: the note has the end
-    } else if flags & TIMER_ABSTIME != 0 {
-        asked.saturating_sub(clock(w, which))
     } else {
-        asked
+        let asked = duration(&mem::read::<Timespec>(w, space, request)?)?;
+        if flags & TIMER_ABSTIME != 0 {
+            time_left(w, t, which, asked)?
+        } else {
+            asked
+        }
     };
     let until = wait_until(w, t, Some(ns));
     if now(w) >= until { Ok(0) } else { Err(WAIT) }
 }
 
+/// getrandom: bytes from the kernel's RANDOM call, asked for now (8.5).
 pub fn sys_getrandom(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
-    // One call gives at most 64 KB, as much as programs ask for at once.
-    let len = (a[1] as usize).min(65_536);
-    let mut bytes = vec![0u8; len];
-    w.k.random(&mut bytes);
+    const GRND_NONBLOCK: u64 = 1;
+    const GRND_RANDOM: u64 = 2;
+    const GRND_INSECURE: u64 = 4;
+    let flags = a[2];
+    if flags & !(GRND_NONBLOCK | GRND_RANDOM | GRND_INSECURE) != 0
+        || flags & (GRND_RANDOM | GRND_INSECURE) == GRND_RANDOM | GRND_INSECURE
+    {
+        return Err(EINVAL);
+    }
+    // One call gives at most 32 MB less one byte, as on Linux.
+    let len = (a[1] as usize).min(0x1FF_FFFF);
     let space = w.space_of(t)?;
-    mem::put(w, space, a[0], &bytes)?;
-    Ok(len as i64)
+    let mut bytes = vec![0u8; len.min(4096)];
+    let mut done = 0;
+    while done < len {
+        let n = (len - done).min(bytes.len());
+        random(w, &mut bytes[..n]);
+        match mem::put(w, space, a[0] + done as u64, &bytes[..n]) {
+            Ok(()) => done += n,
+            Err(e) if done == 0 => return Err(e),
+            Err(_) => break,
+        }
+    }
+    Ok(done as i64)
 }
 
-// Calls of this file that are not written yet.
-crate::not_yet!(sys_pause, sys_sched_yield, sys_sigaltstack);
+/// sched_yield: the next thread that can run gets its turn now.
+pub fn sys_sched_yield(w: &mut World, _t: Tid, _a: &[u64; 6]) -> Res {
+    look_soon(w);
+    Ok(0)
+}

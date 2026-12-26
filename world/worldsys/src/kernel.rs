@@ -56,6 +56,10 @@ pub struct Fake {
     /// What the next ENTERs into each space do, in order. An ENTER into a
     /// space that has nothing to play gives TIMEUP: that program just runs on.
     pub plays: BTreeMap<u32, VecDeque<Play>>,
+    /// The same for one thread, named by the byte offset of its frame. These
+    /// come first. Several threads share one space, so tests of threads need
+    /// to say which of them makes a call.
+    pub thread_plays: BTreeMap<u64, VecDeque<Play>>,
     /// PUTBACK is pending for the next `wait`.
     pub putback: bool,
     pub enters: u64,
@@ -76,6 +80,7 @@ impl Fake {
             mapped: BTreeMap::new(),
             map_room: u64::MAX,
             plays: BTreeMap::new(),
+            thread_plays: BTreeMap::new(),
             putback: false,
             enters: 0,
             waits: 0,
@@ -96,11 +101,15 @@ impl Kernel for Fake {
         self.enters += 1;
         // SAFETY: the frame lies inside world memory, at a multiple of 1,024, as checked.
         let f = unsafe { &mut *(self.base.add(frame as usize) as *mut abi::Frame) };
-        let reason = match self
-            .plays
-            .get_mut(&space)
-            .and_then(|plays| plays.pop_front())
-        {
+        let for_thread = self
+            .thread_plays
+            .get_mut(&frame)
+            .and_then(|plays| plays.pop_front());
+        let reason = match for_thread.or_else(|| {
+            self.plays
+                .get_mut(&space)
+                .and_then(|plays| plays.pop_front())
+        }) {
             Some(mut play) => play(space, f),
             None => abi::TIMEUP as i64,
         };

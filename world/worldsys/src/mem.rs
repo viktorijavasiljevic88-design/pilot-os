@@ -118,7 +118,7 @@ const EOVERFLOW: Errno = 75;
 const PINNED: u32 = u32::MAX;
 /// So many pages `alloc` keeps back for the world kernel's own last steps
 /// when the world is full (contract, 8.5).
-const KEPT_BACK: u32 = 16;
+pub const KEPT_BACK: u32 = 16;
 
 pub struct Pages {
     base: *mut u8,
@@ -2137,6 +2137,10 @@ impl Memory {
         }
         let (old_end, new_end) = (up(self.brk), up(to));
         if new_end > old_end {
+            // Linux leaves one page between the heap and what lies above it.
+            if !self.is_free(old_end, new_end.saturating_add(PAGE)) {
+                return self.brk;
+            }
             let grown = self.map(
                 w,
                 old_end,

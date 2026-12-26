@@ -56,7 +56,12 @@ fn the_world_can_fill_up_and_alloc_says_so() {
     assert_eq!(pages.free(), 0);
     assert!(got.len() > 100);
     pages.release(got[5]);
-    assert_eq!(pages.alloc(), Some(got[5]));
+    assert_eq!(pages.free(), 1);
+    // A few pages are kept back for the world kernel's own last steps (8.5),
+    // so the page that comes now need not be the one that was given back.
+    let again = pages.alloc().expect("one page is free again");
+    assert_eq!(pages.holders(again), 1);
+    assert_eq!((pages.free(), pages.alloc()), (0, None));
 }
 
 #[test]
@@ -179,9 +184,9 @@ fn after_fork_each_side_has_its_own_memory() {
     // The parent may not write the shared page any more without a copy.
     assert_eq!(shown(&t, p_space, at).map(|s| s.1), Some(0));
     assert_eq!(
-        shown(&t, c_space, at),
-        None,
-        "the child's space fills as it runs"
+        shown(&t, c_space, at).map(|s| s.1),
+        Some(0),
+        "the child starts with the pages its parent used last, and may not write them either"
     );
     let w = &mut t.w;
     let mut read = [0u8; 6];

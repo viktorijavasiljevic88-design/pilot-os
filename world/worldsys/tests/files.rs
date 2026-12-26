@@ -303,10 +303,12 @@ fn proc_shows_the_processes() {
     );
     assert_eq!(read_text(w, &format!("{folder}/cmdline")), b"/bin/sh\0");
     let maps = String::from_utf8(read_text(w, &format!("{folder}/maps"))).unwrap();
-    assert!(
-        maps.contains("00400000-00401000 r-xp 00000000 00:00 0 /bin/sh\n"),
-        "{maps}"
-    );
+    // As Linux writes it: the range, the rights, the place in the file, the
+    // device, the node, and the name at column 73.
+    let sh = w.files.walk(ROOT, b"/bin/sh", true).unwrap();
+    let line = format!("00400000-00401000 r-xp 00000000 00:10 {sh} ");
+    assert!(maps.contains(&format!("{line:<73}/bin/sh\n")), "{maps}");
+    assert!(maps.contains("[stack]\n"), "{maps}");
     let meminfo = String::from_utf8(read_text(w, "/proc/meminfo")).unwrap();
     assert!(
         meminfo.contains(&format!(

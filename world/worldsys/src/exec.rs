@@ -1,22 +1,30 @@
 //! exec.rs: loads a program: ELF files, `#!` scripts, the start values.
 //!
-//! Owner: agent A (with mem.rs).
+//! Owner: the builder "memory" (with mem.rs). Notes: docs/build-notes/world-memory.md.
 //!
 //! `load` builds a whole new memory for a program and says where it starts.
 //! It changes nothing else, so a load that fails leaves the calling process
-//! as it was. proc.rs then swaps the memory in (see `proc::sys_execve`).
+//! as it was. proc.rs then swaps the memory in (see `proc::sys_execve`), also
+//! for a process that has threads: the new memory is complete before the old
+//! one and the other threads go.
 //!
 //! The file is not copied: each loaded part of the program is an area that is
 //! backed by the open file, and the pages of the file are used in place
 //! (contract, 8.1). Only the page where the data of the file ends and the
 //! zeroed memory begins is copied, because its rest must be zero.
 //!
-//! Start values (contract, 8.5): no `AT_SYSINFO_EHDR`, so clock calls are
-//! real calls; `AT_HWCAP2` = 0, so programs set their thread pointer with
-//! `arch_prctl`.
+//! A program that names a loader (`PT_INTERP`, every program with shared
+//! libraries) gets that file mapped too and starts there. The loader then
+//! maps the libraries itself, with mmap.
 //!
-//! Thin in this slice: every program gets the same addresses (no random
-//! placing), and a stack that may not run code.
+//! What the program finds on its stack is what Linux puts there (8.5): the
+//! count of words, their addresses, those of the environment, the start
+//! values, and above them the texts. No `AT_SYSINFO_EHDR`, so clock calls are
+//! real calls; `AT_HWCAP2` = 0, so programs set their thread pointer with
+//! `arch_prctl`. The stack is a small area that grows down as it is used.
+//!
+//! Every program gets the same addresses: nothing is placed at random. They
+//! are the addresses that Linux uses when random placing is switched off.
 
 use crate::files::{self, Fs, Kind};
 use crate::linux::*;
@@ -36,11 +44,21 @@ pub struct Image {
     pub exe: Vec<u8>,
 }
 
-/// Where a program that can lie anywhere (a "PIE") is put, and where its loader goes.
+/// Where a program that can lie anywhere (a "PIE") is put.
 const PIE_BASE: u64 = 0x5555_5555_4000;
-const LOADER_BASE: u64 = STACK_TOP - STACK_ROOM - 0x0800_0000;
-/// The words of a program and its environment may take this much together.
-const WORDS_MOST: usize = 2 * 1024 * 1024;
+/// The words of a program and its environment may take this much together:
+/// a quarter of the room of the stack, as on Linux.
+const WORDS_MOST: usize = (STACK_ROOM / 4) as usize;
+/// How much stack a program has before it grows: 132 KB, as on Linux.
+const STACK_FIRST: u64 = 33 * PAGE;
+/// How long the first line of a script may be, with its `#!`.
+const SCRIPT_LINE: usize = 256;
+
+// Kinds of parts in the table of an ELF file.
+const PT_LOAD: u32 = 1;
+const PT_INTERP: u32 = 3;
+const PT_PHDR: u32 = 6;
+const PT_GNU_STACK: u32 = 0x6474_E551;
 
 enum Stop {
     Fail(Errno),
@@ -65,20 +83,26 @@ pub fn load(
     if argv.iter().chain(envp).map(|s| s.len() + 9).sum::<usize>() > WORDS_MOST {
         return Err(E2BIG);
     }
+    // The name that the program was called by stays the same through all scripts (AT_EXECFN).
+    let called = path;
     let mut path = path.to_vec();
     let mut argv = argv.to_vec();
+    if argv.is_empty() {
+        argv.push(Vec::new()); // a program always has a first word, as on Linux
+    }
     // A script may name a script, a few times.
     for _ in 0..5 {
         let ino = w.files.walk(fs.cwd, &path, true)?;
         let node = w.files.node(ino)?;
+        // What is no file, or has no right to be run by anyone: "permission
+        // denied", for a folder too, as on Linux.
         match node.kind {
             Kind::File { .. } if node.mode & 0o111 != 0 => {}
-            Kind::Folder(_) => return Err(EISDIR),
             _ => return Err(EACCES),
         }
         let exe = w.files.path_of(ino);
         let open = files::open_node(w, ino, O_RDONLY)?;
-        let loaded = load_open(w, open, &path, &argv, envp);
+        let loaded = load_open(w, fs, open, called, &argv, envp);
         // The areas of the new memory hold the file now.
         files::release(w, open);
         match loaded {
@@ -125,14 +149,43 @@ fn read_exact(w: &mut World, open: OpenId, at: u64, len: usize) -> Result<Vec<u8
     }
 }
 
+/// One line of the table of parts.
+#[derive(Clone, Copy)]
+struct Part {
+    kind: u32,
+    flags: u32,
+    offset: u64,
+    address: u64,
+    in_file: u64,
+    in_memory: u64,
+}
+
 /// What the head of an ELF file says.
 struct Elf {
     entry: u64,
-    /// The table of parts: (type, flags, offset, address, bytes in the file, bytes in memory).
-    parts: Vec<(u32, u32, u64, u64, u64, u64)>,
+    parts: Vec<Part>,
     table_at: u64,
     /// True if the program can lie anywhere.
     anywhere: bool,
+}
+
+impl Elf {
+    /// The lowest and the highest address of its loaded parts, in whole pages.
+    fn span(&self) -> Option<(u64, u64)> {
+        let loaded = || {
+            self.parts
+                .iter()
+                .filter(|p| p.kind == PT_LOAD && p.in_memory > 0)
+        };
+        let low = loaded().map(|p| p.address / PAGE * PAGE).min()?;
+        let high = loaded()
+            .map(|p| p.address.saturating_add(p.in_memory))
+            .max()?
+            .checked_add(PAGE - 1)?
+            / PAGE
+            * PAGE;
+        Some((low, high))
+    }
 }
 
 fn read_elf(w: &mut World, open: OpenId) -> Result<Elf, Errno> {
@@ -143,21 +196,19 @@ fn read_elf(w: &mut World, open: OpenId) -> Result<Elf, Errno> {
         return Err(ENOEXEC);
     }
     let (table_at, count) = (u64_at(&head, 32), u16_at(&head, 56) as usize);
-    if count == 0 || count > 64 {
+    if count == 0 || count > 512 {
         return Err(ENOEXEC);
     }
     let table = read_exact(w, open, table_at, count * 56)?;
     let parts = table
         .chunks_exact(56)
-        .map(|p| {
-            (
-                u32_at(p, 0),
-                u32_at(p, 4),
-                u64_at(p, 8),
-                u64_at(p, 16),
-                u64_at(p, 32),
-                u64_at(p, 40),
-            )
+        .map(|p| Part {
+            kind: u32_at(p, 0),
+            flags: u32_at(p, 4),
+            offset: u64_at(p, 8),
+            address: u64_at(p, 16),
+            in_file: u64_at(p, 32),
+            in_memory: u64_at(p, 40),
         })
         .collect();
     Ok(Elf {
@@ -169,18 +220,26 @@ fn read_elf(w: &mut World, open: OpenId) -> Result<Elf, Errno> {
 }
 
 /// Puts the loaded parts of an ELF file into a memory, moved by `base`.
-/// Gives the lowest and the highest address used.
+/// Gives the highest address used, as a whole page.
 fn map_parts(
     w: &mut World,
     m: &mut Memory,
     open: OpenId,
     elf: &Elf,
     base: u64,
-) -> Result<(u64, u64), Errno> {
-    let (mut low, mut high) = (u64::MAX, 0);
-    for &(kind, flags, offset, address, in_file, in_memory) in &elf.parts {
-        if kind != 1 || in_memory == 0 {
-            continue; // not a part to load
+) -> Result<u64, Errno> {
+    let mut high = 0;
+    for part in elf.parts.iter().filter(|p| p.kind == PT_LOAD) {
+        let Part {
+            flags,
+            offset,
+            address,
+            in_file,
+            in_memory,
+            ..
+        } = *part;
+        if in_memory == 0 {
+            continue;
         }
         if in_file > in_memory || address % PAGE != offset % PAGE {
             return Err(ENOEXEC);
@@ -228,41 +287,47 @@ fn map_parts(
                 )?;
             }
         }
-        low = low.min(first);
         high = high.max(memory_end);
     }
-    if high == 0 {
-        Err(ENOEXEC)
-    } else {
-        Ok((low, high))
+    if high == 0 { Err(ENOEXEC) } else { Ok(high) }
+}
+
+/// What the first line of a script names: the program, and the rest of the
+/// line as one word, as Linux reads it.
+fn script_line(first: &[u8]) -> Result<(Vec<u8>, Option<Vec<u8>>), Errno> {
+    let blank = |c: &u8| *c == b' ' || *c == b'\t';
+    let line = first[2..].split(|&c| c == b'\n').next().unwrap_or(b"");
+    let line = line.trim_ascii();
+    let name_end = line.iter().position(blank).unwrap_or(line.len());
+    let (program, rest) = line.split_at(name_end);
+    if program.is_empty() {
+        return Err(ENOEXEC);
     }
+    let rest = rest.trim_ascii();
+    Ok((program.to_vec(), (!rest.is_empty()).then(|| rest.to_vec())))
 }
 
 fn load_open(
     w: &mut World,
+    fs: &Fs,
     open: OpenId,
-    path: &[u8],
+    called: &[u8],
     argv: &[Vec<u8>],
     envp: &[Vec<u8>],
 ) -> Result<(Memory, u64, u64), Stop> {
     // `#!program word`
-    let mut first = [0u8; 256];
+    let mut first = [0u8; SCRIPT_LINE];
     let n = match files::read(w, open, Some(0), &mut first) {
         crate::Io::Done(n) => n,
         _ => return Err(Stop::Fail(EIO)),
     };
     if first[..n].starts_with(b"#!") {
-        let line = first[2..n].split(|&c| c == b'\n').next().unwrap_or(b"");
-        let mut words = line
-            .split(|&c| c == b' ' || c == b'\t')
-            .filter(|word| !word.is_empty());
-        let program = words.next().ok_or(Stop::Fail(ENOEXEC))?.to_vec();
-        let rest: Vec<u8> = words.collect::<Vec<_>>().join(&b' ');
-        return Err(Stop::Script(program, (!rest.is_empty()).then_some(rest)));
+        let (program, word) = script_line(&first[..n])?;
+        return Err(Stop::Script(program, word));
     }
     let elf = read_elf(w, open)?;
     let mut m = Memory::new(w)?;
-    match fill(w, &mut m, open, &elf, path, argv, envp) {
+    match fill(w, fs, &mut m, open, &elf, called, argv, envp) {
         Ok((rip, rsp)) => Ok((m, rip, rsp)),
         Err(e) => {
             mem::discard(w, m);
@@ -271,69 +336,106 @@ fn load_open(
     }
 }
 
+/// Maps the loader that a program names, where memory without an address
+/// would go: just below the top. Gives where it lies and where it starts.
+fn map_loader(w: &mut World, fs: &Fs, m: &mut Memory, name: &[u8]) -> Result<(u64, u64), Errno> {
+    let ino = w.files.walk(fs.cwd, name, true)?;
+    let node = w.files.node(ino)?;
+    if !matches!(node.kind, Kind::File { .. }) {
+        return Err(EACCES);
+    }
+    let loader = files::open_node(w, ino, O_RDONLY)?;
+    let loaded = read_elf(w, loader).and_then(|elf| {
+        let (low, high) = elf.span().ok_or(ENOEXEC)?;
+        let base = if elf.anywhere {
+            // Find room for all of it, give the room back, and put the parts there.
+            let none = MAP_PRIVATE | MAP_ANONYMOUS;
+            let at = m.map(w, 0, high - low, PROT_NONE, none, None)?;
+            m.unmap(w, at, high - low)?;
+            at - low
+        } else {
+            0
+        };
+        map_parts(w, m, loader, &elf, base)?;
+        Ok((base, base + elf.entry))
+    });
+    files::release(w, loader);
+    // A loader that is not a program for this machine is not a missing file.
+    loaded.map_err(|e| if e == ENOEXEC { ELIBBAD } else { e })
+}
+
+/// "Accessing a corrupted shared library": what Linux answers for a broken loader.
+const ELIBBAD: Errno = 80;
+
+#[allow(clippy::too_many_arguments)]
 fn fill(
     w: &mut World,
+    fs: &Fs,
     m: &mut Memory,
     open: OpenId,
     elf: &Elf,
-    path: &[u8],
+    called: &[u8],
     argv: &[Vec<u8>],
     envp: &[Vec<u8>],
 ) -> Result<(u64, u64), Errno> {
     let base = if elf.anywhere { PIE_BASE } else { 0 };
-    let (_, high) = map_parts(w, m, open, elf, base)?;
+    let high = map_parts(w, m, open, elf, base)?;
     m.brk_start = high;
     m.brk = high;
     let mut entry = base + elf.entry;
 
     // Where the table of parts lies in memory: its own part says it, or the loaded part that holds it.
-    let mut table = elf.parts.iter().find(|p| p.0 == 6).map(|p| base + p.3);
+    let mut table = elf
+        .parts
+        .iter()
+        .find(|p| p.kind == PT_PHDR)
+        .map(|p| base + p.address);
     if table.is_none() {
         table = elf
             .parts
             .iter()
-            .find(|p| p.0 == 1 && p.2 <= elf.table_at && elf.table_at < p.2 + p.4)
-            .map(|p| base + p.3 + (elf.table_at - p.2));
+            .find(|p| {
+                p.kind == PT_LOAD && p.offset <= elf.table_at && elf.table_at < p.offset + p.in_file
+            })
+            .map(|p| base + p.address + (elf.table_at - p.offset));
     }
 
-    // A program that needs shared libraries names its loader. Load that too and start there.
+    // The stack: a first piece at the top. It grows down as the program uses
+    // it, up to STACK_ROOM. It may run code only if the program asks for that
+    // (or says nothing about it, as very old programs do).
+    let runs = elf
+        .parts
+        .iter()
+        .find(|p| p.kind == PT_GNU_STACK)
+        .is_none_or(|p| p.flags & 1 != 0);
+    let prot = PROT_READ | PROT_WRITE | if runs { PROT_EXEC } else { 0 };
+    let stack = MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED | MAP_GROWSDOWN | MAP_STACK;
+    m.map(w, STACK_TOP - STACK_FIRST, STACK_FIRST, prot, stack, None)?;
+
+    // A program that needs shared libraries names its loader. Map that too and start there.
     let mut loader_base = 0;
-    if let Some(&(_, _, offset, _, len, _)) = elf.parts.iter().find(|p| p.0 == 3) {
-        let mut name = read_exact(w, open, offset, len as usize)?;
-        name.retain(|&c| c != 0);
-        let ino = w.files.walk(files::ROOT, &name, true)?;
-        let loader = files::open_node(w, ino, O_RDONLY)?;
-        let loaded = read_elf(w, loader).and_then(|loader_elf| {
-            let at = if loader_elf.anywhere { LOADER_BASE } else { 0 };
-            map_parts(w, m, loader, &loader_elf, at).map(|_| (at, at + loader_elf.entry))
-        });
-        files::release(w, loader);
-        (loader_base, entry) = loaded?;
+    if let Some(part) = elf.parts.iter().find(|p| p.kind == PT_INTERP) {
+        if part.in_file < 2 || part.in_file > 4096 {
+            return Err(ENOEXEC);
+        }
+        let mut name = read_exact(w, open, part.offset, part.in_file as usize)?;
+        if name.pop() != Some(0) {
+            return Err(ENOEXEC);
+        }
+        (loader_base, entry) = map_loader(w, fs, m, &name)?;
     }
 
-    // The stack: room for 8 MB that costs nothing until it is used.
-    m.map(
-        w,
-        STACK_TOP - STACK_ROOM,
-        STACK_ROOM,
-        PROT_READ | PROT_WRITE,
-        MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED | MAP_GROWSDOWN,
-        None,
-    )?;
-
-    // From the top down: the texts, then (from rsp upward) the count of words,
-    // the addresses of the words, 0, of the environment, 0, the start values.
+    // From the top down, as Linux lays it out: 8 bytes of zero, the name the
+    // program was called by, the texts of the environment, the texts of the
+    // words, "x86_64", 16 random bytes. Then, from rsp upward: the count of
+    // words, their addresses, 0, those of the environment, 0, the start values.
     let mut top = STACK_TOP - 8;
     let mut push = |w: &mut World, m: &mut Memory, bytes: &[u8]| -> Result<u64, Errno> {
         top -= bytes.len() as u64 + 1;
         m.put(w, top, bytes)?; // the byte behind it is zero already
         Ok(top)
     };
-    let path_at = push(w, m, path)?;
-    let platform_at = push(w, m, b"x86_64")?;
-    let mut random = [0u8; 16];
-    w.k.random(&mut random);
-    let random_at = push(w, m, &random)?;
+    let called_at = push(w, m, called)?;
     let mut env_at = Vec::new();
     for text in envp.iter().rev() {
         env_at.push(push(w, m, text)?);
@@ -344,12 +446,24 @@ fn fill(
         arg_at.push(push(w, m, text)?);
     }
     arg_at.reverse();
+    let platform_at = push(w, m, b"x86_64")?;
+    // New bytes for each program, straight from the kernel: the world kernel
+    // keeps no random state of its own (8.5).
+    let mut random = [0u8; 16];
+    w.k.random(&mut random);
+    top -= 16;
+    let random_at = top;
+    m.put(w, random_at, &random)?;
 
+    // The start values of 8.5, in the order of Linux. Left out on purpose:
+    // AT_SYSINFO_EHDR (33), AT_MINSIGSTKSZ (51) and the two rseq values (27, 28).
     let values = [
+        (AT_HWCAP, processor_features()),
+        (AT_PAGESZ, PAGE),
+        (AT_CLKTCK, 100),
         (AT_PHDR, table.unwrap_or(0)),
         (AT_PHENT, 56),
         (AT_PHNUM, elf.parts.len() as u64),
-        (AT_PAGESZ, PAGE),
         (AT_BASE, loader_base),
         (AT_FLAGS, 0),
         (AT_ENTRY, base + elf.entry),
@@ -357,13 +471,11 @@ fn fill(
         (AT_EUID, 0),
         (AT_GID, 0),
         (AT_EGID, 0),
-        (AT_PLATFORM, platform_at),
-        (AT_HWCAP, processor_features()),
-        (AT_CLKTCK, 100),
         (AT_SECURE, 0),
         (AT_RANDOM, random_at),
         (AT_HWCAP2, 0),
-        (AT_EXECFN, path_at),
+        (AT_EXECFN, called_at),
+        (AT_PLATFORM, platform_at),
         (AT_NULL, 0),
     ];
     let mut block: Vec<u64> = vec![argv.len() as u64];
@@ -384,4 +496,26 @@ fn fill(
 /// What the processor can do, as `AT_HWCAP` tells it: edx of CPUID leaf 1.
 fn processor_features() -> u64 {
     core::arch::x86_64::__cpuid(1).edx as u64
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_first_line_of_a_script_is_read_as_linux_reads_it() {
+        let line = |text: &[u8]| script_line(text);
+        assert_eq!(line(b"#!/bin/sh\necho"), Ok((b"/bin/sh".to_vec(), None)));
+        assert_eq!(
+            line(b"#! /bin/sh  -e  -x \nrest"),
+            Ok((b"/bin/sh".to_vec(), Some(b"-e  -x".to_vec()))),
+            "the rest of the line is one word, with its inner blanks"
+        );
+        assert_eq!(
+            line(b"#!\t/usr/bin/env\tsh"),
+            Ok((b"/usr/bin/env".to_vec(), Some(b"sh".to_vec())))
+        );
+        assert_eq!(line(b"#!\n"), Err(ENOEXEC));
+        assert_eq!(line(b"#!   "), Err(ENOEXEC));
+    }
 }

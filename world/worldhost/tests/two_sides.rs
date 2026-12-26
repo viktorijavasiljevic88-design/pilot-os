@@ -145,8 +145,12 @@ fn the_real_seed_folder_becomes_the_tree_of_a_world() {
     }
     // Everything behind the heap is free, minus what the tree itself took: nothing was copied.
     files::release(&mut w, open);
+    // `free` leaves out the pages that the world kernel keeps for its own last steps.
     let plan = worldsys::layout(16_384, seed_at, seed_len).unwrap();
-    assert_eq!(w.mem.pages.free(), 16_384 - plan.free_page);
+    assert_eq!(
+        w.mem.pages.free(),
+        16_384 - plan.free_page - worldsys::mem::KEPT_BACK
+    );
 }
 
 #[test]
