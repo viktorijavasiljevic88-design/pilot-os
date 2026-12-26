@@ -110,6 +110,8 @@ Own lines: kernel 2,514 of 4,300 (with the 74 of the shared `elf.rs`), boot 685 
 
 ## 4. Contract questions
 
+Answered on 26 December 2026: the readings below are now in `docs/first-version.md`.
+
 Each has a comment with `CONTRACT?` in the code, except where it says so.
 
 1. **TAKE, length of the bitmap.** Reading: whole u64, page `p` is bit `p % 64`

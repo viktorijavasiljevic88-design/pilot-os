@@ -372,12 +372,18 @@ impl World {
         })
     }
 
-    /// How many pages of the world hold other bytes now than in the moment. It
-    /// is what history would have to write to keep the present state too.
-    pub fn changed_since(&mut self, moment: &Moment) -> usize {
+    /// How many pages of the world hold other bytes now than in the moment, and
+    /// how many of these are not all zero. The second number is what history
+    /// would have to write to keep the present state too (9.3).
+    pub fn changed_since(&mut self, moment: &Moment) -> (usize, usize) {
         let now = self.mem.bytes().chunks_exact(PAGE as usize);
         let then = moment.memory.chunks_exact(PAGE as usize);
-        now.zip(then).filter(|(a, b)| a != b).count()
+        let (mut changed, mut written) = (0, 0);
+        for (page, _) in now.zip(then).filter(|(a, b)| a != b) {
+            changed += 1;
+            written += page.iter().any(|&b| b != 0) as usize;
+        }
+        (changed, written)
     }
 
     /// Puts a moment back, as 9.4 and PUT say: the memory; a new epoch and

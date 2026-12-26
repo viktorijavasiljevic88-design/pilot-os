@@ -14,10 +14,13 @@ the contract, first in the test bench on ordinary Linux.
 2. Node and npm are unchanged programs. The test is `python3 world/test.py N20`.
 3. **Nothing here ran Node on our own kernel.** Only BusyBox runs there; W01
    passes with this world kernel. Section 6 says what a world of 1 GB needs.
-4. **The Node file of appendix C is not the one of nodejs.org.** It is another
-   build of the same version without a public address. `seed/fetch_npm.py`
-   knows both; N20 passes with both. See question 1 in section 5.
+4. The Node file is the one of nodejs.org. Appendix C named another build of the
+   same version before; N20 passed with both.
 5. Local git works already. Python needs a dozen more calls (section 7).
+6. **All questions of section 5 are answered** in `docs/first-version.md` since
+   26 December 2026, as they were built. And a page is now set to zero when it is
+   given back, not when it is taken (8.5). So after an install a save has to
+   write about 4,000 pages, not 33,500 (sections 4 and 6 below are from before).
 
 ## 1. Commands
 
@@ -128,7 +131,7 @@ Bench, this machine, world of 1 GB:
 - A kernel call of the bench takes 20 microseconds, an ENTER that comes back
   with SYSCALL 42.
 
-## 5. Contract questions
+## 5. Contract questions (all answered, see section 0)
 
 Each has a `CONTRACT?` comment where the code took a side.
 

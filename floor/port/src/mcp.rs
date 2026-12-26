@@ -26,9 +26,7 @@ use core::mem::take;
 use rt::{Get, Put};
 use serde_json::{Map, Value};
 
-/// The most bytes of one line, without its line end.
-// CONTRACT? "up to 64,000 bytes per line" (12): with or without the line end?
-// Reading: without it, so 64,000 bytes work and 64,001 do not.
+/// The most bytes of one line, without its line end (12).
 const LINE_MOST: usize = 64_000;
 /// The most bytes of the text of an answer (12.2).
 const ANSWER_MOST: usize = 8_000;
@@ -151,9 +149,7 @@ impl Mcp {
         let id = self.open.remove(&id)?;
         // A command can write any bytes. JSON takes only UTF-8.
         let mut text = String::from_utf8_lossy(text).into_owned();
-        // CONTRACT? 12.2 says "always ending with the saved moment", and its
-        // example of an error has four lines and no moment. Reading: an error
-        // has exactly those four lines.
+        // An error has exactly four lines and no moment (12.2).
         let last = match (ok, code_no) {
             (0, _) => String::new(),
             (_, 0) => format!("[moment {moment}, no record yet]"),
@@ -266,7 +262,7 @@ impl Mcp {
             "job" => {
                 args.only(&["job", "seconds", "stop"])?;
                 let job = args.must(args.number("job", 1, u32::MAX as u64)?, "job")?;
-                // CONTRACT? 12.1 gives no time for a job without `seconds`. Reading: 60, as for run.
+                // 60 if left out, as for run (12.1).
                 let seconds = args.number("seconds", 0, 600)?.unwrap_or(60);
                 let stop = args.yes("stop")?.unwrap_or(false);
                 put(tool::JOB)

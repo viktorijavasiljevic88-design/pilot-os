@@ -35,9 +35,8 @@
 //! - A program that fills memory without a file in order, page after page,
 //!   gets some pages ahead: as many as the run behind it has, 16 at most
 //!   (`take_ahead`). An install of npm packages then has a quarter of the faults.
-//!   CONTRACT? 8.5 says that a page is taken when it is first touched. Here a
-//!   few are taken just before that. They are never more than the pages that
-//!   the program has touched, and none are taken when the world gets full.
+//!   They are never more than the pages that the program has touched, and
+//!   none are taken when the world gets full (contract, 8.5).
 //! - Each memory remembers the pages it has shown lately (`recent`). When the
 //!   kernel has emptied the space (a put-back, or the kernel just did it:
 //!   the sign is a fault on a page that the books call shown), these pages
@@ -180,7 +179,7 @@ impl Pages {
         self.spare_count.saturating_sub(keep)
     }
 
-    /// A free page with one holder, with whatever bytes it had.
+    /// A free page with one holder. All free pages are zero (see `release`).
     fn take(&mut self) -> Option<u32> {
         if self.free() == 0 {
             return None;
@@ -207,7 +206,7 @@ impl Pages {
     /// A page of zeros with one holder. `None` if the world is full.
     pub fn alloc(&mut self) -> Option<u32> {
         let page = self.take()?;
-        self.bytes(page).fill(0);
+        debug_assert!(self.bytes(page).iter().all(|&b| b == 0));
         Some(page)
     }
 
@@ -236,7 +235,10 @@ impl Pages {
         }
     }
 
-    /// One holder less. The page is free when none is left.
+    /// One holder less. The page is free when none is left. It is set to zero
+    /// here and not when it is taken again (contract, 8.5): a save finds it all
+    /// zero and has nothing to write for it. After an install of npm packages
+    /// nine of ten changed pages are free ones.
     pub fn release(&mut self, page: u32) {
         let Some(held) = self.held.get_mut(page as usize) else {
             return;
@@ -248,6 +250,7 @@ impl Pages {
         if *held == 0 {
             self.spare[page as usize / 64] |= 1 << (page % 64);
             self.spare_count += 1;
+            self.bytes(page).fill(0);
         }
     }
 

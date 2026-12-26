@@ -54,10 +54,9 @@
 //! (`Proc.table`: the handle `pids_for_children` of its maker). A Linux call
 //! that names a process by number finds it only through the caller's handle
 //! `pids` (`Procs::seen`). Version 1 has table 0 of each kind only.
-//! CONTRACT? 14.3 says "reached only through it". With one table of each
-//! kind this decides nothing yet. Here the calls of this file go through the
-//! handle for process numbers, the host name and the user number; the files
-//! of the other builders reach `w.procs` directly.
+//! With one table of each kind this decides nothing yet. The calls of this
+//! file go through the handle for process numbers, the host name and the user
+//! number; the other files may reach `w.procs` directly (contract, 14.3).
 //!
 //! # futex (contract, 8.2 and 8.5)
 //!

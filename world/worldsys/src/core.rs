@@ -2,7 +2,7 @@
 //!
 //! Owner: agent C (with proc.rs, hand.rs, http.rs, calls.rs).
 //!
-//! CONTRACT? 14.3 names this file `core.rs`, and `core` is also the name of
+//! The contract (14.3) names this file `core.rs`, and `core` is also the name of
 //! Rust's own library. So do not import this module by its name
 //! (`use crate::core;`): inside that file `core::...` would no longer mean
 //! Rust's library. Write `crate::core::changed(w)`, or import the functions.
@@ -20,9 +20,8 @@
 //!    why it came back is handled. Else WAIT, for a message from the door or
 //!    until the nearest time that something waits for.
 //!
-//! CONTRACT? 8.2 shows "take messages; wake threads" in every round. Here the
-//! loop asks the kernel for messages and for the time only in every 32nd
-//! round, and whenever ENTER says TIMEUP or WAIT comes back. A kernel call
+//! The loop asks the kernel for messages and for the time only in every 32nd
+//! round, and whenever ENTER says TIMEUP or WAIT comes back (8.2). A kernel call
 //! for each, in every round, would cost more than the Linux call that the
 //! round is for. Nothing is lost by it: ENTER gets the nearest waiting time
 //! as its `until`, so the kernel itself says when a time has come, and a
@@ -1267,7 +1266,7 @@ const LOOK_EVERY: u32 = 32;
 /// 8.2 says first: read `WorldInfo` again (`wire`, `pages`, `name`) and keep
 /// no value from before. The wire is read from page 0 at every use (see
 /// `bare::Real` and the WAIT of the loop), and the name is not used.
-/// CONTRACT? `pages`: the page allocator and the heap were laid out for the
+/// `pages`: the page allocator and the heap were laid out for the
 /// number of pages at the first start, and they came back with the memory. A
 /// world kernel cannot follow another number. If the world has grown, the
 /// new pages stay unused and the log says so. If it has shrunk, the books

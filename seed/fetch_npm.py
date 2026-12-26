@@ -6,8 +6,8 @@
     python3 seed/fetch_npm.py --check change nothing; say whether the folder is complete
 
     --node DIR   take Node and npm from this folder (it holds bin/node and
-                 lib/node_modules/npm). Only the two known Node files are taken.
-    --official   take the package of nodejs.org, also if this machine has the other file
+                 lib/node_modules/npm) and fetch nothing. Only the file of
+                 nodejs.org is taken.
 
 What lies in seed/npm:
 
@@ -21,13 +21,8 @@ What lies in seed/npm:
   root/.npmrc                                  what npm must know (contract, 8.7); in git
   root/demo/                                   the project of appendix A; in git
 
-Which Node file. Appendix C of the contract names one file by its SHA-256.
-CONTRACT? That file is not the one in the package of nodejs.org: it is another
-build of the same version, and no public address for it is known. So this tool
-knows both. It takes the file of appendix C where a machine has it (--node, or
-the `node` of PATH), and else fetches the package of nodejs.org. It always says
-which one it took. npm is the same in both, file by file (checked by one sum
-over all 1,964 files).
+Which Node file. The one of nodejs.org, as appendix C of the contract names it.
+npm is checked by one sum over all 1,964 files.
 
 Everything that is fetched has its SHA-256 written below, and any other file is
 refused. It is kept in seed/.cache/. Git ignores that folder and everything
@@ -54,10 +49,8 @@ SEED = fetch.SEED
 TREE = SEED / "npm"
 
 NODE_VERSION = "v22.24.0"
-# Contract, appendix C. A build of this version that has no public address.
-NODE_CONTRACT = "e3484c40c368946dc7e0cb7098bb30303c3a470da15f69ad6303935cee9b4d19"
-# The same version as nodejs.org gives it, and the package it lies in (SHASUMS256.txt of that release).
-NODE_OFFICIAL = "72e21d4997cdf1d1b4046a02d2d8556a5efae6d1d734d077674bc6b1e83a117e"
+# Contract, appendix C: the file bin/node, and the package it lies in (SHASUMS256.txt of that release).
+NODE_SHA256 = "72e21d4997cdf1d1b4046a02d2d8556a5efae6d1d734d077674bc6b1e83a117e"
 NODE_PACKAGE = f"node-{NODE_VERSION}-linux-x64.tar.xz"
 NODE_PACKAGE_SHA256 = "d97f6cf3dcda8aac8401ffc168b0e6b6debb387a10816752e40e4bc88de33fa2"
 NODE_URLS = [f"https://nodejs.org/dist/{NODE_VERSION}/{NODE_PACKAGE}"]
@@ -124,12 +117,12 @@ def read_npm(folder):
 
 
 def node_from_folder(folder):
-    """(the Node file, the files of npm) from an installed Node, or None if it is not one of the two that we know."""
+    """(the Node file, the files of npm) from an installed Node, or None if it is not the file that we know."""
     program = Path(folder, "bin", "node")
     if not program.is_file():
         return None
     data = program.read_bytes()
-    if fetch.sha256(data) not in (NODE_CONTRACT, NODE_OFFICIAL):
+    if fetch.sha256(data) != NODE_SHA256:
         return None
     return data, read_npm(Path(folder, "lib", "node_modules", "npm"))
 
@@ -155,13 +148,8 @@ def find_node(args):
     if args.node:
         found = node_from_folder(args.node)
         if found is None:
-            die(f"{args.node}/bin/node is not one of the two files of Node {NODE_VERSION} that this tool knows")
+            die(f"{args.node}/bin/node is not the file of Node {NODE_VERSION} from nodejs.org")
         return found
-    in_path = None if args.official else shutil.which("node")
-    if in_path:
-        found = node_from_folder(Path(in_path).resolve().parent.parent)
-        if found and fetch.sha256(found[0]) == NODE_CONTRACT:
-            return found
     return node_from_package()
 
 
@@ -236,9 +224,7 @@ def build(args):
     if wrong:
         die("seed/busybox is not complete (" + wrong[0] + "): run python3 seed/fetch.py first")
     program, npm = find_node(args)
-    which = {NODE_CONTRACT: "the file of appendix C of the contract", NODE_OFFICIAL: "the file of nodejs.org, NOT the one of appendix C"}
-    chosen = which.get(fetch.sha256(program))
-    if chosen is None:
+    if fetch.sha256(program) != NODE_SHA256:
         die(f"the Node file has SHA-256 {fetch.sha256(program)}, which this tool does not know. Refused.")
     if len(npm) != NPM_FILES or npm_sum(npm) != NPM_SUM:
         die(f"npm has {len(npm)} files with the sum {npm_sum(npm)}; the right one has {NPM_FILES} with {NPM_SUM}. Refused.")
@@ -265,7 +251,7 @@ def build(args):
             if not full.is_symlink() and not (fetch.TREE / full.relative_to(TREE)).is_dir():
                 full.chmod(0o755)
     TREE.chmod(0o755)
-    say(f"seed/npm is built: Node {NODE_VERSION} ({chosen}), npm with {NPM_FILES} files, {', '.join(sorted(libs))}")
+    say(f"seed/npm is built: Node {NODE_VERSION} of nodejs.org, npm with {NPM_FILES} files, {', '.join(sorted(libs))}")
 
 
 def check():
@@ -275,8 +261,8 @@ def check():
     if not program.is_file():
         return wrong + ["usr/bin/node is missing: run python3 seed/fetch_npm.py"]
     data = program.read_bytes()
-    if fetch.sha256(data) not in (NODE_CONTRACT, NODE_OFFICIAL):
-        wrong.append("usr/bin/node is not one of the two known files")
+    if fetch.sha256(data) != NODE_SHA256:
+        wrong.append("usr/bin/node is not the file of nodejs.org: run python3 seed/fetch_npm.py")
     if npm_sum(read_npm(TREE / NPM_FOLDER)) != NPM_SUM:
         wrong.append("npm is not the npm of the package")
     for name in needed(data)[0]:
@@ -300,7 +286,6 @@ def main():
     parser = argparse.ArgumentParser(description="Builds seed/npm: BusyBox, Node, npm and the libraries they need.")
     parser.add_argument("--check", action="store_true", help="change nothing; say whether seed/npm is complete")
     parser.add_argument("--node", metavar="DIR", help="take Node and npm from this folder (bin/node, lib/node_modules/npm)")
-    parser.add_argument("--official", action="store_true", help="take the package of nodejs.org in any case")
     args = parser.parse_args()
     if not args.check:
         build(args)

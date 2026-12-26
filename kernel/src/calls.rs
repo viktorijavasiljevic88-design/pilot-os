@@ -159,9 +159,8 @@ fn map(k: &mut Kernel, w: usize, space: usize, from: u64, count: u64) -> Answer 
 // --- the calls of history --------------------------------------------------------
 
 /// PAUSE, TAKE, PUT and RUN of world `a`.
-// CONTRACT? The table of section 7 does not say what a number that is no
-// world gives. Reading: BAD, "a number is not allowed". So does PUT into a
-// world that has no memory in this image; such a world stays Empty.
+// A number that is no world gives BAD (section 7). So does PUT into a world
+// that has no memory in this image; such a world stays Empty.
 fn of_history(k: &mut Kernel, number: u64, a: u64, b: u64, c: u64, now: u64) -> Answer {
     let mine = k.memory(Who::Program(HISTORY));
     if number == abi::PAUSE && a < k.worlds.len() as u64 {

@@ -109,9 +109,7 @@ impl Pages {
         }
     }
 
-    /// All marks, as TAKE gives them: page `p` is bit `p % 64` of word `p / 64`.
-    // CONTRACT? "one bit per page" (TAKE) does not say how long the bitmap is.
-    // Reading: whole u64, as `dirty: &[u64]` in section 14.2.
+    /// All marks, as TAKE gives them (section 7): page `p` is bit `p % 64` of word `p / 64`.
     pub fn marks(&self) -> &[u8] {
         // SAFETY: plain numbers; nothing changes them while the slice is used.
         unsafe { core::slice::from_raw_parts(self.written.as_ptr().cast(), self.written.len() * 8) }

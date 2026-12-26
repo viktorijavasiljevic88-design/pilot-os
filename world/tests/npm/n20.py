@@ -247,8 +247,8 @@ class N20:
         again = self.judge(run, count + 1, mirror)
         if run.one("back") is None:
             again = "error", "no put-back happened: " + run.why()
-        changed = run.one("back")["changed_pages"] if run.one("back") else 0
-        results["f"] = again or ("pass", f"back to the moment before the install ({changed:,} pages had changed), and the same files again, "
+        back = run.one("back") or {"changed_pages": 0, "pages_to_write": 0}
+        results["f"] = again or ("pass", f"back to the moment before the install ({back['changed_pages']:,} pages had changed, {back['pages_to_write']:,} of them not all zero), and the same files again, "
                                          f"{run.done(count + 1)['seconds']:.1f} s")
         return results
 

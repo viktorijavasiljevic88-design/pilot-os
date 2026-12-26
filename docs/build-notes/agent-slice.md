@@ -136,6 +136,8 @@ One client at a time. A second one waits until the first has gone.
 
 ## 5. Contract questions
 
+Answered on 26 December 2026: the readings below are now in `docs/first-version.md`.
+
 Those with a comment `CONTRACT?` in the code come first.
 
 1. **"Up to 64,000 bytes per line" (12).** Reading: without the line end.

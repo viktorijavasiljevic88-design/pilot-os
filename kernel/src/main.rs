@@ -174,7 +174,6 @@ mod start {
         for (number, world) in k.worlds.iter_mut().enumerate() {
             let count = boot.world_pages[number];
             if count == 0 {
-                // CONTRACT? Section 4 does not list this line, like the one for a missing program.
                 println!("no world {number} in this build");
                 continue;
             }

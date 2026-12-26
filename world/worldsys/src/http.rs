@@ -28,14 +28,14 @@
 //! A request has a head of up to 16 KB, and head and body together have up
 //! to 60,000 bytes. The body comes by content-length or in chunks; the chunks
 //! are taken apart here, so the door gets the plain bytes.
-//! CONTRACT? 8.7 does not say what a program sees whose request is too long
-//! or is no HTTP. The world kernel answers itself, as a server would: 413,
+//! A request that is too long or is no HTTP cannot be asked (8.7). The world
+//! kernel answers it itself, as a server would: 413,
 //! 431, 400, 501 or 505, with one line that says why. It also answers
 //! `expect: 100-continue` itself, because the door gets only whole requests.
 //!
 //! The answer waits in world pages until the program reads it. All
 //! connections share one wire, so a slow reader cannot be held back alone.
-//! CONTRACT? If the world has no page left for an answer, that connection is
+//! If the world has no page left for an answer, that connection is
 //! reset; nothing else is ended for it.
 //!
 //! # After a put-back (contract, 8.2)
@@ -76,8 +76,8 @@ const IPPROTO_TCP: u32 = 6;
 const HTTP_PORT: u16 = 80;
 /// The first three bytes of the address of every place. The last one is its number.
 const NET: [u8; 3] = [10, 77, 0];
-/// CONTRACT? 8.7 gives the world itself no address. `getsockname` of a
-/// connection shows this one. No place has it: their numbers go up to 63.
+/// The world itself has no address. `getsockname` of a connection shows this
+/// one (8.7). No place has it: their numbers go up to 63.
 const OWN_ADDRESS: [u8; 4] = [10, 77, 0, 254];
 
 /// The longest head of a request, and the longest request with its body (8.7).
@@ -461,10 +461,9 @@ pub fn message(w: &mut World, what: u16, id: u32, mut get: Get) -> Option<()> {
     let c = w.http.connections.get_mut(&number)?;
     (c.id, c.ended, c.request) = (0, true, None);
     c.moves += 1;
-    // 0 = complete, 1 = never left, 2 = unclear. CONTRACT? Section 11 does not
-    // say what the program sees for 1 and 2. When a request never left, the door
-    // writes the answer itself (10.5, a 502); then that answer ends well. A cut
-    // line, and an end without any answer, is "connection reset".
+    // 0 = complete, 1 = never left, 2 = unclear (8.7). When a request never
+    // left, the door writes the answer itself (10.5, a 502); then that answer
+    // ends well. A cut line, and an end without any answer, is "connection reset".
     let good = result == 0 || (result == 1 && c.got > 0);
     if !good {
         c.error = ECONNRESET;

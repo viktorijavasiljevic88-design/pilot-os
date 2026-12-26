@@ -221,8 +221,7 @@ impl Kernel {
             let may = may_run(gate, running, now, world.lease);
             runners[FIRST_WORLD + w].ready = may && !world.waiting;
             // If only the lease is missing, history is told.
-            // CONTRACT? 7.2 does not say how often. Reading: once for each
-            // lease. Told again and again, a history that saves for long
+            // Once for each lease (7.2). Told again and again, a history that saves for long
             // would come back from every WAIT at once.
             if could && !may && !world.waiting && !world.asked {
                 world.asked = true;

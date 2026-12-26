@@ -361,8 +361,8 @@ pub fn tables() {
             };
             // An interrupt gate (interrupts stay off inside) that only ring 0
             // and the hardware can use: `int N` in a program is an exception.
-            // CONTRACT? 7.1 does not speak of `int3`. Reading: it is open to
-            // ring 3, as on Linux, so that it is exception 3 and not 13. A
+            // Only `int3` is open to ring 3, as on Linux (7.1), so that it is
+            // exception 3 and not 13. A
             // debugger inside a world waits for it, and worldsys and its probe count on it.
             let open = if vector == 3 { 3 << 5 } else { 0 };
             entry[0] = code & 0xFFFF

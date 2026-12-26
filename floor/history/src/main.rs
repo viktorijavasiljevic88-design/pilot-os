@@ -90,9 +90,7 @@ mod stand_in {
         unsafe { rt::call(number, WORLD as u64, b, c).0 as i64 }
     }
 
-    /// The fields that end SAVED and BACKED: code_no, code and full. All 0: there is no record.
-    // CONTRACT? Section 11 has no value for "there is none". 0 is no number of
-    // a record (9.1 counts from 1), so nobody can take it for one.
+    /// The fields that end SAVED and BACKED: code_no, code and full. All 0: there is no record (section 11).
     fn no_code(m: Put) -> Vec<u8> {
         m.u64(0).raw(&[0; 8]).raw(&[0; 2]).done()
     }
@@ -300,7 +298,7 @@ mod stand_in {
         }
 
         /// Going back (9.4), also of a Broken world: first the state before is kept.
-        // CONTRACT? 9.4 always keeps it. This stand-in has only so much memory.
+        // 9.4 always keeps it. This stand-in has only so much memory.
         // If it does not fit, it goes back all the same: going back is the way
         // out of every trouble, also out of this one. The door says so.
         fn back(&mut self, id: u32, to: u32) -> Vec<u8> {

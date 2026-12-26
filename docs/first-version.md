@@ -121,7 +121,7 @@ Any other fault before the jump ends the same way: one line that says why, then 
 5. If the IOMMU does not offer three-level tables (its capability register says so), print that and stop. IOMMU on with empty tables: now every device is refused. Then add the two pools (5.5) and give bus mastering to these two devices only. A device that does not offer `ACCESS_PLATFORM` (virtio feature bit 33) goes around the IOMMU: say `NAME ignores the IOMMU.` and stop.
 6. Make wires, programs and worlds. All worlds are `Empty` and their memory is zero. The gate is closed. Print one `MEM name phys len` line on COM1 for each piece of memory (the tests need it). Start the scheduler.
 
-**The kernel's lines on COM1** are plain text, and each ends with `\n`. The first one is `Pilot OS kernel. Broken builds: none`. In a broken build the names of the active features stand in place of `none`, with one space between them (15.8). Then come `no UMIP` if that is so, `start N` with `starts` in decimal, `floor_sum` and its 64 hex digits, and the `MEM` lines. The last line before the first program runs begins with `kernel ready`. In a `MEM` line, `phys` and `len` are hex with `0x` in front. The name is everything before them and can hold a space: `kernel`, `wire0` to `wire12` (one line for both directions of a wire), each floor program under its SAY name (section 7), `world 0`, `world 1`, `pool history`, `pool net`. Later lines are `NAME: text` from SAY, `RESET NAME: reason` when the kernel restarts a program after an exception, and `THE PC STOPS: reason` (7.1).
+**The kernel's lines on COM1** are plain text, and each ends with `\n`. The first one is `Pilot OS kernel. Broken builds: none`. In a broken build the names of the active features stand in place of `none`, with one space between them (15.8). Then come `no UMIP` if that is so, `start N` with `starts` in decimal, `floor_sum` and its 64 hex digits, and the `MEM` lines. The last line before the first program runs begins with `kernel ready`. In a `MEM` line, `phys` and `len` are hex with `0x` in front. The name is everything before them and can hold a space: `kernel`, `wire0` to `wire12` (one line for both directions of a wire), each floor program under its SAY name (section 7), `world 0`, `world 1`, `pool history`, `pool net`. For a program or a world that is not in the image, the line `no program NAME in this build` or `no world N in this build` stands in its place. Later lines are `NAME: text` from SAY, `RESET NAME: reason` when the kernel restarts a program after an exception, and `THE PC STOPS: reason` (7.1).
 
 **Floor**
 
@@ -322,7 +322,7 @@ pub const LEASE: u64 = 30_000_000_000;   // 30 s
 | KEY | screen | none | next keyboard code (set 1); rdx = `stops` when it came | EMPTY |
 | SAY | floor | ptr, len up to 200 | 0; one line `name: text` on COM1 | BAD |
 
-An unknown number, or a call that is not yours, gives `NO`. Numbers 6 to 15, 20 to 31, 36 to 39 and 42 to 47 stay free (18.2). SEND and RECV look at the wire first (`NO`), then at the pointer and the length (`BAD`), then at the queue (`FULL`, `EMPTY`, `BIG`).
+In PAUSE, TAKE, PUT and RUN a number that is no world gives `BAD`; so does PUT into a world that has no memory in this image. An unknown number, or a call that is not yours, gives `NO`. Numbers 6 to 15, 20 to 31, 36 to 39 and 42 to 47 stay free (18.2). SEND and RECV look at the wire first (`NO`), then at the pointer and the length (`BAD`), then at the queue (`FULL`, `EMPTY`, `BIG`).
 
 **WAIT.** Returns at once if a chosen bit is true. It also returns when the time `until` has come. `UNTIL` is then in the result only if it was chosen: `WAIT(0, t)` sleeps until `t` and returns 0. `msg` and `room` show the present state. The other bits are remembered until WAIT returns them once. While a caller sleeps, its saved registers are those from before the `syscall` instruction, so WAIT simply runs again when something happens. That makes it safe to save a sleeping world. `KEYS` is raised for the screen at every keyboard code. `GATE` is raised for the screen and the door when the gate opens and at every F12.
 
@@ -342,7 +342,7 @@ It comes back with the full registers in the frame and one of: `SYSCALL` (rip is
 
 **Spaces are a cache.** The kernel may empty any space at any time, not only in PUT. The program's next touch then comes back from ENTER as `FAULT`. The world kernel keeps its own list of what is mapped where, maps again, and never assumes that a mapping is still there.
 
-**TAKE and dirty pages.** Written pages = the hardware's dirty bits in the flat view and in all spaces, plus `World.dirty`. The kernel sets `World.dirty` when it drops a mapping whose dirty bit is set and when it writes to world memory itself (frames, RECV, RANDOM). TAKE clears all of it. The processor also remembers dirty bits in its address cache. That cache is empty after every change of CR3, because PCID and global pages are off; keep it that way.
+**TAKE and dirty pages.** Written pages = the hardware's dirty bits in the flat view and in all spaces, plus `World.dirty`. The kernel sets `World.dirty` when it drops a mapping whose dirty bit is set and when it writes to world memory itself (frames, RECV, RANDOM). TAKE clears all of it. Its bitmap is made of whole u64 words: page `p` is bit `p % 64` of word `p / 64`. The processor also remembers dirty bits in its address cache. That cache is empty after every change of CR3, because PCID and global pages are off; keep it that way.
 
 **PAUSE** stops a Running world and makes an ENTER in progress come back with `TIMEUP`, so the world's one context is always complete. A Broken world stays Broken; only PUT repairs it.
 
@@ -369,6 +369,8 @@ It comes back with the full registers in the frame and one of: `SYSCALL` (rip is
 
 **The PC stops** means: gate closed, a red bar over the strip, the reason on COM1, processor halted. The last moment is safe on disk. The bar is pure red (255, 0, 0) and has no text, so a test can tell it from the strip's own red.
 
+A Linux program may use `int3`, as on Linux: vector 3 is open to ring 3, so it is exception 3. Every other `int N` of a program is exception 13.
+
 An NMI is nobody's fault: the kernel goes on as after a timer interrupt, whoever was running. A machine check (#MC) always stops the PC.
 
 The kernel writes the MSI-X tables itself. It never maps the page that holds such a table to a driver. If a device has its table and its registers in the same memory bar, the kernel refuses the device.
@@ -377,7 +379,7 @@ The kernel writes the MSI-X tables itself. It never maps the page that holds suc
 
 1. screen, then history, then door: first when they have something to do, but at most 10 ms without a WAIT. After that they take turns with the others until their next WAIT. So a long save does not stop everything else.
 2. After them, 10 ms each in turn: senders, net, port, worlds. **Only while the gate is open.**
-3. A world also needs to be Running with `now < lease` (`checks::may_run`). If only the lease is missing, history gets `want(world)`.
+3. A world also needs to be Running with `now < lease` (`checks::may_run`). If only the lease is missing, history gets `want(world)`, once for each lease. RUN and PUT start that anew.
 4. Nothing to do: `sti; hlt`, with the timer set to the next wanted time, or off.
 
 For rule 1 the 10 ms are counted over all turns of a program since its last WAIT, and a WAIT that returns at once starts them anew. A trusted program that takes turns is still not held by the gate.
@@ -466,15 +468,17 @@ loop {
 }
 ```
 
+The loop need not take messages and look at the clock in every round. Every 32nd round is enough, and every time ENTER says `TIMEUP` or WAIT comes back. ENTER gets the next waiting time as `until`, so no time is missed, and a message waits 10 ms at most.
+
 **The restart rule.** A save can happen at any instruction, and a restored world continues on another day. So a Linux call that has to wait changes nothing and puts the thread's rip back onto its `syscall` instruction. The call runs again when something changed. The thread keeps a small note: until when it waits, and whether it was woken. The repeated call reads this note first. Without it a time limit would start again from zero, and a `futex` wake would be lost. A call that must do something before it waits, as `vfork` must make the child, writes that into the note, so that the repeated call does not do it again. A read that already has bytes when it would have to wait ends with them, as on Linux. A write is different: on Linux a write of more than 4,096 bytes into a pipe that fills up waits and goes on until all bytes are written, and it ends with the count so far only when a signal interrupts it. So the count so far belongs in the note, and the repeated call goes on from there. At first such a write may end with the count so far instead. Build the Linux way soon: a program that does not repeat a short write loses bytes.
 
 **after_put_back:**
 
-- Read `WorldInfo` again: `wire`, `pages`, `name`. Keep no value of it from before the put-back.
+- Read `WorldInfo` again: `wire`, `pages`, `name`. Keep no value of it from before the put-back. If `pages` has grown, the new pages stay unused. If it has shrunk, the world kernel stops with a line that says so, and the world is broken. Neither can happen in version 1.
 - Say `HELLO` to the door. It names the steps whose command still runs here. Drop every message until `PLACES` comes, because older ones belong to another time.
 - A command whose `CALL` was not finished goes on as job N, where N is its step.
 - An open read fails for its program with "connection reset". An open send is asked again, with `had` = how many bytes of the answer the program already has. So the program gets its answer and nothing leaves twice (10.2, rule 5).
-- Set the world's own clock so that it goes on from its last value and never jumps back. All waiting times are kept on this clock, so they stay right.
+- Set the world's own clock so that it goes on from its last value and never jumps back. All waiting times are kept on this clock, so none ends too early. A world that was saved during a long wait goes on from the clock value it read when that wait began. So after a put-back a `sleep` can take up to its whole length again.
 
 **Page tables are a cache too.** When MAP does fewer entries than asked because the world's table frames are used up, the world kernel frees tables with CLEAR, first those of spaces that are not running, and maps again. No Linux call fails for this reason.
 
@@ -500,7 +504,7 @@ These must stay at -38 in version 1, because programs then use the simple way: `
 
 Needed later for git, Python, gcc and Node's child programs: `accept4 faccessat2 fadvise64 fchown fdatasync fsync getpeername getpgrp getrusage link listen lstat open pwrite64 shutdown socketpair stat sysinfo writev`.
 
-A call that stands in none of these lists may be built when a tested program needs it, and then does its work in full. So far these are `alarm pause sched_yield sync`, `sigaltstack tgkill tkill` and `utimensat`. Everything else answers -38 and is counted by number in `/proc/pilot/refused`, so a missing call is found in seconds. The same file also counts every control code that was refused inside a call that exists, one line each: `call code count`, for example `ioctl 0x5401 3582`. This covers `ioctl`, `fcntl`, `prctl`, `arch_prctl`, `madvise`, the family and kind of a socket, socket options and `clone` flags. A second file, `/proc/pilot/missing`, lists every path under `/proc`, `/sys` and `/dev` that a program asked for and that is not there, with a count. Each file holds at most 1,000 lines; after that one line says `more`.
+A call that stands in none of these lists may be built when a tested program needs it, and then does its work in full. So far these are `alarm pause sched_yield sync`, `sigaltstack tgkill tkill`, `utimensat`, and `fchmod ftruncate` (Node's `copyFile`). Everything else answers -38 and is counted by number in `/proc/pilot/refused`, so a missing call is found in seconds. The same file also counts every control code that was refused inside a call that exists, one line each: `call code count`, for example `ioctl 0x5401 3582`. This covers `ioctl`, `fcntl`, `prctl`, `arch_prctl`, `madvise`, the family and kind of a socket, socket options and `clone` flags. A second file, `/proc/pilot/missing`, lists every path under `/proc`, `/sys` and `/dev` that a program asked for and that is not there, with a count. Each file holds at most 1,000 lines; after that one line says `more`.
 
 A group of calls is answered whole or refused whole: io_uring (`io_uring_setup`, `io_uring_enter`, `io_uring_register`); protection keys (`pkey_alloc`, `pkey_mprotect`, `pkey_free`); pidfd (`pidfd_open`, `pidfd_send_signal`, `pidfd_getfd`, and the clone flag `CLONE_PIDFD`, which answers -22); inotify (`inotify_init`, `inotify_init1`, `inotify_add_watch`, `inotify_rm_watch`); the timer calls (`timer_create`, `timer_settime`, `timer_gettime`, `timer_delete`, `timer_getoverrun`); System V shared memory (`shmget`, `shmat`, `shmdt`, `shmctl`); reading extended attributes (`getxattr`, `lgetxattr`, `fgetxattr`, `listxattr`, `llistxattr`, `flistxattr`); setting them (`setxattr`, `lsetxattr`, `fsetxattr`, `removexattr`, `lremovexattr`, `fremovexattr`). A call whose C function cannot report an error must not stay refused once a program uses its value: `getuid`, `geteuid`, `getgid`, `getegid`, `getppid`, `gettid`, `time`, `umask`, `alarm`, `pause`, `sync`, `sched_yield`. The first seven are among the 27: build these first. `umask` is among the 55. `alarm`, `pause`, `sync` and `sched_yield` are in no list above. They are the exception to "everything else answers -38": build each when a program uses its value. The list for the public release is rung B of next/linux-programs.md.
 
@@ -520,7 +524,7 @@ A group of calls is answered whole or refused whole: io_uring (`io_uring_setup`,
 - `getrandom`, `/dev/random`, `/dev/urandom` and the 16 `AT_RANDOM` bytes of each new program come straight from the kernel's RANDOM call when they are asked for. The world kernel keeps no random state of its own. So a world that was put back gets new bytes at its next request.
 - A signal is delivered with Linux's frame on the program's stack (`rt_sigframe`): the return address, which is the restorer that the program gave to `rt_sigaction`; the context with all registers; the signal's details; and the 512-byte FXSAVE image, which starts at a multiple of 64. The context's flag word is 6. The stack pointer is first lowered by 128 bytes. Below that lie the image and the frame, placed so that the frame's address is 8 below a multiple of 16. The handler starts with the signal number in rdi, the address of the details in rsi, the address of the context in rdx, rax 0, and the direction flag cleared. `rt_sigreturn` loads every register from the frame as the handler left it. Write this from Linux's public headers and from the test program `sigtest` run on Linux (next/linux-programs.md, 3.4), not by translating Linux's code (rule 2).
 - Start values of a program: `AT_HWCAP` (the feature word of CPUID leaf 1, register EDX), `AT_PAGESZ` 4096, `AT_CLKTCK` 100, `AT_PHDR`, `AT_PHENT` 56, `AT_PHNUM`, `AT_BASE`, `AT_FLAGS` 0, `AT_ENTRY`, `AT_UID`, `AT_EUID`, `AT_GID` and `AT_EGID` 0, `AT_SECURE` 0, `AT_RANDOM` (the address of 16 new bytes from RANDOM), `AT_HWCAP2` 0, `AT_EXECFN`, `AT_PLATFORM` (`x86_64`). Left out: `AT_SYSINFO_EHDR`, `AT_MINSIGSTKSZ` and the two rseq values (types 27 and 28).
-- Memory is promised freely. `mmap` never fails because the world is short of pages, whatever the size and with or without `MAP_NORESERVE`. A page is taken when it is first touched. `/proc/sys/vm/overcommit_memory` reads `1`. When no page is free for the memory of a program, the world kernel ends the process that holds the most pages with signal 9, writes one line to `/var/pilot/oom`, and goes on. A write to a file that finds no free page answers -28 (no space left). The world kernel never stops itself for lack of pages; it keeps a few pages back for this path.
+- Memory is promised freely. `mmap` never fails because the world is short of pages, whatever the size and with or without `MAP_NORESERVE`. A page is taken when it is first touched. A program that fills memory in order may get the next pages with it: at most 16, never more than the length of that run so far, and none when the world gets full. A page is set to zero when it is given back, not when it is taken. Then history finds it all zero and writes nothing for it (9.3). `/proc/sys/vm/overcommit_memory` reads `1`. When no page is free for the memory of a program, the world kernel ends the process that holds the most pages with signal 9, writes one line to `/var/pilot/oom`, and goes on. A write to a file that finds no free page answers -28 (no space left). The world kernel never stops itself for lack of pages; it keeps a few pages back for this path.
 - `socket` answers -97 (address family not supported) for every family the world kernel does not have, netlink among them. Checked on Linux: with netlink refused this way Node 22 still looks up a name and connects, and npm's own code catches the error of `os.networkInterfaces()`.
 
 ### 8.6 Files and devices
@@ -528,8 +532,8 @@ A group of calls is answered whole or refused whole: io_uring (`io_uring_setup`,
 One tree in world memory: folders, files, links, pipes. File bytes are world pages. Also:
 
 - `/dev`: null, zero, full, random, urandom, tty (answers ENXIO), world.
-- `/proc`: `self`, `PID/{maps,mem,stat,status,cmdline,exe,cwd,fd/}`, meminfo, mounts, filesystems, version, uptime, cpuinfo, `sys/vm/overcommit_memory`, `pilot/refused`, `pilot/missing`.
-- `/etc/hosts` is written by the world kernel from the door's list of places. `/etc/nsswitch.conf` says `hosts: files`.
+- `/proc`: `self`, `PID/{maps,mem,stat,status,cmdline,exe,cwd,fd/}`, stat (Node counts the processors there), meminfo, mounts, filesystems, version, uptime, cpuinfo, `sys/vm/overcommit_memory`, `pilot/refused`, `pilot/missing`.
+- `/etc/hosts` is written by the world kernel from the door's list of places: the address, then the host, then the name of the place. `/etc/nsswitch.conf` says `hosts: files`.
 
 ### 8.7 The network seen from inside
 
@@ -537,13 +541,18 @@ The door gives the world a list of places. Place number `i` gets address `10.77.
 
 The world kernel reads one HTTP request from the connection (head up to 16 KB, body by content-length or chunked, 60,000 bytes together), sends it to the door as `ASK` with the step whose command asks (a child process has the step of its parent), and passes the raw answer bytes back. The connection closes after each answer.
 
+- A request that cannot be asked is answered by the world kernel itself, as a server would do it, with one line that says why: 413 too long, 431 head too long, 400 no HTTP/1.1, 501 a transfer encoding other than `chunked`, 505 another version. It also says `100 Continue` to a program that waits for it, because the door gets whole requests only.
+- After END with result 0 the program finds the end of the connection. So it does after result 1 if bytes came before it, because then the door wrote the answer itself (10.5). In every other case it finds "connection reset".
+- The answer waits in world pages until the program reads it. All connections of a world share one wire, so a slow reader cannot be held back alone. If the world has no page left for an answer, that connection is reset.
+- The world has no address of its own. `getsockname` of a connection shows 10.77.0.254; no place has it, because their numbers end at 63.
+
 Any other address fails at once with "network unreachable", and the name lookup fails for names that are not places. The door never trusts these fields (10.3).
 
 `/root/.npmrc` in the npm image: `registry=http://registry.npmjs.org/`, `audit=false`, `fund=false`, `update-notifier=false`. That is the only change npm needs. Its lock file still contains the normal `https://` addresses (checked). A program that insists on `https://` cannot connect in version 1 (18.2).
 
 ### 8.8 The hand
 
-The world kernel also serves the agent's four inside tools. `run` starts a new `/bin/sh -c CMD` in the folder `dir` (`/root` if not given), with empty input and with output and errors in one stream. The programs write straight into the file `/var/pilot/out/STEP`. The answer holds the exit code, the full length, and the first 2,000 and last 6,000 bytes. If the time is up, the program keeps running as job N, where N is the number of its step. The hand keeps the results of the newest 100 jobs, so `job N` also answers for one that has ended.
+The world kernel also serves the agent's four inside tools. `run` starts a new `/bin/sh -c CMD` in the folder `dir` (`/root` if not given; a path of `run`, `read` or `write` that does not begin with `/` counts from `/root`), with empty input and with output and errors in one stream. The programs write straight into the file `/var/pilot/out/STEP`. The answer holds the exit code, the full length, and the first 2,000 and last 6,000 bytes. If the time is up, the program keeps running as job N, where N is the number of its step. The hand keeps the results of the newest 100 jobs, so `job N` also answers for one that has ended.
 
 ## 9. Disk
 
@@ -648,6 +657,8 @@ A plain record (`log`) does only steps 5 and 6. **Two flushes, never fewer.** No
 history saves by itself when a world has run for 10 s since its last save. If `PAUSE` says it has not run, there is no save and no write; the lease is simply given again when `want` comes.
 
 If a write or flush fails, history does not run the world again. No record, no run.
+
+A Broken world can be saved like any other; the moment gets its number. But the door never takes a moment as a good one if the world was Broken when it was saved. It goes back to the one before, and the step ends with an error.
 
 Before every write, history asks `checks::may_write`. Block 0 is never written, and no block past the end of the disk. A record block is written only inside the record area, at number `next_record` or later: `next_record` is the `n` of the first block that is not yet part of the record (`e` in 9.5). A page or a tree node is written only inside the page area, into a block that is free (9.6): `page_in_use` must be false.
 
@@ -837,7 +848,7 @@ So a command with several sends can simply run again after each yes of the owner
 - **Total** of a place = amounts of all sends that a rule or the owner let go in the last 24 hours, minus those that never left. They count from that decision on, so two payments at the same moment cannot both slip under the limit. The total counts all worlds and does not go down when a world goes back.
 - **Label** = all places with a READ, SENDING, ANSWER or SHOWN record, or an ASK answered from the record, since the last CLEAR. There is one label for both worlds, because the door cannot know whether one agent works in both. It also covers the agents outside, because they remember what they read. Going back does **not** shrink it. Only the owner clears it.
 - **Broken world:** LOOK, record BROKE, go back to the present moment (by 3). A step that was running ends with an error that says so. After three breaks without a finished step in between, the world stays stopped and the strip says so. The agent can still call `back` with an older moment.
-- **News.** When the owner, a break or a start has put back a world that had already done a step, the next `run` or `write` of its agent is not done. It answers with an error (12.2) that gives the news: the moment, which steps were running there and go on as jobs, what has left since, and what may have left. Without this an agent would start its last command a second time, next to the one that still runs.
+- **News.** When the owner, a break or a start has put back a world that had already done a step, the next `run` or `write` of its agent is not done. It answers with an error (12.2) that gives the news: the moment, which steps were running there and go on as jobs, what has left since, and what may have left. Without this an agent would start its last command a second time, next to the one that still runs. If the agent was waiting for a step when the world broke, the error of that step already gives the news, and the next `run` works.
 
 ### 10.8 One step, from the agent and back
 
@@ -852,7 +863,7 @@ door -> port:     REPLY with "moment 58"
 port -> agent:    the result
 ```
 
-If the world gives no answer 5 seconds after the time limit, the agent gets an error that says so and offers `back`. One step at a time per world; up to 16 more wait in line. `status`, `steps`, `sent`, `withdraw` and `wait` are answered in between. `back` also works during a step. Whenever a world is put back, by anyone, the step that runs and those in line end with an error that says so.
+`run` and `job` have the time limit that the agent gives, `read` and `write` have 10 seconds. If the world gives no answer 5 seconds after the time limit, the agent gets an error that says so and offers `back`. One step at a time per world; up to 16 more wait in line. `status`, `steps`, `sent`, `withdraw` and `wait` are answered in between. `back` also works during a step. Whenever a world is put back, by anyone, the step that runs and those in line end with an error that says so.
 
 ## 11. Messages
 
@@ -927,9 +938,9 @@ In DONE, `ok` is 1 if the tool did its work; if not, it is 0 and `text` says why
 | 0587 | BACKTO | screen | world u8, moment u32 |
 | 0588 | WANTGO | screen | nothing |
 
-The `key` of a line is the moment in view 1, the send in view 2, the place in view 3, the record number in view 4. A send that waits is answered with CARD, everything else with PAGE.
+After a SHOW the door sends a new PAGE at every change of that view, until the next SHOW. Line 0 is the newest. The `key` of a line is the moment in view 1, the send in view 2, the place in view 3, the record number in view 4. A send that waits is answered with CARD, everything else with PAGE.
 
-In STRIP the list holds the worlds in the order of their numbers, at most two. `state` is the number that LOOK gives (section 7): 0 empty, 1 paused, 2 running, 3 broken. `saved_at` counts from 1970. `older` is the number of 9.5. What else the strip must say about a world (damaged, stays stopped, record full) is text in `alert`. A STRIP with more than two worlds or with an `older` above 2 is dropped and counted.
+In STRIP the list holds the worlds in the order of their numbers, at most two. `state` is the number that LOOK gives (section 7): 0 empty, 1 paused, 2 running, 3 broken. `saved_at` counts from 1970. A `code_no` of 0 means that there is no record; only a stand-in for history says that. `older` is the number of 9.5. What else the strip must say about a world (damaged, stays stopped, record full) is text in `alert`. A STRIP with more than two worlds or with an `older` above 2 is dropped and counted.
 
 **Door and port, wire 2.** 0681 `TOOL` from port: world u8, tool u8, arguments. 0601 `REPLY` from the door: ok u8, moment u32, code_no u64, code [8], text str.
 
@@ -953,7 +964,7 @@ In STRIP the list holds the worlds in the order of their numbers, at most two. `
 
 ## 12. Agent protocol
 
-MCP over a serial port: COM2 is the agent of world 0, COM3 the agent of world 1. JSON-RPC 2.0 in UTF-8, one message per line, up to 64,000 bytes per line. `port` keeps nothing that matters: after a restart the next request just works.
+MCP over a serial port: COM2 is the agent of world 0, COM3 the agent of world 1. JSON-RPC 2.0 in UTF-8, one message per line, up to 64,000 bytes per line without its end. `port` keeps nothing that matters: after a restart the next request just works.
 
 | Request | Answer |
 |---|---|
@@ -963,7 +974,7 @@ MCP over a serial port: COM2 is the agent of world 0, COM3 the agent of world 1.
 | `tools/list` | the 11 tools, one page |
 | `tools/call` | `{"content":[{"type":"text","text":"..."}],"isError":false}` |
 | `server/discover` and everything else | error -32601. Newer clients ask this first and then use `initialize` (checked) |
-| not JSON / wrong arguments / line too long | error -32700 / -32602 / -32600; the rest of the line is skipped |
+| not JSON / wrong arguments or an unknown tool / line too long | error -32700 / -32602 / -32600; the rest of the line is skipped |
 
 Instructions text: *"You are root in a whole computer called a world. You may change or break anything in it. Every answer names a saved moment. `back` returns the whole computer to a moment, running programs included. Nothing leaves this computer except to the listed places, by their rules. What has left cannot be taken back."*
 
@@ -973,10 +984,10 @@ Instructions text: *"You are root in a whole computer called a world. You may ch
 |---|---|---|
 | `status` | | state, moment, step, jobs, places with rules, waiting sends, totals of the last 24 hours, what has been read |
 | `run` | `cmd`, `seconds`? 1 to 600, 60 if left out, `dir`? | runs a shell command as root |
-| `job` | `job`, `seconds`?, `stop`? | waits more for a program that is still running, gives the result of one that has ended, or stops it |
-| `read` | `path`, `from`?, `most`? up to 8,000 | reads a file |
+| `job` | `job`, `seconds`? as for `run`, `stop`? | waits more for a program that is still running, gives the result of one that has ended, or stops it |
+| `read` | `path`, `from`?, `most`? up to 8,000 | reads a file: at most 7,700 bytes in one answer, which then says where to read on |
 | `write` | `path`, `text`, `old`? | writes a file; with `old`, replaces that text, which must occur exactly once |
-| `steps` | `from`?, `count`? up to 50 | what was done, with moments |
+| `steps` | `from`? (the newest if left out), `count`? up to 50, 20 if left out | what was done, with moments |
 | `back` | `to`, `note` | puts the whole world back to moment `to` |
 | `send` | `place`, and `fields` for a form or `method`, `path`, `headers`?, `body`? | asks to send something out |
 | `sent` | `number`? | what left, what waits, what came back; with a number: this send in full |
@@ -987,7 +998,7 @@ Instructions text: *"You are root in a whole computer called a world. You may ch
 
 ### 12.2 Answers
 
-Plain text, up to 8,000 bytes, always ending with the saved moment and the record code:
+Plain text, up to 8,000 bytes. An answer that is no error ends with the saved moment and the record code:
 
 ```
 exit 0, 1.2 s, 16 bytes
@@ -1019,7 +1030,7 @@ Your note: the build broke after the second patch
 
 The door shows only the first line of an answer from outside, as plain text. It never reads more meaning into it.
 
-Every error has the same four lines and `isError` true:
+Every error has exactly these four lines and `isError` true:
 
 ```
 failed: send to bank
@@ -1120,11 +1131,13 @@ Every program with real decisions is two pieces: a **library without any kernel 
 | `tools/build.py`, `lines.py`, `licences.py` | build everything; count own lines; list licences | | T22 |
 | `tools/fontdump` | writes `bench/font8x16.bin`, the font of the screen (14.4) | spleen-font | the file in the repository equals what the tool writes |
 | `tools/floorsim` | door, history, screen and port joined by plain function calls, with fake worlds and servers | the libraries | |
-| `tools/worldhost` | runs a world on ordinary Linux and plays its door | worldsys | |
+| `tools/shot`, `tools/firstmoment` | the screen as a picture without a PC; the first moment of a world from a folder of files | screen; abi | |
+| `world/worldhost` | runs a world on ordinary Linux and plays its door | worldsys | |
 | `bench/` | harness, scripted agent, servers, npm mirror, bridge, `testworld`, tests | | |
 | `attacks/` | attack kit, `evil_net` | only section 7 | |
+| `floor/tick`, `floor/doorlist` | stand-ins of the first build slices (15.1); they go when no slice needs them | rt | |
 
-**The root workspace.** The root `Cargo.toml` names every library of 14.4 once, with its version and settings; a crate takes one with `name = { workspace = true }`. A folder under `crates/`, `floor/` or `tools/` is a member as soon as it holds a `Cargo.toml` and a `src` folder. Write `Cargo.toml` before `src`: a folder with `src` and without `Cargo.toml` stops cargo for everybody. Each folder pattern in the root file must match at least one crate, or cargo stops too. So a new top folder gets its pattern in the root file together with its first crate.
+**The root workspace.** The root `Cargo.toml` names every library of 14.4 once, with its version and settings; a crate takes one with `name = { workspace = true }`. A folder under `crates/`, `floor/` or `tools/` is a member as soon as it holds a `Cargo.toml` and a `src` folder. Write `Cargo.toml` before `src`: a folder with `src` and without `Cargo.toml` stops cargo for everybody. Each folder pattern in the root file must match at least one crate, or cargo stops too. So a new top folder gets its pattern in the root file together with its first crate. Three folders are workspaces of their own, with their own `Cargo.lock`: `world/` (worldsys and worldhost, for the host and the bare target), `kernel/testprogs/` (small programs for the kernel's own tests) and `bench/selftest/`. They stand in no pattern of the root file.
 
 **Most own lines** (not blank, not comment, not test): boot 700, kernel 4,300, history with histfmt 1,800, door 1,800, screen 1,200, sender 1,000, abi with checks, rt and seal 1,200. That is **12,000** for the trusted floor. net 1,000, port 1,200. worldsys has no limit, because nothing depends on it being right. Library lines are counted and published separately. Today they are at most 261,098 for the trusted floor: 220,456 in the sender, almost all of it encryption, and none in the kernel. If a part needs more, move work out of the floor before raising a number.
 
@@ -1219,6 +1232,8 @@ pub mod doorcore {  // floor/door: everything the door decides, without any kern
     impl Door {
         pub fn new() -> Door;
         pub fn replay(&mut self, r: &Rec);             // every record once, from number 1, at start
+        pub fn begin(&mut self, now: (u64, u64), starts: u64, looks: &[u32], out: &mut Vec<Out>);   // once, after the last replay; looks = LOOK of each world
+        pub fn looked(&mut self, world: u8, state: u32);   // LOOK of a world that is not Broken
         pub fn on(&mut self, now: (u64, u64), i: In, out: &mut Vec<Out>);
         pub fn reads_from(&self) -> u64;               // wires it can take a message from now
         pub fn wake_at(&self) -> u64;
@@ -1306,11 +1321,11 @@ pub struct Tables { pub pids: u32, pub pids_for_children: u32, pub mounts: u32, 
                     pub net: u32, pub uts: u32, pub ipc: u32 }   // which table of each kind a thread uses
 ```
 
-Every thread has a `Tables`. A new thread or process copies the handles of its maker. Version 1 makes table 0 of each kind at start, and every thread uses it. Process numbers, the root of the file tree, user numbers, addresses, the host name and System V objects are reached only through it.
+Every thread has a `Tables`. A new thread or process copies the handles of its maker. Version 1 makes table 0 of each kind at start, and every thread uses it. Process numbers, the root of the file tree, user numbers, addresses, the host name and System V objects are reached only through it. In version 1 the calls that name a process by its number, the host name and the user numbers do so; the other files may still reach the one table of each kind directly.
 
 In the code every function of `Memory` and `Open` takes one more argument right after `self`: `w: &mut World`, the root of everything the world kernel knows (`&World` in `ready`). There is no other global state, so host tests can run many worlds at once. A function that is added to `Open` later comes with a body, so that the other files need no change.
 
-Files of `worldsys`: `core.rs` (main loop, threads, signals), `mem.rs` (memory, page faults, fork), `exec.rs` (ELF, start values, `#!`), `proc.rs` (processes, wait, futex), `files.rs` (tree, seed, `/dev`, `/proc`), `pipes.rs` (pipes, eventfd, epoll, poll), `http.rs` (8.7), `hand.rs` (8.8), `calls.rs` (the table from call number to function). The files meet only at these three interfaces, so up to three agents can share the work: core, mem, exec and proc; files and pipes; http, hand and calls.
+Files of `worldsys`: `core.rs` (main loop, threads, signals; Rust's own library has the same name, so no file writes `use crate::core`), `mem.rs` (memory, page faults, fork), `exec.rs` (ELF, start values, `#!`), `proc.rs` (processes, wait, futex), `files.rs` (tree, seed, `/dev`, `/proc`), `pipes.rs` (pipes, eventfd, epoll, poll), `http.rs` (8.7), `hand.rs` (8.8), `calls.rs` (the table from call number to function). The files meet only at these three interfaces, so up to three agents can share the work: core, mem, exec and proc; files and pipes; http, hand and calls.
 
 ### 14.4 Libraries
 
@@ -1327,6 +1342,7 @@ Files of `worldsys`: `core.rs` (main loop, threads, signals), `mem.rs` (memory, 
 | smoltcp, features `alloc medium-ethernet proto-ipv4 socket-tcp socket-dns socket-dhcpv4` | 0.14.0 | 0BSD | net |
 | virtio-drivers, feature `alloc` | 0.14.0 | MIT | net |
 | serde_json, feature `alloc` | 1.0.157 | MIT OR Apache-2.0 | port |
+| libc | 0.2.192 | MIT OR Apache-2.0 | world/worldhost only, a tool for the workbench; never in an image |
 
 All with `default-features = false` and exact versions (`"=0.42.0"`). The kernel uses nothing from outside.
 
@@ -1390,6 +1406,8 @@ Then the pieces are joined in five steps. A step is finished when its tests pass
 | 5 | Node and npm | T20 |
 | always | sizes, licences, all broken builds | T22, T23 |
 
+**What was built first.** To have something to try early, three slices were built before the steps: `first-light` (kernel, screen, stop button; test T00), `world-slice` (worldsys with BusyBox on our own kernel; W00) and `agent-slice` (an MCP client as root in a world; W01). They use stand-ins for history and the door. Their tests are not acceptance tests and are not counted in T23. A slice and its test go when the real parts have taken over.
+
 In steps 1 and 2 nothing can send words to a world yet, so `testworld` takes them from `/autorun` in its seed (15.6). From step 3 on, every test speaks through the agent port, and the tests of steps 1 and 2 run again that way. Where a test of step 3 needs a program in the world, `testworld` plays it with `ask`; in step 4 the same test runs again with the shell and `wget`.
 
 **If time runs short,** stop after a finished step and say which one. Never leave out the device fence, the record, Stop, the door, the broken builds, the attack kit or the separate checker: without them the promise is only a claim.
@@ -1403,7 +1421,8 @@ python3 tools/build.py test --bad bad_map   the same with one protection removed
 python3 tools/build.py test --ship          refuses every test feature
 cargo test                                  all libraries, on the host
 cargo run -p floorsim -- cuts --runs 400 --seed 1
-cargo run -p worldhost -- seed/busybox /bin/sh /root/shell-test.sh
+python3 world/build.py                      worldsys and worldhost
+python3 world/test.py W19 N20 diff          a shell, Node and npm in worldhost, compared with Linux
 python3 bench/run.py T01 T12                tests on the normal build
 python3 bench/run.py --broken               every broken build must fail at its named check
 ```
@@ -1616,13 +1635,13 @@ Each test has what to **do**, what must be true to **pass**, and its **broken** 
 - Broken: `bad_mcp` leaves out the `id` of answers: the client fails.
 
 **T19 A Linux shell** (step 4)
-- Do: `shell-test.sh` from the appendix; `sleep 1`; 200 forks in a row. Run the test once more on a build with the test feature `shake_spaces`, in which the kernel empties all spaces of the world at every tenth return from ENTER.
+- Do: `shell-test.sh` from the appendix; `sleep 1`; 200 forks in a row. Run the test once more on a build with the test feature `shake_spaces`, in which the kernel empties all spaces of the world at every tenth return from ENTER; that run leaves out the sleep.
 - Pass: the output equals the one from Linux with the same BusyBox file (SHA-256 starts with `3482ae9b7bffff5d`); the sleep takes at least 1 s; no process is left over. The output is the same with `shake_spaces`.
-- Broken: `bad_cow` lets parent and child share memory after fork: the output differs.
+- Broken: `bad_cow` lets parent and child share memory after fork: the output differs, or the shell crashes.
 
 **T20 npm** (step 5)
 - Do: in world 0 of the npm image `npm install` and `npm test` for the project in the appendix, with the mirror. Go back to before the install. Do it again. On Linux do the same with the same Node, npm and mirror. In worldhost, which has the same switch, run the install and the test once with `shake_spaces`.
-- Pass: exit code 0; `2 checks passed`; the list of all files with kind, rights, link target and SHA-256 equals the one from Linux, both times. The list of files is the same with `shake_spaces`.
+- Pass: exit code 0; `2 checks passed`; the list of all files with kind, rights, link target and SHA-256 equals the one from Linux, both times. The list of files is the same with `shake_spaces`. Three things cannot be the same byte for byte in two runs. They are compared like this: npm's logs by their number, npm's cache index without its times, and Node's compiled code in `/tmp/node-compile-cache`, which depends on the processor, by file name.
 - Broken: `bad_umask` answers "not supported" to `umask`: one file has other rights. `bad_wx` refuses memory that is writable and runnable: Node stops.
 
 **T21 Sleeping costs nothing** (step 1)
@@ -1684,10 +1703,10 @@ QEMU without hardware help, so the times only show that nothing is hopeless. The
 | Does one TLS connection work on the bare target, inside QEMU? | E |
 | Does the network card work with MSI-X behind the IOMMU and our own `Transport`? DHCP and DNS with smoltcp? | E, A |
 | Do COM2 and COM3 deliver interrupts, although COM3 shares line 4 with COM1? Do lines of 60,000 bytes arrive whole? | F, A |
-| Does the kernel run with SMAP on? The test kernel had SMEP and UMIP on, but not SMAP | A |
-| Does a real Linux program run on worldsys, first in worldhost, then in QEMU? Start with `busybox echo` | G |
-| How long does `npm install` take in QEMU? | G |
+| How long does `npm install` take in QEMU? In worldhost it takes 6 to 9 s, on Linux 0.9 s | G |
 | Which servers close without the TLS goodbye? A send to them always ends as "unclear" | E |
+
+Answered since: the kernel runs with SMAP on. BusyBox runs on worldsys, in worldhost and in QEMU on our own kernel (test W00). Node and npm run on worldsys in worldhost (`world/test.py N20`).
 
 If an answer is no, change this file before building on top of it.
 
@@ -1809,6 +1828,6 @@ gone
 |---|---|
 | Rust | 1.97.0, 2d8144b78 |
 | QEMU, OVMF | 8.2.2 (1:8.2.2+ds-0ubuntu1.20), 2024.02-2ubuntu0.10 |
-| Node | v22.24.0, `bin/node` 123,569,320 bytes, SHA-256 `e3484c40c368946dc7e0cb7098bb30303c3a470da15f69ad6303935cee9b4d19`; needs the C library, libm, libdl, libpthread and libgcc_s from Ubuntu 24.04 |
+| Node | v22.24.0 from nodejs.org (`node-v22.24.0-linux-x64.tar.xz`), `bin/node` 124,721,368 bytes, SHA-256 `72e21d4997cdf1d1b4046a02d2d8556a5efae6d1d734d077674bc6b1e83a117e`; needs the C library, libm, libdl, libpthread, libgcc_s and libstdc++ from Ubuntu 24.04. The checks of section 17 used another build of the same version, `e3484c40...`, which has no public address. `N20` gives the same result with both |
 | npm | 10.9.9, 1,964 files, 18 MB |
 | BusyBox | Ubuntu busybox-static 1:1.36.1-6ubuntu3.1, SHA-256 `dbac288c29ba568459550a2da9e7ae0ded6b1fc728ee9fad3044c44e62d6ac14` |

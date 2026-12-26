@@ -33,9 +33,8 @@
 //!
 //! 8.4 lets a call that stands in none of its lists be built when a tested
 //! program needs it, and names the ones that are: `alarm`, `pause`,
-//! `sched_yield`, `sync`, `sigaltstack`, `tgkill`, `tkill` and `utimensat`.
-//! CONTRACT? Two more are built that 8.4 does not name yet: `fchmod` and
-//! `ftruncate`. Node's `copyFile` asks for both, and fails without them.
+//! `sched_yield`, `sync`, `sigaltstack`, `tgkill`, `tkill`, `utimensat`,
+//! `fchmod` and `ftruncate` (Node's `copyFile` fails without the last two).
 //! They are the group `Beside`. A host test pins the list, so nothing joins
 //! it by accident. The other test compares the four groups with the four
 //! lists of the contract, word by word.

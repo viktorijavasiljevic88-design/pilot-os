@@ -242,7 +242,7 @@ impl<'a> Driver<'a> {
     fn back(&mut self) -> Res<()> {
         self.show_log();
         let moment = self.moment.as_ref().ok_or("no moment to go back to")?;
-        let changed = self.world.changed_since(moment);
+        let (changed, written) = self.world.changed_since(moment);
         self.world.put(
             Some(&moment.memory),
             &moment.regs,
@@ -263,6 +263,7 @@ impl<'a> Driver<'a> {
                 ("epoch", num(self.world.epoch)),
                 ("open_step", num(open.unwrap_or(0))),
                 ("changed_pages", num(changed as u64)),
+                ("pages_to_write", num(written as u64)),
                 ("kernel_time", num(self.world.now())),
             ],
         );

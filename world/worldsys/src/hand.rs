@@ -22,8 +22,7 @@
 //!   the world has room, so a write that fails has changed nothing.
 //!
 //! A path of `read`, `write` or `dir` that does not start with `/` counts
-//! from `/root`, the folder in which `run` starts a command.
-//! CONTRACT? 8.8 and 12.1 do not say where such a path starts.
+//! from `/root`, the folder in which `run` starts a command (8.8).
 //!
 //! After a put-back the door has forgotten every open CALL (8.2). The
 //! commands go on: `after_put_back` tells which steps still run, core.rs puts

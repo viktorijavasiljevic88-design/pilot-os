@@ -54,8 +54,7 @@ const SECOND: u64 = 1_000_000_000;
 const LINE_MOST: usize = 16;
 /// "5 seconds after the time limit" (10.8).
 const GRACE: u64 = 5 * SECOND;
-/// The time limit of `read` and `write`, in seconds.
-// CONTRACT? Section 12 gives these two tools no limit. Both take milliseconds.
+/// The time limit of `read` and `write`, in seconds (10.8).
 const SHORT_TOOL: u32 = 10;
 /// So long a world may take for its HELLO after it was put back.
 const HELLO_LIMIT: u64 = 15 * SECOND;
@@ -555,8 +554,7 @@ impl Door {
             tool::READ => {
                 let (path, from, most) = (get.str(MSG_MAX)?, get.u64()?, get.u32()?);
                 get.end()?;
-                // CONTRACT? 12.1 lets `read` ask for 8,000 bytes, and 12.2 gives
-                // a whole answer 8,000. Reading: the answer keeps its limit.
+                // One answer holds 8,000 bytes with its lines, so 7,700 of the file (12.1).
                 let args = Put::new(0, 0)
                     .str(path)
                     .u64(from)
@@ -822,8 +820,7 @@ impl Door {
         let number = step.as_ref().map_or(0, |step| step.number);
         world.add_moment(moment, world.moment, number, now.1);
         // The world broke while its moment was being saved, so this moment may
-        // hold a broken world. The present one stays the one before it.
-        // CONTRACT? 9.3 does not say what SAVE does with a Broken world.
+        // hold a broken world. The present one stays the one before it (9.3).
         if let Some(step) = step {
             if world.broken.is_none() {
                 world.moment = moment;

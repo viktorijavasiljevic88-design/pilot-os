@@ -1280,9 +1280,8 @@ pub fn load_seed(w: &mut World) -> Result<(), &'static str> {
         (proc, "filesystems", Source::Filesystems, 0o444),
         (proc, "mounts", Source::Mounts, 0o444),
         (proc, "cpuinfo", Source::CpuInfo, 0o444),
-        // CONTRACT? 8.6 does not list /proc/stat. Node counts the processors
-        // with it (`os.cpus()`), and without it it finds none; programs that
-        // start one helper for each processor then start none.
+        // Node counts the processors here (`os.cpus()`). Without it, it finds
+        // none, and programs that start one helper for each processor start none.
         (proc, "stat", Source::CpuTimes, 0o444),
         (pilot, "refused", Source::Refused, 0o444),
         (pilot, "missing", Source::Missing, 0o444),
@@ -1422,9 +1421,8 @@ pub fn unlink_name(w: &mut World, dir: Ino, name: &[u8]) -> Result<(), Errno> {
 /// written anew (contract, 8.6 and 8.7). Place number `i` has the address
 /// `10.77.0.i`. http.rs calls this when PLACES has come.
 ///
-/// CONTRACT? 8.7 says the place gets "its name in /etc/hosts". A place has a
-/// name (`bank`) and a host (`bank.test`). Programs ask for the host, so the
-/// host stands first here, and the name follows as a second name of the line.
+/// A place has a name (`bank`) and a host (`bank.test`). Programs ask for the
+/// host, so it stands first, and the name follows as a second name (8.6).
 pub fn places_changed(w: &mut World) {
     let mut text = String::from("127.0.0.1 localhost\n");
     // Only plain host names get into the file: a line break in a name would make a line of its own.
