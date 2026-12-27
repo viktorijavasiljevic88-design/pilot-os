@@ -143,7 +143,7 @@ impl Facts<'_> {
                     tool::READ => "look at its folder with run, for example ls -la",
                     tool::WRITE => "check the path and the text, then call write again",
                     tool::JOB => "look at the numbers with steps",
-                    _ => "check \"dir\", or look around with another run",
+                    _ => "check \"dir\". If the system is damaged, use back: steps lists moments",
                 };
                 self.four(&one_line(self.t(1)), NOTHING, next)
             }

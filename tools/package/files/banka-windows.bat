@@ -1,9 +1,17 @@
 @echo off
 rem Runs only the test bank, for Claude Code. It listens on this PC only.
 cd /d "%~dp0"
+if not exist disk.qcow2 (
+  echo Se pari nxirre zip-in: kliko me te djathten mbi zip, zgjidh "Extract All",
+  echo hape dosjen e re, dhe kliko atje kete skedar.
+  pause
+  exit /b 1
+)
 set "PY="
-py -3 -c "import sys" >nul 2>nul && set "PY=py -3"
-if not defined PY ( python -c "import sys" >nul 2>nul && set "PY=python" )
+python -c "import sys" >nul 2>nul
+if %errorlevel%==0 set "PY=python"
+py -3 -c "import sys" >nul 2>nul
+if %errorlevel%==0 set "PY=py -3"
 if not defined PY (
   echo Python mungon. Hape "Terminal" dhe shkruaj:
   echo.

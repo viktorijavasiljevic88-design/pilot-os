@@ -507,6 +507,18 @@ fn a_reply_becomes_the_result() {
     assert_eq!(answered(mcp, &m)[0]["result"], result(four, true));
 }
 
+/// The first AI model that worked here had deleted /bin on purpose, and was told to check "dir".
+#[test]
+fn a_command_that_cannot_start_gets_the_way_back_too() {
+    let mcp = &mut Mcp::new(0, 0);
+    tool_of(mcp, &call(44, "run", json!({"cmd": "ls"})));
+    let why = b"cannot start /bin/sh: there is no such file or folder";
+    let texts: [&[u8]; 2] = [b"run ls", why];
+    let m = reply(nth(0, 0), 0, say::FAILED, &[tool::RUN as u64], &texts);
+    let got = answered(mcp, &m)[0]["result"].to_string();
+    assert!(got.contains("use back: steps lists moments"), "{got}");
+}
+
 #[test]
 fn a_text_that_is_not_utf_8_or_too_long_still_becomes_an_answer() {
     let mcp = &mut Mcp::new(0, 0);

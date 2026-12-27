@@ -72,7 +72,7 @@ add-on and every card say so.
 
 ## 4. Numbers
 
-This machine, a small bank in Python, 300 requests each, twice. No question was asked.
+This machine, a small bank in Python, 300 requests each, twice. No question was asked. We measured by hand; the script is not in the repository.
 
 | | without the add-on | with it |
 |---|---|---|

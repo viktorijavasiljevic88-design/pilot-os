@@ -14,7 +14,7 @@ What works today:
 - The agent gets a computer of its own inside the system, and it is root there. It may change everything in it, even the running part of our system that answers its programs. If it wrecks that part, the last good moment comes back by itself.
 - Unchanged Linux programs run on our own kernel: the BusyBox shell, Node 22, npm 10, bash 5.2, git 2.43, Python 3.12, curl 8.5, jq 1.7, GNU make 4.3, and about 200 of the usual commands, such as `ls`, `grep`, `sed`, `find`, `tar`, `ps`, `top`, `lsof`, `sqlite3`, `perl` and `rg`. Long test scripts for them print the same as on Linux.
 - `npm install` works through the network. In our test it asks a server that has the saved answers of the npm registry, and each of the 4,848 files is then as on Linux.
-- An MCP client on your PC, for example Claude Code, can connect and work in that inner computer: run commands, read and write files, go back. No AI model has been tried in it yet, only the official MCP test client.
+- An MCP client on your PC, for example Claude Code, can connect and work in that inner computer: run commands, read and write files, go back. An AI model has worked in it once, for under two minutes: it wrote a small web service with tests, deleted `/bin` and `/usr/lib` on purpose, and went back with one call. The service then still ran, with its data ([notes](docs/build-notes/tried.md)).
 - A server inside the inner computer can be reached by the other programs there on `localhost`, as an agent does it when it tests a web program. Nobody outside can reach it.
 - Two inner computers can run side by side, each with an agent of its own. If one of them fills its part of the disk, or cannot be read any more, the other one goes on.
 - In the test bench, where our Linux layer runs as a normal program on Linux: a project with React 19, TypeScript and Vite 7. `npm ci` over a network, the type check and the build give the same files as on Linux. The development server runs, and when the agent changes a file the browser gets the new page.
@@ -43,7 +43,7 @@ What works today:
 - A second program, `tools/check.py`, reads the disk and says whether all is right. The agent that wrote it knew only the written plan and never saw the code that makes the disk. It finds nothing wrong on the disks of our test runs, power cuts included, and it names each bit that we changed on purpose.
 - The disk and the network card can reach only the memory that the kernel has given them. In our tests a card that was told to use other memory was shut out at its first try, and a PC without this protection is refused at the start.
 
-Not there yet: the inner computers have been attacked only in small parts. No AI model works in one yet. The network has met only our own test servers, not the real npm registry. The speed has not been compared with Linux. And the system has never run on a real PC.
+Not there yet: the inner computers have been attacked only in small parts. An AI model has worked in one only once, and nobody has tried the system on Windows or on a Mac. The network has met only our own test servers, not the real npm registry. The speed has not been compared with Linux. And the system has never run on a real PC.
 
 ## The idea
 

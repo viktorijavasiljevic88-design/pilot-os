@@ -131,13 +131,19 @@ def internet(pilot):
     """A package from the real registry. If this PC has no internet, that is no failure of the demonstration."""
     say()
     say("[6] AI INSTALON NJE PAKETE NGA INTERNETI I VERTETE (vetem lexim)")
+    # npm asks three times, with long breaks. One quick question first.
+    text, error = pilot.tool("run", cmd="wget -q -O /dev/null http://registry.npmjs.org/cowsay", seconds=60)
+    if error or not text.startswith("exit 0"):
+        say("    Pilot OS nuk e arriti depon e npm. Nese ky kompjuter ka internet, dergoma kete tekst:")
+        show(text[-900:])
+        return
     began = time.monotonic()
     text, error = pilot.tool("run", cmd="mkdir -p /root/net && cd /root/net && npm init -y >/dev/null && npm install cowsay && npx cowsay Pershendetje nga Pilot OS", seconds=170)
     if not error and text.startswith("exit 0"):
         show("\n".join(text.splitlines()[1:-1]))
         say(f"    ({since(began)})")
     else:
-        say("    Kjo nuk shkoi. Nese ky kompjuter ka internet, dergoma kete tekst:")
+        say("    Kjo nuk shkoi. Dergoma kete tekst:")
         show(text[-900:])
 
 

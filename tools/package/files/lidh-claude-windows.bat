@@ -1,6 +1,12 @@
 @echo off
 rem Adds Pilot OS to Claude Code for this folder, then starts Claude Code here.
 cd /d "%~dp0"
+if not exist disk.qcow2 (
+  echo Se pari nxirre zip-in: kliko me te djathten mbi zip, zgjidh "Extract All",
+  echo hape dosjen e re, dhe kliko atje kete skedar.
+  pause
+  exit /b 1
+)
 where claude >nul 2>nul
 if errorlevel 1 (
   echo Claude Code nuk u gjet ne kete kompjuter.
@@ -8,8 +14,10 @@ if errorlevel 1 (
   exit /b 1
 )
 set "PY="
-py -3 -c "import sys" >nul 2>nul && set "PY=py"
-if not defined PY ( python -c "import sys" >nul 2>nul && set "PY=python" )
+python -c "import sys" >nul 2>nul
+if %errorlevel%==0 set "PY=python"
+py -3 -c "import sys" >nul 2>nul
+if %errorlevel%==0 set "PY=py"
 if not defined PY (
   echo Python mungon. Hape "Terminal" dhe shkruaj:
   echo.

@@ -1,7 +1,14 @@
-PILOT OS: PROVA E KATERT
-========================
+PILOT OS: PROVA E PESTE
+=======================
 
 Cka ka te re:
+
+  - Nje AI i vertete ka punuar brenda per here te pare. Beri nje server te
+    vogel, e prishi sistemin me qellim, dhe u kthye vete prapa.
+  - Kur mungon dicka, ose kur zip-i nuk eshte nxjerre, skedaret ta thone.
+  - Pa internet, demonstrimi i punes nuk pret me dy minuta.
+
+Prej proves se katert:
 
   - AI mund te dergoje dicka jashte, por vetem me rregullat e tua. Pagesat e
     vogla shkojne vete, te medhat presin "po"-ne tende. Ti e sheh cdo shkronje
@@ -29,13 +36,17 @@ MENYRA ME E LEHTE: hap Claude Code ne kete dosje dhe shkruaj
 
 2. NISE PILOT OS
 
+   Se pari nxirre zip-in (Windows: klik i djathte, "Extract All") dhe puno
+   ne dosjen e re, jo brenda zip-it. Kur Windows thote "Windows protected
+   your PC", kliko "More info" dhe pastaj "Run anyway".
+
    Windows:      dopjo klik te nis-windows.bat
    Mac, Linux:   sh nis-linux-mac.sh
 
    Prit shiritin e kuq (STOPPED). Shtyp G. Behet blu (RUNNING).
 
 
-3. SHIKO DEMONSTRIMIN ME PARATE (rreth 4 minuta) -- KY ESHTE I RI
+3. SHIKO DEMONSTRIMIN ME PARATE (rreth 4 minuta)
 
    Windows:      dopjo klik te demo-pagesa-windows.bat
    Mac, Linux:   sh demo-pagesa-linux-mac.sh
@@ -110,10 +121,12 @@ CFARE NUK KA ENDE
 NESE NUK PUNON
 
    Bej nje foto dhe dergoma.
-   Provuar vetem ne Linux, me QEMU 8.2.2. Ne Windows dhe Mac nuk e kam
-   provuar, dhe as npm nga interneti i vertete: aty ku e ndertova, nje
-   ndermjetes e nderron certifikaten e cdo serveri, dhe Pilot OS me te
-   drejte e refuzon. Prandaj me trego si te doli ty.
+   Provuar vetem ne Linux, me QEMU 8.2.2 dhe 11.1.2. Pjesen per Windows e
+   kam provuar vetem me nje program qe e imiton Windows-in. Ne nje Windows
+   ose Mac te vertete nuk e ka provuar askush, dhe as npm nga interneti i
+   vertete: aty ku e ndertova, nje ndermjetes e nderron certifikaten e cdo
+   serveri, dhe Pilot OS me te drejte e refuzon. Prandaj me trego si te
+   doli ty.
    Per ta hequr nga Claude Code:  claude mcp remove pilot-os
 
 
@@ -164,6 +177,8 @@ Inside:
   localhost: curl http://localhost:3000/
 - Every step gives a saved moment; the tool "back" goes to any of them. What has
   left stays in the record and is not sent twice.
+- If the system inside is damaged so much that "run" cannot start a shell, then
+  status, read, steps and back still work: look for a moment before the damage.
 - It runs in full emulation: allow 60 seconds and more for npm or node.
 - ditari.txt is the log of the system. disk.qcow2 and vars.fd hold its state
   and are only used by QEMU. Do not change one without the other.
