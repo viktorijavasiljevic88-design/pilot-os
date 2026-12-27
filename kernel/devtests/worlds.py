@@ -9,7 +9,9 @@ Two images, one PC each:
              written, in every way there is; the lease and `want`; going back;
              a world that breaks, and what LOOK shows the door
     probe    the world kernel "probe" of world/worldsys tests the nine calls
-             of a world, with good and with wrong arguments
+             of a world, with good and with wrong arguments. It also makes 2,000
+             calls and 2,000 ENTERs in a row, and QEMU notes each time that the
+             kernel sets the timer (7.2, rule 5)
 
 In both, "slowdoor" is in the place of the door, and "hello" opens the gate.
 
@@ -60,12 +62,15 @@ def test(c, options):
     if done.returncode != 0:
         raise Failed("world/build.py could not build the probe:\n" + done.stdout[-1500:] + done.stderr[-1500:])
     pc = Pc(build("probe", ["screen=hello", "door=slowdoor", "--world", str(ROOT / folder / "probe")], options.bad, options.target_dir),
-            options.runs / "probe").start()
+            options.runs / "probe", extra=["-trace", "apic_mem_writel"]).start()
     try:
         c.wait("history has put the first moment of world 0 in, from the disk", pc, r"^history: world 0: it is at moment 0$", 90)
         pc.key("g")
         findings(c, pc, "door", "probe")
         c.check("the PC did not stop", "THE PC STOPS" not in pc.text())
+        if os.environ.get("PILOT_KVM") != "1":      # else QEMU does not see the timer
+            sets = (pc.run / "qemu.out").read_text().count(" 0x380 = ")
+            c.check("6,000 ways back to ring 3 in a row do not set the timer each time", 0 < sets < 1500, f"it was set {sets} times")
     finally:
         pc.stop()
 

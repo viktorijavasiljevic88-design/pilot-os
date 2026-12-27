@@ -49,6 +49,9 @@ mod program {
     const TAKES: u8 = 0x20; // in STATE: it can take ROOM more bytes
     /// The chip takes this many bytes at once when it has room.
     const ROOM: usize = 16;
+    /// So many bytes for one agent, and then it is the turn of the other one.
+    /// A virtual chip has room all the time, but it can be slow with each byte.
+    const PIECE: usize = 16 * ROOM;
 
     /// So many bytes of the agent at most before they are worked on.
     const IN_MOST: usize = 4096;
@@ -142,13 +145,17 @@ mod program {
             true
         }
 
-        /// Gives the chip bytes as long as it takes them.
-        fn push(&mut self) {
-            while !self.out.is_empty() && read(self.base + STATE) & TAKES != 0 {
+        /// Gives the chip bytes as long as it takes them, up to a limit. False: there are more.
+        fn push(&mut self) -> bool {
+            for _ in 0..PIECE / ROOM {
+                if self.out.is_empty() || read(self.base + STATE) & TAKES == 0 {
+                    return true;
+                }
                 for byte in self.out.drain(..self.out.len().min(ROOM)) {
                     write(self.base + DATA, byte);
                 }
             }
+            self.out.is_empty()
         }
 
         /// Before this program sleeps, `on`: the chip wakes it up when bytes
@@ -264,7 +271,7 @@ mod program {
                 }
                 // Read no more while the door or the agent does not take what is there.
                 agent.com.hold = waits || agent.com.out.len() > OUT_MOST;
-                agent.com.push();
+                all &= agent.com.push();
                 all &= agent.com.hold || agent.patient <= now;
             }
             if all {

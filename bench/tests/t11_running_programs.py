@@ -2,8 +2,8 @@
 
 The image out/test/, world 0. A loop of the shell counts and writes every
 number into a pipe; a second loop reads the pipe and adds each number to a
-file that it keeps open. A third one prints 16 random bytes five times a
-second. While they run, a step makes the moment m.
+file that it keeps open. A third one prints 16 random values of 16 bytes
+each second. While they run, a step makes the moment m.
 
     1  F12. When history has saved the world for the last time, the memory of
        the world is, byte for byte, its newest moment on the disk, as check.py
@@ -55,7 +55,10 @@ CHECKS = {
 SAVED = 12.0            # seconds after F12: by then history has saved a world that has changed
 MORE = 20.0
 COUNT = """i=0; while :; do i=$((i+1)); echo "MARK $i."; done | { exec 3> /tmp/MARK; while read line; do echo "$line" >&3; done; }"""
-RANDOM = "while :; do dd if=/dev/urandom bs=16 count=1 2>/dev/null | od -An -v -tx1 | tr -d ' \\n'; echo; sleep 0.2; done"
+# 16 bytes on a line. Every program that starts takes 16 random bytes, too. So most of all that
+# are handed out must be printed here, or a value could come twice where nobody sees it.
+AT_ONCE = 16
+RANDOM = f"while :; do dd if=/dev/urandom bs={AT_ONCE * 16} count=1 2>/dev/null | od -An -v -tx1 | tr -d ' '; sleep 1; done"
 # xor esp, esp; jmp to itself: all four bytes in one write
 HANG = "printf '\\061\\344\\353\\376' | dd of=/dev/world bs=4 seek=AT conv=notrunc"
 
@@ -66,14 +69,23 @@ class Moment:
     def __init__(self, agent, counter, random):
         text, self.number = agent.run(f"tail -n 1 /tmp/{counter.mark}; wc -l < /var/pilot/out/{random}")
         count, values = re.fullmatch(r"\S+ (\d+)\.\s+(\d+)\s*", text).groups()
-        # Between these lines and the end of the step the programs run on, but not for 0.2 s.
-        self.count, self.values = int(count), int(values) + 1
+        # Between these lines and the end of the step the programs run on, but not for a second.
+        self.count, self.values = int(count), int(values) + AT_ONCE
 
 
 def values_of(agent, random):
     """All random values that the program has printed so far."""
     text, _ = agent.run(f"cat /var/pilot/out/{random}")
     return text.split()
+
+
+def pieces(values):
+    """Every 16 bytes in a row of what was printed, wherever they begin.
+
+    The broken build hands the same bytes out again, but not cut in the same way: other programs take some in between.
+    """
+    text = "".join(values)
+    return {text[i:i + 32] for i in range(0, len(text) - 31, 2)}
 
 
 def newest_is_on_the_disk(t, pc, x, counter):
@@ -98,7 +110,7 @@ def goes_back(t, pc, x, agent, owner, counter, random, m, later):
     pc.sleep(MORE)
     at = int(agent.run("grep '4core4turn$' /boot/world.map")[0].split()[0])
     values, last = values_of(agent, random), counter.look()
-    if last <= later or len(set(values)) != len(values) or len(values) < m.values + 20:
+    if last <= later or len(set(values)) != len(values) or len(values) < m.values + 10 * AT_ONCE:
         raise Failed(f"for {MORE:g} s the programs must run on, but the count went from {later} to {last}, "
                      f"and of {len(values)} random values {m.values} were there at moment {m.number}")
     agent.start("run", cmd=HANG.replace("AT", str(at // 4)), seconds=1)
@@ -128,9 +140,9 @@ def go_on(t, pc, x, agent, counter, random, m, values, count):
     if (now := counter.look()) <= count:
         raise Failed(f"after G the count must go on from {count}, but it stands at {now}")
     new = values_of(agent, random)[m.values:]
-    twice = set(new) & set(values)
+    twice = pieces(new) & pieces(values)
     if len(new) < 10 or twice:
-        raise Failed(f"after going back new random values must come, but of {len(new)} values {len(twice)} have come before")
+        raise Failed(f"after going back new random values must come, but in the {len(new)} that came, {len(twice)} times 16 bytes have come before")
     # Stopping the job loses what is in the pipe at that time, so the file is shorter than the count.
     agent.good("job", job=counter.job, stop=True)
     text, _ = agent.run(f"awk '$2 != NR \".\" {{ print \"line \" NR \": \" $0; exit }} END {{ print NR }}' {file}")

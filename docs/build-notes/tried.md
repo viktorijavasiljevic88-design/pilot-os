@@ -51,18 +51,41 @@ Until now a program had imitated every instruction. With KVM on Linux, and with 
 - 20 of the 21 acceptance tests pass, and three of the four checks of T20. The fourth uses no PC: there our Linux layer runs as a normal program on Linux, and needs a Linux that hides AVX from it. On these machines Linux cannot, and Node crashes when a world is shaken. The test now says "not tested" there. On our own machine it passes.
 - The harness breaks the system on purpose in 56 runs. The tests noticed every one.
 
-**The time.** The same demonstration on machines of the same kind:
+**The time.** The same demonstration on machines of the same kind, with the kernel as it is now:
 
 | Step | Linux, imitated | Linux, real | Windows, imitated | Windows, real |
 |---|---|---|---|---|
-| `npm install`, 68 packages from npm's store | 7 to 12 s | 1 to 2 s | 8 to 18 s | 4 to 7 s |
-| `npm install` of one package with 40 others from the registry, and its first run | 32 to 40 s | 6 s | 39 to 70 s | 16 to 27 s |
-| `npm install express` in a new project, 65 packages from the registry | 25 to 32 s | 5 to 6 s | 36 to 52 s | 20 s |
-| back from a wrecked system, with the server running again | 2.1 to 2.7 s | 1.2 to 1.3 s | 2.2 to 3.5 s | 1.6 to 2.4 s |
+| `npm install`, 68 packages from npm's store | 7 to 9 s | 0.5 s | 8 to 9 s | 0.5 to 0.6 s |
+| `npm install` of one package with 40 others from the registry, and its first run | 39 s | 4 s | 48 s | 6 s |
+| `npm install express` in a new project, 65 packages from the registry | 30 s | 4 s | 33 s | 7 s |
+| back from a wrecked system, with the server running again | 2.5 s | 1.0 s | 2.7 to 3.0 s | 1.1 to 1.2 s |
 
-This says nothing yet about Linux: nobody has run the same work on both.
+Before the change that is described below, `npm install` from npm's store took 1 to 2 s on a real processor under Linux, and 2 to 7 s under Windows.
 
-The slowest part there was the port of the agent. It is a serial port, as PCs had them in 1987, and every byte of an answer stops the PC for a moment. On these machines, which are guests themselves, an agent that asked without a pause got about 18 short answers in a second. A port that carries whole pages is an idea for later.
+**Against Linux.** `bench/speed/look.py` does the same work in Linux and in Pilot OS, one after the other, in the same virtual PC: one processor, 2 GB of memory, the same programs and files, all in memory. Linux is the kernel 6.8 of Ubuntu 24.04. It ran on three of GitHub's machines (AMD EPYC 9V45 and 9V74, KVM). They are virtual machines themselves ("nested"), and Linux had one processor, not all of them. So this is a hint for us and no claim for the public ([claims.md](../next/claims.md), F2). Medians of five runs:
+
+| Work | Linux | Pilot OS at first | Pilot OS now |
+|---|---|---|---|
+| `npm install`, 68 packages from npm's own store | 0.37 to 0.57 s | 2.3 to 2.5 times as long | 1.0 to 1.1 times |
+| start Node 10 times | 0.17 to 0.23 s | 2.4 times | 0.9 to 1.0 times |
+| start Python 20 times | 0.28 to 0.39 s | 3.2 to 3.6 times | 1.2 times |
+| start a small program 500 times | 0.35 to 0.38 s | 4.0 to 4.1 times | 0.9 to 1.1 times |
+| 40 git commits | 0.21 to 0.23 s | 5.3 to 5.4 times | 1.1 to 1.3 times |
+| write, read and delete 3,000 small files | 0.12 to 0.14 s | 9.4 to 9.8 times | 1.7 to 1.9 times |
+| 2 million lines through two pipes | 0.05 to 0.06 s | 2.8 to 3.0 times | 1.2 to 1.3 times |
+| only counting, in Python | 0.34 to 0.54 s | 1.0 to 1.1 times | 1.0 to 1.1 times |
+| 200,000 calls of the system and nothing else | 0.09 to 0.11 s | not measured | 4.0 to 4.5 times |
+
+Between the two columns lies one change. The kernel had set the timer of the processor at every way back to a program, twice in each call. In a virtual PC each write stops the PC until the layer below has noted the new time. (On a real PC it should cost little. We have none to measure it.) Now a timer that rings early enough stays as it is (contract, 7.2, rule 5).
+
+Where we lose, and what these numbers leave out:
+
+- One call costs about 2 millionths of a second, against half a millionth on Linux. The next candidate is the address cache of the processor, which is emptied twice per call ([speed.md](../next/speed.md), 5.4, number 4).
+- Linux without its protections against leaks in the processor is faster still: 0.29 to 0.51 s for `npm install`. Pilot OS has no such protections yet, so this is the fairer rival. Against it `npm install` takes 1.2 to 1.4 times as long.
+- Linux with several processors is faster at work that can use them. Pilot OS knows only one.
+- After each step Pilot OS saves the whole inner computer, and the agent waits for that, too: 0.05 to 0.13 s more. Linux saves nothing.
+
+The slowest part of the demonstrations was the port of the agent. It is a serial port, as PCs had them in 1987, and every byte of an answer stops the PC for a moment. On these machines, which are guests themselves, an agent that asked without a pause got about 18 short answers in a second. A port that carries whole pages is an idea for later.
 
 ## 4. What was wrong, and is repaired
 

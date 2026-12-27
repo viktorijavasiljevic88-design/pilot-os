@@ -1,12 +1,13 @@
-PILOT OS: PROVA E GJASHTE
-=========================
+PILOT OS: PROVA E SHTATE
+========================
 
 Cka ka te re:
 
   - U provua ne Windows te vertete, me npm nga interneti i vertete. Te dy
     demonstrimet kaluan. Nje gabim qe dilte vetem aty eshte rregulluar.
-  - Nje menyre e re dhe e shpejte per ta nisur: procesori yt i nis vete
-    programet brenda, pa imitim.
+  - Shume me i shpejte: me menyren e re te nisjes procesori yt i nis vete
+    programet brenda, pa imitim. Ne provat tona "npm install" zgjati 1
+    sekonde ne vend te 9.
   - Ne nje laptop me ekran te vogel, demonstrimi te thote si ta shohesh
     krejt dritaren.
   - Nje AI i vertete ka punuar brenda per here te pare. Beri nje server te
@@ -51,8 +52,7 @@ MENYRA ME E LEHTE: hap Claude Code ne kete dosje dhe shkruaj
    Prit shiritin e kuq (STOPPED). Shtyp G. Behet blu (RUNNING).
 
    ME SHPEJT: provo skedarin tjeter. Eshte i njejti Pilot OS, por procesorin
-   nuk e imiton askush. Ne provat tona npm ishte 2 deri 3 here me i shpejte
-   ne Windows, dhe rreth 5 here ne Linux.
+   nuk e imiton askush, dhe punet zgjasin disa here me pak.
 
    Windows:      dopjo klik te nis-shpejt-windows.bat
    Linux:        sh nis-shpejt-linux.sh

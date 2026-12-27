@@ -22,7 +22,7 @@ bad_cow = []
 # note when it runs again (8.2, the restart rule). A time limit then starts
 # again from zero, and a futex wake is lost. Host tests: tests/loop.rs.
 bad_note = []
-# bad_random_pool (test T11): the world kernel keeps 4,096 random bytes in
+# bad_random_pool (test T11): the world kernel keeps 262,144 random bytes in
 # world memory and hands them out piece by piece. After a put-back a value
 # comes a second time. Host test: tests/loop.rs.
 bad_random_pool = []

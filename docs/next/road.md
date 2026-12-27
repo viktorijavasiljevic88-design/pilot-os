@@ -257,7 +257,7 @@ The rules of the challenge, as a proposal for decision 7: the target is a secret
 |---|---|---|---|---|
 | N0a | Rescue: the research test programs copied into the repository; the emulation test repeated with a script; the gate for the rung lists | nothing; now | the scripts run from the repository | 0 |
 | N0b | The count: lines used and free per floor part | version 1 | T22 | 0 |
-| N1 | Version 1 with hardware virtualization; the launcher; the first numbers (X3 of speed.md) | N0b; a computer with KVM | R1 | 0 to 100 |
+| N1 | Version 1 with hardware virtualization; the launcher; the first numbers (X3 of speed.md). Begun on 27 December 2026: every test that is written passes on GitHub's machines with KVM, and the package starts there with KVM and on Windows with WHPX ([tried.md](../build-notes/tried.md), section 3) | N0b; a computer with KVM | R1, which waits for T04 and T05 | 0 to 100 |
 | N2 | Programs: rung B of linux-programs.md | version 1 | R2 | 0 |
 | N3 | The model door, version A; the agent inside; the relay; `add-place` | N2 | R3, R4, R11, A6 | about 1,000; at the least about 650 (any-ai.md, 2.5) |
 | N4 | World copies; moments in memory; more than two worlds | N0b, N1 | R5 | 1,250 to 1,800 (speed.md, 2.14) |

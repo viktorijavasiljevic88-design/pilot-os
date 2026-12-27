@@ -1200,13 +1200,13 @@ pub fn look_soon(w: &mut World) {
 ///
 /// For getrandom, /dev/random, /dev/urandom and the AT_RANDOM bytes of a new program.
 pub fn random(w: &mut World, to: &mut [u8]) {
-    // The broken build of T11: 4,096 random bytes are kept in world memory and
+    // The broken build of T11: 262,144 random bytes are kept in world memory and
     // handed out piece by piece. After a put-back the same pieces come again.
     #[cfg(feature = "bad_random_pool")]
     {
         for byte in to.iter_mut() {
             if w.core.pool.is_empty() {
-                let mut pool = vec![0u8; 4096];
+                let mut pool = vec![0u8; 262_144];
                 w.k.random(&mut pool);
                 w.core.pool = pool;
             }

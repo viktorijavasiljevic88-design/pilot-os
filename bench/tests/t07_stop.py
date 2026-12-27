@@ -95,7 +95,8 @@ def both_run(t, s, pc, x):
         if (pause := flood.longest_pause()) > PAUSE or flood.answers["world"] < 5:
             raise Failed(f"the agent of world {flood.world} got {flood.answers} answers in 2 s, and once none for {pause:.2f} s. That is no flood")
     next_post(s)
-    t.say(f"in about 1 s the counters went from {before} to {after}; answers for the agents: {[flood.answers for flood in floods]}")
+    t.say(f"in about 1 s the counters went from {before} to {after}; answers for the agents: {[flood.answers for flood in floods]}, "
+          f"and at most {max(flood.longest_pause() for flood in floods):.2f} s without a byte")
     return counters, floods
 
 

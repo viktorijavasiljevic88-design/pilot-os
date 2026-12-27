@@ -42,6 +42,7 @@ python3 bench/run.py W03                  test W03 on out/node-slice/: Node and 
 python3 bench/run.py W04                  test W04 on out/dev-slice/: bash, git, Python and the usual commands in world 0
 python3 bench/run.py --broken             every broken build of every test of Pilot OS
 PILOT_KVM=1 python3 bench/run.py ...      the same tests, but the processor of this computer runs the PC's programs itself (/dev/kvm)
+python3 bench/speed/look.py FOLDER KERNEL    no test: the same work in Linux and in the package, on this processor (/dev/kvm), with the times
 python3 bench/run.py selftest             the harness tests itself; needs no kernel
 python3 bench/run.py --broken selftest    the test of the test: every check of T00 must be able to fail
 python3 bench/run.py --list               the tests, their checks and their broken builds
