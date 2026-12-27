@@ -42,6 +42,17 @@ pub struct Image {
     pub rsp: u64,
     /// The full path of the program file (for /proc/PID/exe).
     pub exe: Vec<u8>,
+    /// Its short name: the end of the path that it was called by, up to 15
+    /// bytes. For a link that is the name of the link, for a script its own.
+    pub name: [u8; 16],
+}
+
+fn short_name(path: &[u8]) -> [u8; 16] {
+    let end = path.rsplit(|&c| c == b'/').next().unwrap_or(b"");
+    let mut name = [0; 16];
+    let len = end.len().min(15);
+    name[..len].copy_from_slice(&end[..len]);
+    name
 }
 
 /// Where a program that can lie anywhere (a "PIE") is put.
@@ -112,6 +123,7 @@ pub fn load(
                     rip,
                     rsp,
                     exe,
+                    name: short_name(called),
                 });
             }
             Err(Stop::Fail(e)) => return Err(e),

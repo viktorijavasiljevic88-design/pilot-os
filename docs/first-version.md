@@ -541,7 +541,7 @@ A group of calls is answered whole or refused whole. Built are the timer calls (
 One tree in world memory: folders, files, links, pipes. File bytes are world pages. Also:
 
 - `/dev`: null, zero, full, random, urandom, tty (answers ENXIO), world. `fd`, `stdin`, `stdout` and `stderr` are links into `/proc/self/fd`, and `shm` is a folder.
-- `/proc`: `self`, `PID/{maps,mem,stat,status,cmdline,exe,cwd,fd/}`, stat (Node counts the processors there), meminfo, mounts, filesystems, version, uptime, cpuinfo, `sys/vm/overcommit_memory`, `sys/fs/inotify/{max_queued_events,max_user_instances,max_user_watches}`, `pilot/refused`, `pilot/missing`.
+- `/proc`: `self`, `PID/{maps,mem,stat,status,comm,cmdline,exe,cwd,fd/}`, stat (Node counts the processors there), meminfo, mounts, filesystems, version, uptime, cpuinfo, `sys/vm/overcommit_memory`, `sys/fs/inotify/{max_queued_events,max_user_instances,max_user_watches}`, `pilot/refused`, `pilot/missing`.
 - `/etc/hosts` is written by the world kernel from the door's list of places: the address, then the host, then the name of the place. `/etc/nsswitch.conf` says `hosts: files`.
 
 **Watching files (inotify).** A program that watches a file or a folder is told what happens there, with the events and in the order of Linux: opened, read, changed, closed, made, removed, moved, given other rights. What the agent's tool `write` does (8.8) is told, too, so a development server in the world starts anew when the agent changes a file. A world has at most 128 such watchers and 65,536 watched places, and 16,384 events may wait for one watcher; then it gets the event that says some were lost. All of it is world memory, so it is in every moment. A file with several names is told under the one by which it was opened last.

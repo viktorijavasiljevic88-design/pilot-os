@@ -292,6 +292,7 @@ pub enum Source {
     Missing,
     Status(Pid),
     Stat(Pid),
+    Comm(Pid),
     Cmdline(Pid),
     Maps(Pid),
 }
@@ -1412,6 +1413,7 @@ pub fn proc_started(w: &mut World, pid: Pid) {
     for (name, kind, mode) in [
         ("status", Kind::Text(Source::Status(pid)), 0o444),
         ("stat", Kind::Text(Source::Stat(pid)), 0o444),
+        ("comm", Kind::Text(Source::Comm(pid)), 0o444),
         ("cmdline", Kind::Text(Source::Cmdline(pid)), 0o444),
         ("maps", Kind::Text(Source::Maps(pid)), 0o444),
         ("mem", Kind::Mem(pid), 0o600),
@@ -1551,15 +1553,17 @@ pub fn places_changed(w: &mut World) {
     }
 }
 
+/// The clock ticks in which /proc tells times: a hundredth of a second.
+const TICK: u64 = 10_000_000;
+
 /// The text of a file of /proc, as it is now.
 fn text_of(w: &mut World, source: Source) -> Vec<u8> {
-    let name_of = |p: &crate::proc::Proc| {
-        String::from_utf8_lossy(p.exe.rsplit(|&c| c == b'/').next().unwrap_or(b"")).into_owned()
-    };
-    // What a process is doing, as one letter: Z = ended, R = can run, S = waits.
+    // What a process is doing, as one letter: Z = ended, T = stopped by a signal, R = can run, S = waits.
     let state_of = |w: &World, p: &crate::proc::Proc| {
         if p.ended.is_some() {
             'Z'
+        } else if p.stopped != 0 {
+            'T'
         } else if p.threads.iter().any(|&t| {
             w.core
                 .thread(t)
@@ -1660,6 +1664,7 @@ fn text_of(w: &mut World, source: Source) -> Vec<u8> {
             };
             let state = match state_of(w, p) {
                 'Z' => "Z (zombie)",
+                'T' => "T (stopped)",
                 'R' => "R (running)",
                 _ => "S (sleeping)",
             };
@@ -1678,7 +1683,7 @@ fn text_of(w: &mut World, source: Source) -> Vec<u8> {
                  Uid:\t0\t0\t0\t0\nGid:\t0\t0\t0\t0\nFDSize:\t{}\nGroups:\t0 \n\
                  VmSize:\t{:8} kB\nVmRSS:\t{:8} kB\nThreads:\t{}\n\
                  SigPnd:\t{pending:016x}\nShdPnd:\t{:016x}\nSigBlk:\t{blocked:016x}\nSigIgn:\t{ignored:016x}\nSigCgt:\t{caught:016x}\n",
-                name_of(p),
+                p.short_name(),
                 p.fs.umask,
                 p.pid,
                 p.pid,
@@ -1699,20 +1704,31 @@ fn text_of(w: &mut World, source: Source) -> Vec<u8> {
             // The 52 fields of Linux. What a world does not know is 0.
             let mut fields = [0u64; 52];
             fields[3] = p.parent as u64; // ppid
-            fields[4] = p.pid as u64; // process group
-            fields[5] = p.pid as u64; // session
+            fields[4] = p.pgid as u64; // process group
+            fields[5] = p.sid as u64; // session
+            fields[7] = u64::MAX; // no terminal has a group in front: -1
+            fields[13] = crate::proc::cpu_of(w, pid) / TICK; // all of it as time of the program
+            fields[15] = p.cpu_children / TICK;
             fields[17] = 20; // priority
             fields[19] = p.threads.len().max(1) as u64;
+            fields[21] = p.born / TICK; // when it was made
             fields[22] = size;
             fields[23] = resident;
             fields[24] = u64::MAX; // no limit on the memory in use
-            let mut line = format!("{} ({}) {}", p.pid, name_of(p), state_of(w, p));
-            for field in &fields[3..] {
-                line.push_str(&format!(" {field}"));
+            let mut line = format!("{} ({}) {}", p.pid, p.short_name(), state_of(w, p));
+            for (number, field) in fields.iter().enumerate().skip(3) {
+                match number {
+                    7 => line.push_str(&format!(" {}", *field as i64)),
+                    _ => line.push_str(&format!(" {field}")),
+                }
             }
             line.push('\n');
             line.into_bytes()
         }
+        Source::Comm(pid) => match w.procs.get(pid) {
+            Some(p) => (p.short_name() + "\n").into_bytes(),
+            None => Vec::new(),
+        },
         Source::Cmdline(pid) => w
             .procs
             .get(pid)

@@ -56,6 +56,7 @@ By hand: `out/world/worldhost --mb 1024 --run 'python3 --version' seed/dev`.
 | `bench/tests/w04_git_python.py` | W04 |
 | `world/tests/dev/*.sh`, `*.txt` | the three scripts, and what Linux prints. `process.py --dev --write` writes the texts anew; without it a difference is a failure |
 | `world/tests/process/{names,locks,groups,rings,waits,shared,watch}.c` | the new calls one by one, against Linux |
+| `world/tests/process/called.c` | what a process is called, and what `/proc/PID/{comm,stat,status}` tell. A program is called by the end of the path that started it: for a link the name of the link, for a script its own. So `ps` in a world shows `node` and `npm`, and not twice the file behind them |
 | `world/tests/project.py`, `world/tests/project/` | the React project: its files, its list of packages with their sums, and a program that plays the browser |
 | `world/worldsys/src/files/names.rs` | names in the tree: links, owners, rights, `unlinkat`, `renameat2` |
 | `world/worldsys/src/files/locks.rs` | `flock`, and the locks of `fcntl`, of both kinds |

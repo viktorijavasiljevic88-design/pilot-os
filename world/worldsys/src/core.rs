@@ -225,7 +225,8 @@ pub struct Thread {
     pub alt: AltStack,
     /// Processor time that this thread has used, in nanoseconds (an estimate).
     pub cpu: u64,
-    /// Its name (prctl PR_SET_NAME), up to 15 bytes; all zero = the name of the program.
+    /// Its name, up to 15 bytes and a zero: what its program was called by, or
+    /// what prctl gave it. A new thread has the name of its maker.
     pub name: [u8; 16],
 }
 
@@ -385,6 +386,7 @@ pub fn new_thread(
     // SAFETY: as in `frame`.
     let f = unsafe { &mut *(w.base.add(at as usize) as *mut Frame) };
     let (mut mask, mut alt, mut tables) = (0, AltStack::default(), crate::Tables::default());
+    let mut name = [0; 16];
     match like.and_then(|t| w.core.threads.get(&t)) {
         Some(maker) => {
             // SAFETY: two different frames inside world memory, 1,024 bytes each.
@@ -401,6 +403,7 @@ pub fn new_thread(
             }
             // A new thread or process copies the handles of its maker (14.3).
             (mask, alt, tables) = (maker.mask, maker.alt, maker.tables);
+            name = maker.name;
         }
         None => fresh(f, rip, rsp),
     }
@@ -419,7 +422,7 @@ pub fn new_thread(
         tables,
         alt,
         cpu: 0,
-        name: [0; 16],
+        name,
     };
     w.core.threads.insert(tid, thread);
     if let Some(proc) = w.procs.get_mut(pid) {
@@ -445,7 +448,6 @@ pub fn restart_thread(w: &mut World, t: Tid, rip: u64, rsp: u64) {
         thread.clear_tid = 0;
         thread.robust_list = 0;
         thread.alt = AltStack::default();
-        thread.name = [0; 16];
     }
 }
 

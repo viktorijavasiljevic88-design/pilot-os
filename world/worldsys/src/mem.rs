@@ -1348,14 +1348,9 @@ impl Memory {
             if w.mem.doomed.contains(&pid) {
                 continue; // chosen already in this round, and written down
             }
-            let name = w
-                .procs
-                .get(pid)
-                .map(|p| p.exe.rsplit(|&c| c == b'/').next().unwrap_or(b"").to_vec())
-                .unwrap_or_default();
             let line = alloc::format!(
                 "the world is full: process {pid} ({}) held {pages} pages, the most, and was ended with signal 9\n",
-                alloc::string::String::from_utf8_lossy(&name)
+                w.procs.get(pid).map(|p| p.short_name()).unwrap_or_default()
             );
             note_full(w, &line);
             w.mem.stats.ended_for_room += 1;

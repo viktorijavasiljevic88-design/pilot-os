@@ -81,6 +81,7 @@ use crate::{
 };
 use abi::{NO_LIMIT, USER_TOP};
 use alloc::collections::BTreeMap;
+use alloc::string::String;
 use alloc::vec::Vec;
 
 pub mod groups;
@@ -109,6 +110,10 @@ pub struct Proc {
     /// The full path of its program, and the words it was started with.
     pub exe: Vec<u8>,
     pub args: Vec<Vec<u8>>,
+    /// The name of its first thread. It stays when that thread is gone.
+    pub name: [u8; 16],
+    /// The world's clock when it was made.
+    pub born: u64,
     /// The step whose command it belongs to (a child has the step of its parent). 0 = none.
     pub step: u32,
     /// Set when it has ended and its parent has not asked yet: the status as wait4 gives it.
@@ -151,6 +156,14 @@ pub struct Proc {
     pub pdeath: u32,
     pub dumpable: bool,
     pub no_new_privs: bool,
+}
+
+impl Proc {
+    /// Its name as text, for /proc and for the note of a full world.
+    pub fn short_name(&self) -> String {
+        let end = self.name.iter().position(|&c| c == 0).unwrap_or(15);
+        String::from_utf8_lossy(&self.name[..end]).into_owned()
+    }
 }
 
 fn first_limits() -> [[u64; 2]; LIMITS] {
@@ -255,6 +268,7 @@ pub fn spawn(w: &mut World, s: Spawn) -> Result<Pid, Errno> {
     };
     let pid = w.procs.new_pid(&w.core);
     let space = mem::add(w, image.memory);
+    let born = crate::core::now(w);
     let mut fds = Fds::new();
     for (fd, id) in s.fds.into_iter().enumerate() {
         let _ = fds.put(fd as i32, id, false);
@@ -269,6 +283,8 @@ pub fn spawn(w: &mut World, s: Spawn) -> Result<Pid, Errno> {
         threads: Vec::new(),
         exe: image.exe,
         args: s.argv.to_vec(),
+        name: image.name,
+        born,
         step: s.step,
         ended: None,
         pending: 0,
@@ -297,6 +313,9 @@ pub fn spawn(w: &mut World, s: Spawn) -> Result<Pid, Errno> {
     if let Err(e) = crate::core::new_thread(w, pid, pid, None, image.rip, image.rsp) {
         end_process(w, pid, SIGKILL as i32);
         return Err(e);
+    }
+    if let Some(first) = w.core.thread_mut(pid) {
+        first.name = image.name;
     }
     Ok(pid)
 }
@@ -628,17 +647,13 @@ pub fn sys_prctl(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
                 *place = byte[0];
             }
             w.core.thread_mut(t).ok_or(ESRCH)?.name = name;
+            if t == pid {
+                w.procs.get_mut(pid).ok_or(ESRCH)?.name = name;
+            }
             Ok(0)
         }
         PR_GET_NAME => {
-            let mut text = w.core.thread(t).ok_or(ESRCH)?.name;
-            if text[0] == 0 {
-                // Not named yet: the name of the program.
-                let proc = w.procs.get(pid).ok_or(ESRCH)?;
-                let name = proc.exe.rsplit(|&c| c == b'/').next().unwrap_or(b"");
-                let n = name.len().min(15);
-                text[..n].copy_from_slice(&name[..n]);
-            }
+            let text = w.core.thread(t).ok_or(ESRCH)?.name;
             mem::put(w, space, a[1], &text)?;
             Ok(0)
         }
@@ -917,6 +932,7 @@ pub fn sys_execve(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
     proc.threads.clear();
     proc.threads.push(pid);
     proc.exe = image.exe;
+    proc.name = image.name;
     proc.args = argv;
     proc.dumpable = true;
     proc.fresh = false;
@@ -943,6 +959,9 @@ pub fn sys_execve(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
     proc.in_vfork = false; // a parent that waits in vfork goes on now
     files::proc_changed(w, pid);
     crate::core::restart_thread(w, pid, image.rip, image.rsp);
+    if let Some(first) = w.core.thread_mut(pid) {
+        first.name = image.name;
+    }
     crate::core::changed(w);
     Err(GONE) // the registers are new; there is no rax to fill
 }
@@ -1068,10 +1087,11 @@ fn fork(w: &mut World, t: Tid, stack: u64, a: &[u64; 6], share: bool, lends: boo
     let (flags, parent_tid, child_tid, tls) = (a[0], a[2], a[3], a[4]);
     let pid = w.pid_of(t);
     let space = w.space_of(t)?;
-    let table = w
-        .core
-        .thread(t)
-        .map_or(0, |thread| thread.tables.pids_for_children);
+    // The child has the name of the thread that made it.
+    let (table, name) = w.core.thread(t).map_or((0, [0; 16]), |thread| {
+        (thread.tables.pids_for_children, thread.name)
+    });
+    let born = crate::core::now(w);
     // 1. Memory (mem.rs).
     let child_space = if share {
         mem::share(w, space);
@@ -1106,6 +1126,8 @@ fn fork(w: &mut World, t: Tid, stack: u64, a: &[u64; 6], share: bool, lends: boo
         threads: Vec::new(),
         exe: parent.exe.clone(),
         args: parent.args.clone(),
+        name,
+        born,
         step: parent.step,
         ended: None,
         pending: 0,
