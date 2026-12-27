@@ -60,3 +60,37 @@ jobs:
           git init -q -b look-tests && git add -A
           git -c user.name=github-actions -c user.email=41898282+github-actions[bot]@users.noreply.github.com commit -q --allow-empty -m "Logs of the tests"
           git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" look-tests
+
+  # Every protection removed, one at a time: the test must notice it on a real processor, too.
+  broken:
+    strategy:
+      fail-fast: false
+      matrix:
+        part:
+          - bench/run.py --broken T00 T01 T02 T03 T06 T07 T08
+          - bench/run.py --broken T09 T10 T11 T12
+          - bench/run.py --broken T13 T14 T15 T16 T17
+          - bench/run.py --broken T18 T19 T20 T21 T22 T24 W00 W01 W02 W03 W04
+          - kernel/devtests/all.py --broken
+          - floor/broken.py
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v7
+      - name: What README.md asks for
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq qemu-system-x86 qemu-utils ovmf mtools python3-pil python3-venv
+          sudo chmod a+rw /dev/kvm
+          lscpu | head -20
+          python3 -m venv --system-site-packages "$RUNNER_TEMP/v" && "$RUNNER_TEMP/v/bin/pip" install -q mcp
+          echo "PILOT_MCP_PYTHON=$RUNNER_TEMP/v/bin/python" >> "$GITHUB_ENV"
+      - name: The programs that run inside
+        run: |
+          sudo python3 seed/fetch.py
+          python3 seed/fetch_npm.py
+          python3 seed/fetch_dev.py
+          sudo python3 bench/mirror.py --record
+          python3 world/build.py > /dev/null
+      - name: ${{ matrix.part }}
+        run: sudo --preserve-env=PILOT_KVM,PILOT_MCP_PYTHON,HOME,PYTHONUNBUFFERED env "PATH=$PATH" python3 ${{ matrix.part }}
