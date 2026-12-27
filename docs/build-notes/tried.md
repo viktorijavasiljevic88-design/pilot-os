@@ -85,7 +85,7 @@ Where we lose, and what these numbers leave out:
 - Linux with several processors is faster at work that can use them. Pilot OS knows only one.
 - After each step Pilot OS saves the whole inner computer, and the agent waits for that, too: 0.05 to 0.13 s more. Linux saves nothing.
 
-The slowest part of the demonstrations was the port of the agent. It is a serial port, as PCs had them in 1987, and every byte of an answer stops the PC for a moment. On these machines, which are guests themselves, an agent that asked without a pause got about 18 short answers in a second. A port that carries whole pages is an idea for later.
+The slowest part of the demonstrations was the port of the agent. It is a serial port, as PCs had them in 1987, and every byte of an answer stops the PC for a moment. On these machines, which are guests themselves, an agent that asked without a pause got 15 to 28 short answers in a second. A port that carries whole pages is an idea for later.
 
 ## 4. What was wrong, and is repaired
 
@@ -99,7 +99,6 @@ Found on the clean machines:
 - Some tests counted on a slow processor: that a program is never stopped between two instructions, that sixty commits last five seconds, that a picture of the screen is always whole, that the clock stands there as soon as the strip does, and where the firmware puts the registers of the disk.
 - One test read a number that nobody had counted: the end of one page and the start of the next looked like one line. Now every number must lie in one page.
 - Two tests knew only processors of Intel. AMD's know one bit more in the register MXCSR. The kernel had asked the processor, as the contract says; the tests now do so, too.
-
 - Two tests were too weak or too strict once the system was faster. T11 noticed random bytes that come twice only if they were cut in the same way as before. Now it prints more of them and looks at every 16 bytes in a row. T07 wanted a byte for each agent every half second, and on a slow port one had to wait 0.53 s, because the other one was getting a long answer. That was the port's fault, not the test's: see the next point.
 - Two weak points of the system itself came up, both about speed. The kernel set its timer far too often (section 3). And port gave one agent all bytes that were ready before the other one got any. Now they get them in turn, 256 at a time.
 
