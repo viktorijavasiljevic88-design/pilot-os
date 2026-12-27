@@ -49,12 +49,12 @@ MEMORY_MB = 2048
 SCRIPTS = "world/tests/dev"
 LIMIT = 200             # seconds for one script; the longest takes about 40 s here
 COMMITS, ROWS = 60, 300
-RUNS = 5.0              # check 2: so long both run before the power fails
+RUNS = 5.0              # check 2: so long both run before the power fails. The naps make them last that long on a fast processor, too
 
 COMMIT = f"""
 cd /root/project
 for n in {{1..{COMMITS}}}; do
-  echo "line $n" >> log.txt; git add log.txt; git commit -qm "commit $n"; echo $n
+  echo "line $n" >> log.txt; git add log.txt; git commit -qm "commit $n"; echo $n; sleep 0.15
 done
 echo end
 """

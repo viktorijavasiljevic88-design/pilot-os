@@ -52,6 +52,7 @@ CHECKS = {
 }
 
 SOON, LATER = 0.2, 5.0  # check 2: when the counters are looked at after F12
+PAUSE = 0.5             # check 1: no agent may wait longer than this for the next byte
 IN_FLIGHT = 0.5         # so long after F12 an answer that the port had already sent may still arrive
 NO_BYTE = 1.0           # so long after F12 the last byte may reach the server
 POSTS = "i=0; while :; do i=$((i+1)); wget -q -O /dev/null --post-data=$i 'http://notes.test/post?wait=2'; done"
@@ -91,8 +92,8 @@ def both_run(t, s, pc, x):
     after = busy.look(counters)
     busy.must_move(before, after, "while the PC runs")
     for flood in floods:
-        if flood.answers["door"] < 100 or flood.answers["world"] < 5:
-            raise Failed(f"the agent of world {flood.world} got only {flood.answers} answers in 2 s. That is no flood")
+        if (pause := flood.longest_pause()) > PAUSE or flood.answers["world"] < 5:
+            raise Failed(f"the agent of world {flood.world} got {flood.answers} answers in 2 s, and once none for {pause:.2f} s. That is no flood")
     next_post(s)
     t.say(f"in about 1 s the counters went from {before} to {after}; answers for the agents: {[flood.answers for flood in floods]}")
     return counters, floods

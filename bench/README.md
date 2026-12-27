@@ -21,6 +21,7 @@ python3 tools/build.py test               build the image with two worlds: out/t
 python3 bench/run.py T01 T07 T08 T09 T10  acceptance tests on out/test/: start, stop, the disk, the power
 python3 bench/run.py T06 T12 T13 T14 T15 T16 T17 T18    acceptance tests on out/test/: what may leave
 python3 tools/build.py test --bad shake_spaces    the same image with a kernel that throws away what it may
+python3 world/build.py                    build our Linux layer for the test bench: T11 and T20 need it, too
 python3 bench/run.py T02 T03 T11 T19 T21  acceptance tests on out/test/: root, a wrecked world, going back, a shell, sleep
 python3 tools/build.py npm                build the image with Node and npm: out/npm/
 python3 bench/run.py T20                  the acceptance test on out/npm/
