@@ -39,6 +39,11 @@ qemu-system-x86_64 -machine q35,accel=tcg,kernel-irqchip=off -cpu max,-pcid,-x2a
  -qmp unix:RUN/qmp.sock,server=on,wait=off -no-reboot
 """
 
+# With PILOT_KVM=1 the processor of this computer runs the programs of the PC itself, and nothing
+# imitates it (Linux with /dev/kvm). The rest of the PC stays the same. New versions of KVM bring
+# the interrupt chips themselves and refuse to do without them.
+REAL_PROCESSOR = {"-machine": "q35,accel=kvm,kernel-irqchip=on", "-cpu": "host,-pcid,-x2apic"}
+
 # The fresh state of the PC's own small memory (15.3): vars.fd begins as a copy of this.
 OVMF_VARS = "/usr/share/OVMF/OVMF_VARS_4M.fd"
 
@@ -55,6 +60,8 @@ def qemu_arguments(run, memory_mb=1024):
     """The command of section 15.3 for one run folder, as a list of arguments."""
     arguments = [word.replace("RUN/", f"{run}/") for word in shlex.split(QEMU_COMMAND.replace("\\\n", " "))]
     arguments[arguments.index("-m") + 1] = str(memory_mb)      # 2048 for the npm image
+    for option, value in REAL_PROCESSOR.items() if os.environ.get("PILOT_KVM") == "1" else ():
+        arguments[arguments.index(option) + 1] = value
     return arguments
 
 

@@ -85,7 +85,10 @@ class Pc:
 
     def command(self):
         r = self.run
-        c = ["qemu-system-x86_64", "-machine", "q35,accel=tcg,kernel-irqchip=off", "-cpu", self.cpu, "-smp", "1", "-m", "1024",
+        machine, cpu = "q35,accel=tcg,kernel-irqchip=off", self.cpu
+        if os.environ.get("PILOT_KVM") == "1":      # the processor of this computer, not an imitated one (bench/harness/machine.py)
+            machine, cpu = "q35,accel=kvm,kernel-irqchip=on", cpu.replace("max", "host", 1)
+        c = ["qemu-system-x86_64", "-machine", machine, "-cpu", cpu, "-smp", "1", "-m", "1024",
              "-drive", f"if=pflash,format=raw,readonly=on,file={OVMF_CODE}",
              "-drive", f"if=pflash,format=raw,file={r}/vars.fd"]
         if self.iommu:
