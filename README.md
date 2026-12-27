@@ -82,7 +82,7 @@ python3 bench/run.py T00               starts it in QEMU, presses G and F12, che
 With the shell inside (the first command needs root, because it also checks BusyBox on real Linux in a private folder):
 
 ```
-python3 seed/fetch.py                  fetches BusyBox and checks it
+sudo python3 seed/fetch.py             fetches BusyBox and checks it
 python3 tools/build.py world-slice     builds the image with BusyBox inside
 python3 bench/run.py W00               runs commands in it, stops it with F12, takes it back to an earlier moment
 ```
@@ -111,10 +111,10 @@ python3 bench/run.py T18               the official MCP client reads, pays with 
 
 How to connect your own client: `docs/build-notes/agent-slice.md`, section 2.
 
-With Node and npm inside (needs root for the first two commands, and about 300 MB of downloads and disk; the PC in the emulator gets 2 GB of memory):
+With Node and npm inside (about 300 MB of downloads and disk; the PC in the emulator gets 2 GB of memory):
 
 ```
-python3 seed/fetch.py
+sudo python3 seed/fetch.py
 python3 seed/fetch_npm.py              fetches Node and npm and checks them
 python3 tools/build.py node-slice      builds the image
 python3 bench/run.py W03               Node and npm at work, a power cut, and back to the moment before npm install
@@ -123,7 +123,7 @@ python3 bench/run.py W03               Node and npm at work, a power cut, and ba
 `npm install` through the door, against a test server (after the two `fetch` commands above):
 
 ```
-python3 bench/mirror.py --record       once: saves the answers of the npm registry
+sudo python3 bench/mirror.py --record  once: saves the answers of the npm registry
 python3 world/build.py                 builds our Linux layer for the test bench
 python3 tools/build.py npm             builds the image
 python3 bench/run.py T20               npm install and npm test, twice, and every file is compared with Linux
@@ -137,7 +137,7 @@ python3 tools/build.py dev-slice       builds the image
 python3 bench/run.py W04               the programs at work, a power cut in the middle of 60 commits, and back
 ```
 
-To try it by hand, or to connect an MCP client such as Claude Code (the texts in the folder are in Albanian for now, with a part in English for Claude Code):
+To try it by hand, or to connect an MCP client such as Claude Code (after the three `fetch` commands above, and with the package `qemu-utils`; the texts in the folder are in Albanian for now, with a part in English for Claude Code):
 
 ```
 python3 tools/package/make.py          makes out/package/pilot-os-try/, a folder with all that is needed beside QEMU and Python
