@@ -12,7 +12,7 @@ import socket
 import struct
 import time
 
-from .com1 import TimedOut
+from .serial import TimedOut
 from .testing import Failed
 
 BASE = 0x40_0000                # where the memory of every program of the floor begins (contract, 6.1)

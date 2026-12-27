@@ -1,4 +1,4 @@
-"""The lines of the first serial port.
+"""The lines of the first serial port, COM1. (Windows allows no file with that name.)
 
 QEMU writes everything the PC sends to COM1 into a file. This module reads
 that file as it grows and gives whole lines. Every wait has a time limit.

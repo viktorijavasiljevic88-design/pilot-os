@@ -7,7 +7,7 @@ keys, reads the screen from screenshots, and stops the PC by its process id.
 |-----------|-------------------------------------------------------------------|
 | `machine` | one PC in QEMU: its run folder, its process, its controls         |
 | `qmp`     | QEMU's control socket: keys, screenshots, memory, the disk        |
-| `com1`    | the lines of the first serial port, with a time limit per wait    |
+| `serial`  | the lines of the first serial port, with a time limit per wait    |
 | `screen`  | from a screenshot to exact text, by comparing blocks with the font |
 | `pilot`   | the lines that the Pilot OS kernel writes on COM1                 |
 | `testing` | tests with numbered checks; the verdict on a broken build         |

@@ -46,7 +46,7 @@ All times are UTC on 24 December 2026.
 | `bench/run.py` | the command: tests, broken builds, the self-test, the list |
 | `bench/harness/machine.py` | one PC in QEMU: the command of 15.3, its run folder, start, stop by process id, keys, screenshots, memory, the disk's counters, the brake |
 | `bench/harness/qmp.py` | QEMU's control socket: `send-key`, `screendump`, `pmemsave`, `query-blockstats`, `block_set_io_throttle` |
-| `bench/harness/com1.py` | the lines of the first serial port, each wait with a time limit |
+| `bench/harness/serial.py` | the lines of the first serial port, each wait with a time limit |
 | `bench/harness/screen.py` | from a screenshot to 128 x 48 cells: character, letter colour, background; `?` where no glyph fits; PNG files |
 | `bench/harness/pilot.py` | the lines that the kernel writes on COM1 (section 4), in one place |
 | `bench/harness/testing.py` | tests with numbered checks; passed, failed, not tested, error; the start of a run with the rules of 15.8; the verdict on a broken build |

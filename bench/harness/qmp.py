@@ -1,4 +1,4 @@
-"""QEMU's control socket (QMP), over a unix socket.
+"""QEMU's control socket (QMP), over a unix socket, or over TCP where there are none (Windows).
 
 One question at a time, each with a time limit. QEMU also sends news of its
 own ("events"); they are kept in `events` and never mistaken for an answer.
@@ -15,15 +15,15 @@ class QmpError(Exception):
 
 class Qmp:
     def __init__(self, path, limit=10.0):
-        """Connects to the socket at `path`. QEMU makes it a moment after it starts."""
-        self.path = str(path)
+        """Connects to the socket at `path`, or to `path` = (host, port). QEMU makes it a moment after it starts."""
+        kind, self.path = (socket.AF_INET, path) if isinstance(path, tuple) else (socket.AF_UNIX, str(path))
         self.events = []
         self._buffer = b""
         self._next_id = 0
         self._socket = None
         end = time.monotonic() + limit
         while True:
-            one = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            one = socket.socket(kind, socket.SOCK_STREAM)
             try:
                 one.connect(self.path)
                 self._socket = one
