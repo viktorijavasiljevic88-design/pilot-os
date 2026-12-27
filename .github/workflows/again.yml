@@ -1,0 +1,40 @@
+# Tries some tests again and again on a real processor, with the port of the agents as it is now and as it was.
+name: Again
+on:
+  push:
+    branches: ["try-again*"]
+permissions:
+  contents: read
+jobs:
+  again:
+    strategy:
+      fail-fast: false
+      matrix:
+        port: [new, old]
+        machine: [1, 2]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: What README.md asks for
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq qemu-system-x86 qemu-utils ovmf mtools python3-pil
+          sudo chmod a+rw /dev/kvm
+          python3 -m pip install --break-system-packages -q mcp
+          lscpu | grep "Model name"
+      - name: The port as it was
+        if: matrix.port == 'old'
+        run: git show e8853e7:floor/port/src/main.rs > floor/port/src/main.rs
+      - name: The programs that run inside
+        run: |
+          sudo python3 seed/fetch.py
+          python3 world/build.py > /dev/null
+          python3 tools/build.py test > /dev/null
+      - name: Stop, six times
+        run: for i in 1 2 3 4 5 6; do PILOT_KVM=1 python3 bench/run.py T07 | grep "at most\|FAILED\|answers\|runs\? ended"; done
+      - name: The random values that come twice, four times
+        if: matrix.port == 'new'
+        run: for i in 1 2 3 4; do PILOT_KVM=1 python3 bench/run.py --broken T11 --only bad_random_pool | grep "as expected\|NOT AS\|have come before\|runs\? ended" | sort -u; done
