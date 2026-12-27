@@ -1,0 +1,62 @@
+# Looks at GitHub's machines before the package is tried on them: does QEMU come
+# as LEXOME.txt says, and how old is it? The result goes to the branch look-OS.
+name: Look at the machines
+on:
+  push:
+    branches: [try-package]
+permissions:
+  contents: write
+jobs:
+  look:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, macos-15, macos-15-intel, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - name: Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          mkdir result
+          & {
+            systeminfo | Select-String "OS Name|OS Version|System Model|Total Physical"
+            "--- winget"; (Get-Command winget -ErrorAction SilentlyContinue).Source; winget --version
+            "--- as LEXOME.txt says"
+            winget install --exact --id SoftwareFreedomConservancy.QEMU --accept-source-agreements --accept-package-agreements
+            "exit code $LASTEXITCODE"
+            winget install --exact --id Python.Python.3.13 --accept-source-agreements --accept-package-agreements
+            "exit code $LASTEXITCODE"
+            "--- QEMU"; Get-ChildItem "$env:ProgramFiles\qemu\qemu-system-x86_64*.exe"; & "$env:ProgramFiles\qemu\qemu-system-x86_64.exe" --version; & "$env:ProgramFiles\qemu\qemu-system-x86_64.exe" -accel help; & "$env:ProgramFiles\qemu\qemu-system-x86_64.exe" -display help
+            "--- Python"; Get-Command py, python -ErrorAction SilentlyContinue | Format-Table Name, Source; py -3 --version; python --version
+            "--- the desktop"; query session; Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.Screen]::AllScreens | Format-List
+            chcp
+          } *>&1 | Out-String -Width 200 | Tee-Object -FilePath result/look.txt
+          exit 0
+      - name: macOS
+        if: runner.os == 'macOS'
+        run: |
+          mkdir result
+          { sw_vers; uname -m; sysctl -n machdep.cpu.brand_string hw.ncpu hw.memsize
+            echo "--- as LEXOME.txt says"; HOMEBREW_NO_AUTO_UPDATE=1 brew install qemu 2>&1 | tail -15
+            echo "--- QEMU"; qemu-system-x86_64 --version; qemu-system-x86_64 -accel help; qemu-system-x86_64 -display help
+            echo "--- Python"; which python3; python3 --version
+            echo "--- the desktop"; screencapture -x result/desktop.png; ls -la result; launchctl managername
+          } 2>&1 | tee result/look.txt
+      - name: Linux
+        if: runner.os == 'Linux'
+        run: |
+          mkdir result
+          { uname -a; nproc; free -m; ls -la /dev/kvm
+            echo "--- as LEXOME.txt says"; sudo apt-get update -q | tail -1; sudo apt-get install -yq qemu-system-x86 qemu-system-gui 2>&1 | tail -3
+            echo "--- QEMU"; qemu-system-x86_64 --version; echo "--- Python"; python3 --version
+          } 2>&1 | tee result/look.txt
+      - name: Keep the result
+        if: always()
+        shell: bash
+        run: |
+          cd result && git init -q -b "look-${{ matrix.os }}" && git add -A
+          git -c user.name=github-actions -c user.email=41898282+github-actions[bot]@users.noreply.github.com commit -qm "What ${{ matrix.os }} has"
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" "look-${{ matrix.os }}"
