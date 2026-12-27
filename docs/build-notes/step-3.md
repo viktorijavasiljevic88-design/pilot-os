@@ -187,6 +187,7 @@ and nothing else of HTTP is read. The limit of the sender went from 750 to 800 l
 | `python3 floor/broken.py sender` | 5 of 5 noticed |
 | by hand: three real servers of the web, one plain read each | three right answers. One server closed without `close_notify`, so its answer counted as cut. This was before `length.rs` |
 | by hand: the same with the list of authorities that is built in | refused, and rightly: in our build environment a gateway stands in between and signs for all servers. So the built-in list has not been seen to accept a real server yet |
+| by hand, without a connection: the certificates of two real servers (`aws.amazon.com` and `letsencrypt.org`), as the tests of the library `rustls-platform-verifier` 0.6.2 bring them, against the built-in list | accepted on a day when they were valid. Refused: another name, a later day, the chain of the other server, one changed bit |
 
 The three real servers were seen through that gateway. Whether they themselves leave out
 `close_notify`, we do not know.

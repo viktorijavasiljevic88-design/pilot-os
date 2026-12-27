@@ -14,6 +14,8 @@ the contract, first in the test bench on ordinary Linux.
 2. Node and npm are unchanged programs. The test is `python3 world/test.py N20`.
 3. **Nothing here ran Node on our own kernel.** Only BusyBox runs there; W01
    passes with this world kernel. Section 6 says what a world of 1 GB needs.
+   **Later:** test T20 passes on our own kernel, through the real door:
+   [step-4.md](step-4.md).
 4. The Node file is the one of nodejs.org. Appendix C named another build of the
    same version before; N20 passed with both.
 5. Local git works already. Python needs a dozen more calls (section 7).

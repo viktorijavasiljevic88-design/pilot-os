@@ -500,6 +500,21 @@ fn a_world_that_does_not_answer() {
     assert_eq!(b.asked().0, history::SAVE);
 }
 
+/// What the timer saves while a world hangs holds a world that hangs. So the
+/// error names the moment of the last step that has ended.
+#[test]
+fn a_world_that_hangs_goes_back_to_where_it_answered() {
+    let b = &mut Bench::new();
+    b.whole_step(1, "true", 1);
+    b.run(2, "true", 2);
+    b.call();
+    b.saved(0, 2);
+    b.pass(7 * SECOND);
+    let (id, ok, _, text) = b.reply();
+    assert_eq!((id, ok), (2, 0));
+    assert!(text.contains("back to moment 1 with back"), "{text}");
+}
+
 #[test]
 fn no_time_counts_while_the_pc_is_stopped() {
     let b = &mut Bench::new();

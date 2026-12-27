@@ -259,6 +259,11 @@ class Machine:
     def since_start(self):
         return time.monotonic() - self.started
 
+    def cpu_seconds(self):
+        """The processor time that this QEMU has used so far."""
+        fields = Path(f"/proc/{self.pid}/stat").read_text().rsplit(")", 1)[1].split()
+        return (int(fields[11]) + int(fields[12])) / os.sysconf("SC_CLK_TCK")
+
     def sleep(self, seconds):
         """Waits, and notices if the PC goes away meanwhile."""
         end = time.monotonic() + seconds

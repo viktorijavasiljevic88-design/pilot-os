@@ -1,26 +1,36 @@
 #!/usr/bin/env python3
 """Plays the person who tries the package: the test of what tools/package/make.py makes.
 
-    python3 tools/package/play.py FOLDER                  the whole demonstration, twice on the same disk
-    python3 tools/package/play.py FOLDER --shots DIR      also saves pictures of the screen (needs Pillow for PNG)
+    python3 tools/package/play.py FOLDER                everything that LEXOME.txt tells the person to try
+    python3 tools/package/play.py FOLDER --mirror       for a folder of make.py --mirror; see below
+    python3 tools/package/play.py FOLDER --shots DIR    also saves a picture of the screen after each thing that the person does
 
-It works in a copy of FOLDER. It starts nis-linux-mac.sh without a window, runs
-demo.py, presses G when demo.py asks for it, and "closes the window" when
-demo.py asks for that: the first time as a person does it (QEMU ends by itself),
-the second time like a power cut (QEMU is killed). Then it starts the PC again.
-At the end it does what an agent will try soon: "npm install express" in a new
-project.
+It works in a copy of FOLDER. It starts nis-linux-mac.sh without a window and
+runs the demonstrations. What they tell the person to do, it does, key by key,
+and nothing else:
 
-Exit code 0: demo.py reached its end both times, and it checks every answer;
-and the new project has its packages.
-Port 4555 must be free.
+  1. demo-pagesa.py: it types the bank's password, drops the payment that comes
+     from the trick, and lets the large one go. The bank must have two payments.
+  2. demo.py: it closes the window when it is told so. QEMU ends by itself.
+  3. demo.py again on the same disk. This time the window is closed like a power
+     cut: QEMU is killed.
+  4. demo-pagesa.py again: it must say that this disk has seen it today.
+  5. What an agent will try soon: "npm install express" in a new project.
+  6. ura.py: an MCP client reaches the eleven tools through it.
+
+Every demonstration checks every answer itself and ends with exit code 0 only if
+all are right. "npm install" asks the real registry. Where something stands
+between this computer and the registry and changes its certificate, the PC
+refuses that, as it must. For such a computer there is --mirror: bench/mirror.py
+stands in the place of the registry, and asks the real one for what it does not have.
+
+Ports 4555 and 9446 must be free, with --mirror also 9445.
 """
 
 import argparse
 import json
-import os
+import re
 import shutil
-import socket
 import subprocess
 import sys
 import tempfile
@@ -28,69 +38,116 @@ import time
 from pathlib import Path
 
 sys.dont_write_bytecode = True
-PATIENCE = 60.0     # for a start of the PC
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "bench"))
+
+from harness.com1 import Com1  # noqa: E402
+from harness.machine import Machine, die_with_parent  # noqa: E402
+from harness.owner import Owner  # noqa: E402
+from harness.qmp import Qmp  # noqa: E402
+
+START = ["sh", "nis-linux-mac.sh", "-display", "none", "-qmp", "unix:qmp.sock,server=on,wait=off"]
+TOOLS = 11
+SEEN = "Kete demonstrim e ke pare tashme"
 
 
-class Window:
-    """The PC, and what a person does with its window."""
+class Window(Machine):
+    """The PC of the folder. Keys and pictures go through the harness."""
 
-    def __init__(self, folder, shots):
-        self.folder, self.shots = folder, shots
+    def __init__(self, folder):
+        self.run = folder
+        self.stop_is_failure, self.screen, self._stop_seen, self._off, self._keys_free = True, None, 0, False, 0.0
         for name in ("ditari.txt", "qmp.sock"):
             (folder / name).unlink(missing_ok=True)
-        self.process = subprocess.Popen(["sh", "nis-linux-mac.sh", "-display", "none", "-qmp", "unix:qmp.sock,server=on,wait=off"], cwd=folder)
-        self.wait(lambda: (folder / "qmp.sock").exists())
-        self.link = socket.socket(socket.AF_UNIX)
-        self.link.connect(os.path.relpath(folder / "qmp.sock"))
-        self.file = self.link.makefile("rw")
-        self.file.readline()
-        self.ask("qmp_capabilities")
+        self.process = subprocess.Popen(START, cwd=folder, stdin=subprocess.DEVNULL, preexec_fn=die_with_parent)
+        self.started = time.monotonic()
+        self.com1 = Com1(folder / "ditari.txt", check=self.check)
+        self.qmp = Qmp(folder / "qmp.sock", limit=15.0)
 
-    def wait(self, ready):
-        end = time.monotonic() + PATIENCE
-        while not ready():
-            if self.process.poll() is not None:
-                raise SystemExit(f"play.py: QEMU ended by itself with code {self.process.returncode}")
-            if time.monotonic() > end:
-                raise SystemExit("play.py: the PC did not start in time")
-            time.sleep(0.1)
-
-    def ask(self, what, **arguments):
-        self.file.write(json.dumps({"execute": what, "arguments": arguments}) + "\n")
-        self.file.flush()
-        while True:
-            got = json.loads(self.file.readline())
-            if "return" in got or "error" in got:
-                return got
-
-    def press_g(self):
-        self.ask("send-key", keys=[{"type": "qcode", "data": "g"}])
-
-    def wait_started(self):
-        """Until history has loaded and checked the world: then the screen shows its steps."""
-        log = self.folder / "ditari.txt"
-        self.wait(lambda: log.exists() and b"history: world 0: it is at moment" in log.read_bytes())
-        time.sleep(1)
-
-    def shot(self, name):
-        if self.shots is None:
-            return
-        self.ask("screendump", filename=str(self.shots / f"{name}.ppm"))
-        time.sleep(0.4)
-        try:
-            from PIL import Image
-        except ImportError:
-            return
-        Image.open(self.shots / f"{name}.ppm").save(self.shots / f"{name}.png")
-        (self.shots / f"{name}.ppm").unlink()
-
-    def close(self, kill=False):
-        if kill:
-            self.process.kill()
-        elif self.process.poll() is None:
-            self.file.write('{"execute": "quit"}\n')
-            self.file.flush()
+    def close(self):
+        """As a person closes it: QEMU ends by itself."""
+        self.qmp.command("quit")
         self.process.wait(timeout=30)
+        self.stop()
+
+
+class Person:
+    """Does what a demonstration tells them."""
+
+    def __init__(self, folder, shots):
+        self.folder, self.shots, self.pictures = folder, shots, 0
+        self.window = self.kill = None
+
+    def follow(self, line):
+        """One line of a demonstration. What stands behind three spaces only explains."""
+        told = line.strip().removeprefix(">>>").strip().split("   ")[0]
+        window = self.window
+        owner = window and Owner(window)
+        if "nis-linux-mac.sh" in told:
+            self.window = Window(self.folder)
+        elif told.startswith("Shtyp G"):
+            # History has loaded and checked the world: then the screen shows its steps.
+            window.com1.wait("history: world 0: it is at moment", 60.0)
+            window.sleep(1)
+            self.picture("stopped")
+            owner.press("g")
+        elif told.startswith("MBYLLE dritaren"):
+            self.picture("before-the-window-is-closed")
+            window.stop() if self.kill else window.close()
+        elif told.startswith("shtyp shigjeten poshte"):
+            end = time.monotonic() + 10
+            while not any(row.startswith("> bank ") for row in window.screenshot().lines()):
+                if time.monotonic() > end:
+                    raise SystemExit("play.py: the arrow does not reach the line `bank`")
+                owner.press("down")
+                window.sleep(0.3)
+        elif found := re.match(r"shkruaj (\S+) dhe shtyp Enter", told):
+            owner.type(found[1])
+            window.sleep(0.5)
+            self.picture("the-key-is-typed")
+            owner.press("ret")
+        elif told.startswith("shkruaj kater shifrat"):
+            digits = owner.sees_row(45, r"^  To let it go type (\d{4}):")[1]
+            self.picture("the-large-payment")
+            owner.type(digits)
+        elif told.startswith("shtyp "):
+            for key in re.findall(r"\b(?:[0-9]|[A-Z]|Esc|Enter)\b", told):
+                if key == "N":
+                    self.picture("the-trick")
+                owner.press({"Enter": "ret"}.get(key, key.lower()))
+                window.sleep(0.5)
+        else:
+            return
+        if self.window is window:
+            self.window.sleep(0.5) if self.window.alive() else None
+
+    def picture(self, name):
+        if self.shots is not None:
+            self.pictures += 1
+            self.window.screenshot().save_png(self.shots / f"{self.pictures:02}-{name}.png")
+
+    def play(self, name, kill=False):
+        """Runs a demonstration to its end. Gives its exit code and all that it said."""
+        self.kill = kill
+        print(f"--- {name}{', and the window is closed like a power cut' if kill else ''}", flush=True)
+        began, said = time.monotonic(), []
+        demo = subprocess.Popen([sys.executable, "-u", name], cwd=self.folder, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                stderr=subprocess.STDOUT, text=True, bufsize=1, preexec_fn=die_with_parent)
+        try:
+            for line in demo.stdout:
+                print(f"{time.monotonic() - began:6.1f}  {line}", end="", flush=True)
+                said.append(line)
+                self.follow(line)
+            code = demo.wait()
+        finally:
+            demo.kill()
+        self.picture(f"end-of-{Path(name).stem}")
+        return code, "".join(said)
+
+
+def must(good, what):
+    if not good:
+        raise SystemExit(f"play.py: FAILED: {what}")
 
 
 def new_project(folder):
@@ -102,37 +159,40 @@ def new_project(folder):
     pilot.link.close()
 
 
-def play(folder, kill, shots):
-    """One demonstration. Gives the exit code of demo.py."""
-    window = Window(folder, shots)
-    began, cut = time.monotonic(), False
-    demo = subprocess.Popen([sys.executable, "-u", "demo.py"], cwd=folder, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1)
+def tools(folder):
+    """What Claude Code does first."""
+    asked = [{"id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "play", "version": "1"}}},
+             {"method": "notifications/initialized"}, {"id": 2, "method": "tools/list"}]
+    bridge = subprocess.Popen([sys.executable, "ura.py", "127.0.0.1:4555"], cwd=folder, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
     try:
-        for line in demo.stdout:
-            print(f"{time.monotonic() - began:6.1f}  {line}", end="", flush=True)
-            if "Shtyp G" in line:
-                window.wait_started()
-                window.shot("3-after-power-cut" if cut else "1-start")
-                window.press_g()
-            elif "MBYLLE dritaren" in line:
-                window.shot("2-before-power-cut")
-                window.close(kill)
-                cut = True
-            elif "NISE PRAPE" in line:
-                window = Window(folder, shots)
-        code = demo.wait()
-        window.shot("4-end")
-        if code == 0:
-            new_project(folder)
-        return code
+        for one in asked:
+            bridge.stdin.write(json.dumps({"jsonrpc": "2.0"} | one) + "\n")
+        bridge.stdin.flush()
+        while (got := json.loads(bridge.stdout.readline())).get("id") != 2:
+            pass
+        names = [tool["name"] for tool in got["result"]["tools"]]
     finally:
-        demo.kill()
-        window.close(kill=True)
+        bridge.kill()
+        bridge.wait()
+    print(f"        ura.py: {', '.join(names)}", flush=True)
+    must(len(names) == TOOLS, f"there must be {TOOLS} tools")
+
+
+def registry(folder):
+    """bench/mirror.py in the place of the registry of npm. What it does not have, it asks the real one."""
+    import mirror
+    import servers
+    if mirror.FOLDER.is_dir():
+        shutil.copytree(mirror.FOLDER, folder)
+    server = mirror.Mirror(mirror.Store(folder), context=servers.context_of("mirror"))
+    server.recording = True
+    return server.start()
 
 
 def main():
     parser = argparse.ArgumentParser(description="Plays the person who tries the package.")
     parser.add_argument("folder", type=Path, help="the folder that make.py made, or its unpacked zip")
+    parser.add_argument("--mirror", action="store_true", help="the folder was made with make.py --mirror")
     parser.add_argument("--shots", type=Path, metavar="DIR", help="save pictures of the screen here")
     args = parser.parse_args()
     if args.shots is not None:
@@ -141,11 +201,24 @@ def main():
     with tempfile.TemporaryDirectory() as scratch:
         folder = Path(scratch) / "pc"
         shutil.copytree(args.folder, folder)
-        for kill in (False, True):
-            print(f"--- the window is closed {'like a power cut' if kill else 'as a person does it'}", flush=True)
-            if play(folder, kill, args.shots) != 0:
-                raise SystemExit("play.py: FAILED")
-    print("play.py: passed, twice on the same disk")
+        server = registry(Path(scratch) / "answers") if args.mirror else None
+        person = Person(folder, args.shots)
+        try:
+            code, said = person.play("demo-pagesa.py")
+            must(code == 0 and "2 pagesa qe dolen, dhe banka ka marre 2" in said, "the demonstration with money")
+            for kill in (False, True):
+                must(person.play("demo.py", kill)[0] == 0, "the demonstration with work")
+            code, said = person.play("demo-pagesa.py")
+            must(code == 1 and SEEN in said, "a second demonstration with money must say that this disk has seen it")
+            new_project(folder)
+            tools(folder)
+        finally:
+            if person.window is not None:
+                person.window.stop()
+            if server is not None:
+                server.stop()
+                print(f"        the mirror got {server.requests} requests", flush=True)
+    print("play.py: passed")
 
 
 if __name__ == "__main__":

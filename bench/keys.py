@@ -18,7 +18,7 @@ import subprocess
 from pathlib import Path
 
 KEYS = Path(__file__).resolve().parent / "keys"
-SERVERS = ("bank", "evil", "mirror")
+SERVERS = ("bank", "evil", "mirror", "package")     # the last one is the bank in the folder of tools/package
 
 
 def openssl(*arguments):

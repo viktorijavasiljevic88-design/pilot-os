@@ -21,4 +21,9 @@ bad_late_go = []       # GO ignores the number of F12 presses (T07; the door has
 bad_tick = []          # the timer rings every 100 microseconds (T21)
 bad_fence = []         # the IOMMU maps all RAM for both devices (T05, part a)
 bad_nofence_ok = []    # goes on without an IOMMU, and with devices that go around it (T05, parts b and c)
+bad_world_ro = []      # code of the world kernel is read-only (T02)
+bad_dirty = []         # TAKE does not see what was written through a space (T11)
+bad_regs = []          # a world that goes back keeps its registers (T11)
 bad_nothing = []       # removes nothing: a test must report it as "not caught" (15.8, T23)
+# A test feature, no broken build: it removes no protection, and its tests must pass (15.8).
+shake_spaces = []      # all spaces of a world are emptied at every tenth return from ENTER (T19)

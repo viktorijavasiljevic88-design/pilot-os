@@ -9,8 +9,8 @@
 //! - Keys that do nothing here: Tab, F1 to F12 (the kernel acts on F12 by
 //!   itself, section 7.1), left and right.
 //! - Ctrl and Alt are not followed. G with Ctrl held is still G.
-//! - The number block gives no digits and no arrows: that depends on Num
-//!   Lock, which is not followed. Its Enter, `/`, `*`, `-` and `+` work.
+//! - Num Lock is not followed: the number block always gives digits and
+//!   signs, never arrows.
 
 /// A key that went down.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -83,8 +83,9 @@ impl Keyboard {
                 self.caps_down = true;
             }
             0xBA => self.caps_down = false,
-            0x4A => return Some(Key::Char(b'-')),
-            0x4E => return Some(Key::Char(b'+')),
+            // The number block. The arrows beside it send 0xE0 first, so its
+            // keys can always be numbers, whatever Num Lock says.
+            0x47..=0x53 => return Some(Key::Char(b"789-456+1230."[usize::from(code - 0x47)])),
             _ => return self.character(code),
         }
         None

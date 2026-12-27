@@ -1006,7 +1006,7 @@ A REPLY has no sentences. `say` is the number of what there is to say. The list 
 | 12 NO_WORLD | this PC has no such world | world | the call |
 | 13 TOO_MANY_STEPS | | how many wait in line | the call |
 | 14 TOO_MANY_BACKS | | how many wait | the call |
-| 15 NO_ANSWER | nothing came in time | seconds after the limit, the limit, step, last good moment | the call |
+| 15 NO_ANSWER | nothing came in time | seconds after the limit, the limit, step, the moment of the last step that has ended (one that the timer saved since may hold a world that hangs) | the call |
 | 16 NO_HELLO | the world has said nothing since it was put back | | the call |
 | 17 ANEW | the world has begun its talk with the door anew | | the call |
 | 18 NEWS | the world was put back while no step ran (10.7) | by, to, the last step that is done there or 0; the list of the sends that have left and are unknown to the world now; then the jobs | the call, the last break, how that step ended, its call; the texts of the list |
@@ -1145,7 +1145,7 @@ Row 47 holds the keys from column 0. At its right end stands the screen's own cl
 | C | clear what has been read; asks once |
 | K on a place | type its key |
 
-To a question Enter says yes and Esc says no. A key that is held down repeats itself, so the key that asks cannot also be the one that says yes. Nothing comes over the list by itself: a new send that waits shows in the strip and in the view Waiting, and only the owner opens it.
+To a question Enter says yes and Esc says no. A key that is held down repeats itself, so the key that asks cannot also be the one that says yes. The digits of the number block are digits, whatever Num Lock says. Nothing comes over the list by itself: a new send that waits shows in the strip and in the view Waiting, and only the owner opens it.
 
 G does not open the gate by itself. The view sends WANTGO with the `stops` that came with the key. The door writes the GO record and gives this number back in GOOK (10.4). Then `View::msg` gives `Do::Go` with it, and the program calls GO. If F12 was pressed after that G, the door answers nothing, and the kernel would refuse the number.
 
@@ -1816,16 +1816,16 @@ QEMU without hardware help, so the times only show that nothing is hopeless. The
 | agent protocol | the official Python client 2.4.1 works; a newer one asks `server/discover` first and goes on after -32601 |
 | worldhost | 50,000 ENTERs at 28 microseconds; page fault, MAP, and stopping an endless loop after 10 ms work |
 
-### 17.2 Not checked yet. Do these first
+### 17.2 What was open, and the answers
 
-| Question | Agent |
+| Question | Answer |
 |---|---|
-| Does one TLS connection work on the bare target, inside QEMU? | E |
-| Does the network card work with MSI-X behind the IOMMU and our own driver? DHCP and DNS with smoltcp? | E, A |
-| Do COM3 and COM4 deliver interrupts, although COM3 shares line 4 with COM1? Do lines of 60,000 bytes arrive whole? | F, A |
-| How long does `npm install` take in QEMU? In worldhost it takes 6 to 9 s, on Linux 0.9 s | G |
+| Does one TLS connection work on the bare target, inside QEMU? | yes (T06). One read there and back takes about 0.15 s |
+| Does the network card work with MSI-X behind the IOMMU and our own driver? DHCP and DNS with smoltcp? | yes, all of it |
+| Do COM3 and COM4 deliver interrupts, although COM3 shares line 4 with COM1? Do lines of 60,000 bytes arrive whole? | yes (W01, T18) |
+| How long does `npm install` take in QEMU? In worldhost it takes 6 to 9 s, on Linux 0.9 s | 47 s together with `npm test` (T20): 135 requests, each on an encrypted connection of its own. 12 to 13 s without `npm test` when the packages are in npm's own store |
 
-Answered since: the kernel runs with SMAP on. BusyBox runs on worldsys, in worldhost and in QEMU on our own kernel (test W00). Node and npm run on worldsys in worldhost (`world/test.py N20`).
+Also answered: the kernel runs with SMAP on. BusyBox runs on worldsys, in worldhost and in QEMU on our own kernel (test W00). Node and npm run on worldsys in worldhost (`world/test.py N20`).
 
 If an answer is no, change this file before building on top of it.
 

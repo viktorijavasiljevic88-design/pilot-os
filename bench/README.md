@@ -8,9 +8,11 @@ the contract, `docs/first-version.md`, sections 15.3 and 15.8.
 It needs Python 3 with Pillow, and QEMU 8.2.2 with OVMF at
 `/usr/share/OVMF/`. The self-test also needs cargo (for its small stand-in
 program) and mtools, T09 and T10 need cargo for the simulation
-`tools/floorsim`, and T15 for the tests of the sender. Nothing else is built by
-a test itself. The tests with servers (T06 to T08, T12 to T18, T24) need
-`openssl` once, for the keys of the servers. T18 and W01 need the package `mcp`.
+`tools/floorsim`, T15 for the tests of the sender, and T22 for its copies of the
+project. Nothing else is built by a test itself. The tests with servers (T06 to
+T08, T12 to T18, T20, T24) need `openssl` once, for the keys of the servers. T18
+and W01 need the package `mcp`. T20 needs root and `out/mirror`, the saved
+answers of the npm registry.
 
 ## How to run
 
@@ -18,6 +20,11 @@ a test itself. The tests with servers (T06 to T08, T12 to T18, T24) need
 python3 tools/build.py test               build the image with two worlds: out/test/
 python3 bench/run.py T01 T07 T08 T09 T10  acceptance tests on out/test/: start, stop, the disk, the power
 python3 bench/run.py T06 T12 T13 T14 T15 T16 T17 T18    acceptance tests on out/test/: what may leave
+python3 tools/build.py test --bad shake_spaces    the same image with a kernel that throws away what it may
+python3 bench/run.py T02 T03 T11 T19 T21  acceptance tests on out/test/: root, a wrecked world, going back, a shell, sleep
+python3 tools/build.py npm                build the image with Node and npm: out/npm/
+python3 bench/run.py T20                  the acceptance test on out/npm/
+python3 bench/run.py T22                  the acceptance test that needs no image: size, licences, a ship build
 python3 tools/build.py full               build the image with a small record area: out/full/
 python3 bench/run.py T24                  the acceptance test on out/full/
 python3 tools/build.py first-light        build the smallest image: out/first-light/
@@ -52,10 +59,11 @@ wrong on the disk that the run leaves behind.
 
 Times on the machine where this was written (no hardware help for QEMU):
 `T00` 10 s, `--broken T00` 25 to 35 s with the build, `W00` 16 s, `W01` 24 s,
-`W02` 30 s, `W03` 65 s, `W04` 90 s, `T01` 20 s, `T06` 7 s, `T07` 1 minute, `T08`
-2 minutes, `T09` 40 s, `T10` 90 s, `T12` 25 s, `T13` 2 minutes, `T14` 30 s, `T15`
-40 s, `T16` and `T17` 1 minute, `T18` 20 s, `T24` 3 minutes, `selftest` 25 s,
-`--broken selftest` under 3 minutes. All 20 tests together take 12 minutes.
+`W02` 30 s, `W03` 65 s, `W04` 90 s, `T01` 20 s, `T02` 7 s, `T03` 20 s, `T06` 7 s,
+`T07` 1 minute, `T08` 2 minutes, `T09` 40 s, `T10` 90 s, `T11` 75 s, `T12` 25 s, `T13`
+2 minutes, `T14` 30 s, `T15` 40 s, `T16` and `T17` 1 minute, `T18` 20 s, `T19` 4 s,
+`T20` 4 minutes, `T21` 75 s, `T22` 30 s, `T24` 3 minutes, `selftest` 25 s, `--broken
+selftest` under 3 minutes. All tests together take 16 minutes.
 These are not promises.
 
 ## What a run leaves behind
@@ -72,18 +80,21 @@ of the first start. The log of the first start is then `com1.start1.log`.
 
 ## The acceptance tests
 
-The contract names 24 tests, T01 to T24 (section 16), in five steps. Fourteen
-are written, those of the steps 2 and 3. The first lines of each file in
-`tests/` say what every check looks at.
+The contract names 24 tests, T01 to T24 (section 16), in five steps. All but T04
+and T05 are written: those two attack the system from the inside. The first lines
+of each file in `tests/` say what every check looks at.
 
 | Test | What it does | Its broken builds must fail at check |
 |---|---|---|
 | T01, start and record code | Both worlds stand still until G: 5 s long not one byte of their memory changes. The code on the strip is the one that `check.py` finds on the disk | `bad_code` 3 |
+| T02, real root | The agent changes the code of the running world kernel and a variable of another program, and deletes `/bin`, `/lib` and `/etc`. After going back every file and every byte is as before, and the program still runs | `bad_world_ro` 2 |
+| T03, a wrecked world comes back | All code of the world kernel becomes zero: 10 s later the world works again. A world that answers nothing any more: the agent hears which moment it can go back to. A world that breaks three times stays stopped, and says so | `bad_noreturn` 1 |
 | T06, only scrambled data | A read and a post with a key. Then the harness looks through all memory of the network program and every packet: no text, no answer, no key. A server with the wrong certificate gets nothing | `bad_plain` 1, `bad_anycert` 3 |
 | T07, stop | In both worlds a program counts, both agents ask without a pause, and one program posts. After F12 the counters stand still, no agent gets a byte, and the PC sends no packet. With a disk that hangs, a G that waited does not count after the next F12. After a power cut nothing runs before G | `bad_stop_world` 2, `bad_stop_net` 2, `bad_late_go` 3, `bad_stop_forget` 4 |
 | T08, no record, no run | The disk stops answering while a program posts. Both worlds stand still 35 s later, although nobody can pause them. The server gets nothing and the agent hears nothing until the disk works again, and then each comes once | `bad_lease` 2, `bad_send_first` 2 |
 | T09, a damaged history is noticed | One bit is changed at a time, in every kind of block; or the disk is an older copy; or its end is gone; or it comes from a newer version | `bad_sum` 2, `bad_middle` 5, `bad_starts` 6, `bad_newer` 8 |
 | T10, power cuts | At least 2,000 in the simulation, and QEMU is killed 20 times in the middle of the work. Everything that an agent has got an answer for is in the record | `bad_flush1`, `bad_flush2` and `bad_early_free` 1 |
+| T11, going back brings back running programs | After F12 the memory of the world is, byte for byte, its newest moment on the disk. Back at an earlier one a count goes on without a gap, although it runs through a pipe, and no random number comes twice | `bad_dirty` 1, `bad_regs` and `bad_random_pool` 3 |
 | T12, ask me | A payment over the limit waits. Four wrong digits let nothing go, the right ones exactly the bytes of the card, once. A program that was held runs again and gets its answer | `bad_hold` 1, `bad_extra` 2, `bad_halfway` 5, `bad_header` 7, `bad_reads` 8 |
 | T13, not twice | Going back, a power cut and a program that tries again: each request is at the server once, or the owner is asked | `bad_repeat` 1, `bad_like` 3, `bad_again` 4, `bad_retry` 5, `bad_drop` 6, `bad_news` 7 |
 | T14, one total | Two agents share one limit, also at the same moment, after going back and after a power cut | `bad_total` 1, `bad_total_late` 2 |
@@ -91,12 +102,20 @@ are written, those of the steps 2 and 3. The first lines of each file in
 | T16, what was read | After reading from a place that is not trusted a payment waits, also after going back and in the other world | `bad_label` 1, `bad_label_world` 3, `bad_label_old` 4 |
 | T17, the list of what left | 200 random things and three power cuts. The record and the servers have the same requests, and the screen shows each line of the record | `bad_unlogged` 2 |
 | T18, an MCP client | The official client uses every tool, also with mistakes. By hand: broken lines. The program behind the port breaks, and the next request works | `bad_mcp` 1 |
+| T19, a Linux shell | A long shell script prints the same bytes as on Linux. 200 forks leave nothing behind. Once more with `shake_spaces`: the kernel throws away all page tables of the world at every tenth return, and no program may notice | `bad_cow` 1 |
+| T20, npm | `npm install` and `npm test` through the door, from a server with the saved answers of the registry. Each of the 4,848 files is as on Linux, and again after going back. Every read is in the record, and nothing else left | `bad_wx` and `bad_umask` 1 |
+| T21, sleeping costs nothing | For 60 s nobody does anything: less than 1 s of processor time, and at most one new moment | `bad_tick` 1 |
+| T22, small and free | Copies of the project with one fake each: a line too many in every part, a GPL library, a program without its licence, a ship build with a protection missing. The tools must refuse each one | (the fakes) |
+| T23, the tests can fail | The list of broken builds in the contract and those of the tests are the same. With `--broken`: a build named `bad_nothing`, which lacks nothing, must not be caught | `bad_nothing` must pass |
 | T24, full is not the end | A world writes far more than the disk can keep. Another one fills its part of the record, mostly by reading. Neither stops the PC, and neither harms the other world | `bad_room` 1, `bad_share` 4 |
 
 Two agents work in these tests, one in each world. They are played by
 `harness/agent.py`, a small MCP client of our own. That the official one works is
 the business of T18 and W01. The owner is `harness/owner.py`: it presses keys and
 reads the picture, as a person does.
+
+T23 ends as "not tested" as long as T04 and T05 are missing. The contract demands
+broken builds of theirs, too.
 
 T09, T10 and T17 choose at random. They print their seed. `--seed N` makes the same
 choices again, but the clock of this computer still has a part in what happens.
@@ -105,7 +124,8 @@ choices again, but the clock of this computer still has a part in what happens.
 `bench/keys.py`. Two of them are in `bench/servers.py`: `bank` answers honestly, and
 `evil` repeats what it got in 14 forms. What a server does with a request stands
 behind the `?` of its path; the first lines of the file list it. The third one is
-`bench/mirror.py`, the registry of npm. Their ports are fixed, so tests with
+`bench/mirror.py`, the registry of npm. The fourth key is for the bank in the
+package that people can try (`tools/package`). The ports are fixed, so tests with
 servers wait for each other.
 
 ## Test W00, "a world runs"
@@ -131,7 +151,7 @@ door does not look at the world's wire before the gate opens for the first time.
 
 W01 is the test of the third slice: an MCP client on this computer is root in
 world 0. It is `tests/w01_agent_port.py`; its first lines say what each of its
-seven checks looks at. The client is the official Python package `mcp`, in a
+eight checks looks at. The client is the official Python package `mcp`, in a
 process of its own (`tests/_mcp_client.py`), and it reaches the PC through
 `bridge.py`. No AI model takes part.
 
@@ -240,9 +260,14 @@ gives one of three verdicts:
 | not caught | the test passed. It cannot see that the protection is gone |
 | not tested | anything else: the test failed at another check; the build failed; QEMU did not start; the kernel's first line did not name this broken build; the kernel did not get as far as `kernel ready`; the harness itself broke |
 
-Only "caught" counts. All broken builds are built first, one after another,
+Only "caught" counts, except for `bad_nothing`: it removes nothing, and there the
+verdict must be "not caught". All broken builds are built first, one after another,
 and only then the PCs are started, so that no build runs while a PC is being
 timed.
+
+`shake_spaces` is no broken build but a test feature: nothing is missing, and the
+test must pass on it (`FEATURES` in the test's file). `tools/build.py NAME --ship`
+refuses to build anything with a broken build or a test feature.
 
 The kernel prints the active broken builds in its first line. The harness
 uses that both ways: a broken run whose image does not name its broken build
@@ -377,5 +402,3 @@ with that reason. A test that expects the PC to stop sets
   out of QEMU's own graphics card, and everything runs in software.
 - **Power cuts lose nothing here.** QEMU keeps every write that it has taken, also
   when it is killed. What a real disk loses only the simulation shows.
-- **Not yet used:** `net.pcap`. It is in the run folder for the tests that come
-  later.

@@ -27,11 +27,22 @@ const OTHERS: &[(u8, bool, Key)] = &[
     (0x4F, true, Key::End),
     (0x50, true, Key::Down),
     (0x51, true, Key::PageDown),
-    // The number block: its signs work, whatever Num Lock says.
+    // The number block: its signs and its digits work, whatever Num Lock says.
     (0x35, true, Key::Char(b'/')),
     (0x37, false, Key::Char(b'*')),
     (0x4A, false, Key::Char(b'-')),
     (0x4E, false, Key::Char(b'+')),
+    (0x47, false, Key::Char(b'7')),
+    (0x48, false, Key::Char(b'8')),
+    (0x49, false, Key::Char(b'9')),
+    (0x4B, false, Key::Char(b'4')),
+    (0x4C, false, Key::Char(b'5')),
+    (0x4D, false, Key::Char(b'6')),
+    (0x4F, false, Key::Char(b'1')),
+    (0x50, false, Key::Char(b'2')),
+    (0x51, false, Key::Char(b'3')),
+    (0x52, false, Key::Char(b'0')),
+    (0x53, false, Key::Char(b'.')),
 ];
 
 /// Feeds codes to a keyboard and gives the keys that came out.

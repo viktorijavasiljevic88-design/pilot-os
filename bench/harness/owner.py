@@ -189,9 +189,17 @@ class Owner:
 
     def back(self, world, moment):
         """Puts a world back to a moment."""
-        line = self.choose("Steps", rf"^{'' if world == 0 else f'world {world}: '}\S+ .*\bmoment {moment} ")
+        who = "" if world == 0 else f"world {world}: "
+        line = self.choose("Steps", rf"^{who}\S+ .*\bmoment {moment} ")
+        lines = lambda rows: int(re.search(r"line \d+ of (\d+)", rows[2])[1])
+        before = lines(self.pc.screen.lines())
         self.type("b")
         self.sees_row(NOTE, rf"^  World {world} back to moment {moment}\?")
         self.press("ret")
-        self.sees_row(LIST[0], rf"^. {'' if world == 0 else f'world {world}: '}- +moment {moment} +by the owner\b")
+
+        def problem(rows):
+            # A step that this breaks off stands above the new line.
+            new = any(re.search(rf"^. {who}- +moment {moment} +by the owner\b", rows[row]) for row in LIST[:2])
+            return None if new and lines(rows) > before else f"Steps must say that the owner put world {world} back to moment {moment}, but it shows {self.lines_of(rows)[:3]}"
+        self.sees(problem)
         return line

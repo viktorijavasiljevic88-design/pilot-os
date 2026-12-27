@@ -90,7 +90,11 @@ mod start {
             (cfg!(feature = "bad_tick"), "bad_tick"),
             (cfg!(feature = "bad_fence"), "bad_fence"),
             (cfg!(feature = "bad_nofence_ok"), "bad_nofence_ok"),
+            (cfg!(feature = "bad_world_ro"), "bad_world_ro"),
+            (cfg!(feature = "bad_dirty"), "bad_dirty"),
+            (cfg!(feature = "bad_regs"), "bad_regs"),
             (cfg!(feature = "bad_nothing"), "bad_nothing"),
+            (cfg!(feature = "shake_spaces"), "shake_spaces"),
         ];
         let own = own
             .into_iter()

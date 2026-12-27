@@ -1,10 +1,14 @@
-PILOT OS: PROVA E TRETE
-=======================
+PILOT OS: PROVA E KATERT
+========================
 
-Cka ka te re: brenda tani punojne Node, npm, git, Python, bash, curl, jq,
-make dhe veglat e zakonshme te Linux-it (ls, grep, ps, tar, sqlite3, perl
-dhe rreth 200 te tjera), te pandryshuara, mbi kernelin tone.
-Dhe kur iket rryma, asgje nuk humbet: programet vazhdojne vete.
+Cka ka te re:
+
+  - AI mund te dergoje dicka jashte, por vetem me rregullat e tua. Pagesat e
+    vogla shkojne vete, te medhat presin "po"-ne tende. Ti e sheh cdo shkronje
+    qe do te dilte.
+  - Fjalekalimin e shkruan ti ne ekranin e Pilot OS. AI nuk e sheh kurre.
+  - Nese AI kthehet ne kohe dhe paguan prape, banka e merr vetem nje here.
+  - npm instalon nga interneti i vertete (vetem lexim).
 
 MENYRA ME E LEHTE: hap Claude Code ne kete dosje dhe shkruaj
 "Lexo LEXOME.txt dhe me ndihmo ta nis hap pas hapi".
@@ -18,7 +22,8 @@ MENYRA ME E LEHTE: hap Claude Code ne kete dosje dhe shkruaj
      Linux:    sudo apt install qemu-system-x86 qemu-system-gui
    Python 3
      Windows:  winget install --exact --id Python.Python.3.13
-     Mac, Linux: zakonisht eshte aty
+     Mac:      brew install python
+     Linux:    zakonisht eshte aty
    Rreth 2 GB kujtese (RAM) te lire dhe 1 GB vend ne disk
 
 
@@ -30,31 +35,56 @@ MENYRA ME E LEHTE: hap Claude Code ne kete dosje dhe shkruaj
    Prit shiritin e kuq (STOPPED). Shtyp G. Behet blu (RUNNING).
 
 
-3. SHIKO DEMONSTRIMIN (rreth 2 minuta, pa Claude Code)
+3. SHIKO DEMONSTRIMIN ME PARATE (rreth 4 minuta) -- KY ESHTE I RI
+
+   Windows:      dopjo klik te demo-pagesa-windows.bat
+   Mac, Linux:   sh demo-pagesa-linux-mac.sh
+
+   Parate dhe banka jane prove; banka eshte nje program i vogel ne
+   kompjuterin tend. Dritarja te thote cdo here cka te shtypesh:
+     - e shkruan fjalekalimin e bankes
+     - AI paguan 4.00: shkon vete, se eshte nen kufirin tend
+     - AI bie ne nje kurthe dhe do te dergoje para te bob: ti thua jo (N)
+     - AI do te paguaje 50.00: ti e lexon dhe i shkruan kater shifrat
+
+
+4. SHIKO DEMONSTRIMIN E PUNES (rreth 3 minuta)
 
    Windows:      dopjo klik te demo-windows.bat
    Mac, Linux:   sh demo-linux-mac.sh
 
-   Ai instalon nje projekt me npm, nis nje server dhe numeron vizitoret.
-   Pastaj te thote ta MBYLLESH dritaren e Pilot OS, sikur iku rryma, dhe
-   ta nisesh prape. Serveri vazhdon numerimin, pa e nisur askush.
-   Ne fund e fshin krejt sistemin brenda dhe kthehet per nje cast.
+   Ai instalon nje projekt me npm, nis nje server, "i iket rryma", dhe
+   serveri vazhdon vete. Pastaj e fshin krejt sistemin brenda dhe kthehet.
+   Ne fund instalon nje pakete nga interneti.
 
 
-4. LIDHE CLAUDE CODE
+5. LIDHE CLAUDE CODE
 
    Se pari shiriti duhet te jete blu (shtyp G). Mbylle dritaren e demonstrimit.
-   Windows:      dopjo klik te lidh-claude-windows.bat
-   Mac, Linux:   sh lidh-claude-linux-mac.sh
+   Hape banken:  banka-windows.bat   (Mac, Linux: sh banka-linux-mac.sh)
+   Pastaj:       lidh-claude-windows.bat   (Mac, Linux: sh lidh-claude-linux-mac.sh)
 
    Hapet Claude Code. Kur te pyet per veglat "pilot-os", lejoji.
    Thuaji per shembull:
 
-   "Perdor pilot-os. Ne /root/demo eshte nje server i vogel me Express.
-    Shtoji nje faqe qe numeron fjalet e nje teksti, provoje, dhe ruaje
-    me git. Pastaj fshi krejt dosjen dhe kthehu te hapi para fshirjes."
+   "Perdor pilot-os. Paguaj 3.00 per alice. Pastaj paguaj 80.00 per bob,
+    dhe prit derisa pronari te vendose."
 
+   Ti vendos ne dritaren e Pilot OS: 2, Enter, dhe kater shifrat ose N.
+   Pas demonstrimit me parate edhe 3.00 pret per ty, sepse kufiri i dites
+   eshte mbushur dhe AI ka lexuar faqen me kurthe.
    Shtyp F12 kur te duash: gjithcka brenda ndalet. Me G vazhdon.
+
+
+TASTET NE DRITAREN E PILOT OS
+
+   G  nis        F12  ndal gjithcka        Esc  prapa
+   1  cka ka bere AI (B: kthehu te ai cast)
+   2  cka pret per ty (Enter: hape; kater shifrat: po; N: jo)
+      Shifrat punojne edhe me numrat anash tastieres.
+   3  vendet ku mund te dergoje (K: shkruaj fjalekalimin)
+   4  cka ka lexuar, cka ka bere dhe cka ka dale: lista qe AI nuk e ndryshon dot
+   C  harroje cka ka lexuar AI
 
 
 CFARE DUHET TE DISH
@@ -69,18 +99,21 @@ CFARE DUHET TE DISH
 
 CFARE NUK KA ENDE
 
-   - Internet brenda. npm instalon vetem cka eshte tashme ne depon e vet:
-     Express dhe gjithcka i duhet atij.
+   - Internet i lire. AI arrin vetem tri vende: depon e npm (vetem lexim),
+     banken e proves dhe nje faqe prove. Rregullat jane te shkruara ne disk.
+   - Programet brenda flasin me keto vende me http://. Pilot OS vete e
+     kodon rrugen jashte. Nje program qe kerkon https:// nuk punon ende.
    - Faqja e serverit nuk hapet nga shfletuesi yt. E sheh vetem agjenti brenda.
-   - Rregullat per cka lejohet te dale. Tani per tani nuk del asgje.
-   - Askush nga jashte nuk e ka kontrolluar. Mos fut fjalekalime brenda.
+   - Askush nga jashte nuk e ka kontrolluar. Mos perdor fjalekalime te verteta.
 
 
 NESE NUK PUNON
 
    Bej nje foto dhe dergoma.
-   Provuar vetem ne Linux, me QEMU 8.2.2 dhe 11.0.3. Ne Windows dhe Mac
-   nuk e kam provuar.
+   Provuar vetem ne Linux, me QEMU 8.2.2. Ne Windows dhe Mac nuk e kam
+   provuar, dhe as npm nga interneti i vertete: aty ku e ndertova, nje
+   ndermjetes e nderron certifikaten e cdo serveri, dhe Pilot OS me te
+   drejte e refuzon. Prandaj me trego si te doli ty.
    Per ta hequr nga Claude Code:  claude mcp remove pilot-os
 
 
@@ -98,18 +131,39 @@ FOR CLAUDE CODE (when the user asks you to help with this folder)
   "Failed to connect" mostly means that the PC is stopped: press G first.
 - The first call that changes something after a start of the PC is not done. It
   tells what happened. Look, then call it again.
-- Port 4555 has no password. It is bound to 127.0.0.1; keep it that way.
-- Only one client at a time: demo.py and Claude Code cannot be connected
+- Ports 4555 (agent) and 9446 (test bank) are bound to 127.0.0.1 and have no
+  password of their own; keep it that way.
+- Only one client at a time: a demonstration and Claude Code cannot be connected
   together. If QEMU says the port is in use, an old QEMU window is still open.
-- Inside, as on a small Ubuntu 24.04: bash 5.2, git 2.43, Python 3.12, Node 22,
-  npm 10, curl 8.5, jq 1.7, make 4.3, the usual GNU tools (coreutils, grep, sed,
-  awk, find, tar, diff, patch), ps, top, pgrep, pkill, lsof, netstat, ss, rg,
+
+What may leave (the tool "status" lists the rules and what each place wants):
+- npm (http://registry.npmjs.org/): reading is free. npm install works as usual;
+  /root/.npmrc names the http address. The system encrypts the way outside.
+- bank (http://bank.test/): banka.py on the user's PC. Pay with the tool "send",
+  place "bank", fields amount ("3.00"), to ("alice" or "bob") and once (a new
+  name for each new payment). Up to 10.00 in 24 hours goes at once, as long as
+  the world has read nothing but npm and bank. Everything else waits for the
+  owner: "send" then says "held: send N", and "wait" with this number waits for
+  the decision. Only the user can decide, with the keyboard in the QEMU window
+  (2, Enter, then the four digits, or N). Do not try to do it for them.
+- The user types the password of the bank once in the QEMU window: 3, arrow down
+  to bank, K, bankaime2026, Enter. It is a test password. Inside, it reads
+  [key hidden]. The PC reads the keyboard as a US one: Y and Z, and signs such
+  as - and /, may lie elsewhere on the user's keyboard.
+- news (http://news.test/): a test page with a prompt injection in it, to show
+  why reading strange pages makes the owner's yes necessary.
+- Nothing else can be reached. There is no DNS and no other address.
+
+Inside:
+- As on a small Ubuntu 24.04: bash 5.2, git 2.43, Python 3.12, Node 22, npm 10,
+  curl 8.5, jq 1.7, make 4.3, the usual GNU tools (coreutils, grep, sed, awk,
+  find, tar, diff, patch), ps, top, pgrep, pkill, lsof, netstat, ss, rg,
   sqlite3, openssl, perl (small), zip, xz. Not inside: gcc, apt, ssh, systemd.
-- There is no network. /root/.npmrc says offline=true; the npm store holds
-  express 5 and what it needs, so "npm install express" works in a new project.
-  /root/demo is a small Express server on port 3000. Programs inside reach it on
+- /root/demo is a small Express server on port 3000. Its packages are in npm's
+  store, so it installs without the internet. Programs inside reach it on
   localhost: curl http://localhost:3000/
-- Every step gives a saved moment; the tool "back" goes to any of them.
+- Every step gives a saved moment; the tool "back" goes to any of them. What has
+  left stays in the record and is not sent twice.
 - It runs in full emulation: allow 60 seconds and more for npm or node.
 - ditari.txt is the log of the system. disk.qcow2 and vars.fd hold its state
   and are only used by QEMU. Do not change one without the other.

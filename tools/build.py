@@ -51,10 +51,17 @@
         The image out/full/ of the acceptance test T24: two worlds, and a
         record area of only 2 MB, so that a test can fill it.
 
+    python3 tools/build.py npm [--bad NAME]
+        The image out/npm/ of the acceptance test T20: world 0 has 1 GB, Node
+        and npm, and may read from the registry of npm. The PC needs 2,048 MB.
+
     python3 tools/build.py package [--bad NAME]
-        The image out/package/: the same with a small server and the npm
-        packages it needs. tools/package/make.py calls this and makes a
-        folder of it that a person can take to their own PC.
+        The image out/package/: the files of dev-slice, a small server and the
+        npm packages it needs. World 0 may read from the real registry of npm,
+        and pay at a test bank on the PC of the person. tools/package/make.py
+        calls this and makes a folder of it that a person can take home. For
+        tests there is package-mirror: the same, but bench/mirror.py stands in
+        the place of the registry.
 
     python3 tools/build.py devtest NAME screen=hello port=ticker [--world FILE]
         An image for the kernel's own tests (kernel/devtests): the real boot
@@ -70,6 +77,7 @@
 
     Options for all of them but selftest:
       --bad NAME         switch on the cargo feature NAME (bad_...) in every crate that has it
+      --ship             for an image that people get: refuse if any test feature is on
       --target-dir DIR   where cargo keeps its files (default: CARGO_TARGET_DIR, else target/)
 
 The steps of a build, in this order:
@@ -161,10 +169,10 @@ IMAGES = {
     "world-slice": {"screen": "screen", "history": "history", "door": "doorlist"},
     "agent-slice": {"screen": "screen", "history": "history", "door": "door", "port": "port"},
 }
-for _name in ("node-slice", "dev-slice", "package"):
+for _name in ("node-slice", "dev-slice"):
     IMAGES[_name] = IMAGES["agent-slice"]
 # These have places, so they need a way out.
-for _name in ("test", "full"):
+for _name in ("test", "full", "npm", "package", "package-mirror"):
     IMAGES[_name] = {**IMAGES["agent-slice"], "sender": "sender", "net": "net"}
 
 # The disk of an image with the real world kernel: a file for the image tool
@@ -177,8 +185,10 @@ DISKS = {
     "test": ("images/test.json", *BUSYBOX[1:]),
     "full": ("images/full.json", *BUSYBOX[1:]),
     "node-slice": ("images/node.json", "seed/npm/usr/bin/node", "python3 seed/fetch.py, then python3 seed/fetch_npm.py"),
+    "npm": ("images/npm.json", "seed/npm/usr/bin/node", "python3 seed/fetch.py, then python3 seed/fetch_npm.py"),
     "dev-slice": ("images/dev.json", "seed/dev/bin/bash", "python3 seed/fetch.py, then fetch_npm.py and fetch_dev.py in the same folder"),
     "package": ("images/package.json", "seed/package/root/demo/server.js", "python3 tools/package/make.py, which also calls this"),
+    "package-mirror": ("images/package-mirror.json", "seed/package/root/demo/server.js", "python3 tools/package/make.py --mirror"),
 }
 
 # The four shared crates. "check" compiles them for the bare target by name,
@@ -201,16 +211,34 @@ def bare_flags(group, workspace=ROOT):
 # Running cargo
 # ---------------------------------------------------------------------------
 
-def cargo_metadata():
-    """What cargo knows about the workspace: crates, their features, who uses whom."""
-    done = subprocess.run(["cargo", "metadata", "--format-version", "1"], cwd=ROOT, capture_output=True, text=True)
+def cargo_metadata(workspace=ROOT):
+    """What cargo knows about a workspace: crates, their features, who uses whom."""
+    done = subprocess.run(["cargo", "metadata", "--format-version", "1"], cwd=workspace, capture_output=True, text=True)
     if done.returncode != 0:
         die("cargo metadata failed:\n" + done.stderr)
     return json.loads(done.stdout)
 
 
-# How the feature of a broken build must be named (section 15.8).
-BAD_NAME = re.compile(r"bad_[a-z0-9_]+")
+# How a feature for tests must be named (section 15.8). A broken build, bad_...,
+# removes a protection. The others change only what a test wants to see.
+TEST_FEATURE = re.compile(r"(bad|shake)_[a-z0-9_]+")
+
+
+def must_ship(args):
+    """For --ship: nothing that is made for tests may be in the image.
+
+    A feature can be on without --bad, if a Cargo.toml says so. So this asks
+    cargo what it would switch on in each of our crates.
+    """
+    if args.bad:
+        die(f"--ship refuses the test feature {args.bad}")
+    for workspace in (ROOT, ROOT / "world"):
+        meta = cargo_metadata(workspace)
+        ours = {package["id"]: package["name"] for package in meta["packages"] if package["source"] is None}
+        on = [f"{ours[node['id']]}/{feature}" for node in meta["resolve"]["nodes"] if node["id"] in ours
+              for feature in node["features"] if TEST_FEATURE.match(feature)]
+        if on:
+            die(f"--ship refuses the test features that a Cargo.toml switches on: {', '.join(sorted(on))}")
 
 
 def world_features():
@@ -236,8 +264,8 @@ class Bad:
             self.used_in.add("worldsys")
         if name is None or self.of_world:
             return
-        if not BAD_NAME.fullmatch(name):
-            die(f"--bad takes the name of a cargo feature that starts with bad_, not {name!r}")
+        if not TEST_FEATURE.fullmatch(name):
+            die(f"--bad takes the name of a cargo feature that starts with bad_ or shake_, not {name!r}")
         meta = cargo_metadata()
         members = set(meta["workspace_members"])
         self.crates = {p["id"]: p for p in meta["packages"] if p["id"] in members}
@@ -247,7 +275,7 @@ class Bad:
             node["id"]: [d["pkg"] for d in node["deps"] if any(k["kind"] is None for k in d["dep_kinds"])]
             for node in meta["resolve"]["nodes"]
         }
-        known = sorted({f for p in self.crates.values() for f in p["features"] if f.startswith("bad_")})
+        known = sorted({f for p in self.crates.values() for f in p["features"] if TEST_FEATURE.fullmatch(f)})
         if name not in known:
             die(f"no crate has the feature {name}. Known: {', '.join(known) or 'none'}")
 
@@ -598,16 +626,17 @@ def command_selftest(args):
             die(f"selftest: {what}: expected {expected or 'no problem'}, got {problems or 'no problem'}")
 
     for name in ("", "bad_", "strip", "bad_Strip", "bad_x;y", "bad_x --ship"):
-        if BAD_NAME.fullmatch(name):
+        if TEST_FEATURE.fullmatch(name):
             die(f"selftest: {name!r} was taken as the name of a broken build")
-    if not BAD_NAME.fullmatch("bad_strip"):
-        die("selftest: bad_strip was not taken as the name of a broken build")
+    for name in ("bad_strip", "shake_spaces"):
+        if not TEST_FEATURE.fullmatch(name):
+            die(f"selftest: {name} was not taken as the name of a test feature")
     say(f"selftest passed: {len(cases)} program files, the names of broken builds")
 
 
 def main():
     parser = argparse.ArgumentParser(description="The one official way to build Pilot OS.", epilog="See the top of this file for more.")
-    commands = parser.add_subparsers(dest="command", required=True, metavar="check | first-light | world-slice | agent-slice | node-slice | dev-slice | test | full | package | devtest | selftest")
+    commands = parser.add_subparsers(dest="command", required=True, metavar="check | first-light | world-slice | agent-slice | node-slice | dev-slice | test | full | npm | package | devtest | selftest")
     for name, run, text in (
         ("check", command_check, "compile every crate for its target"),
         ("first-light", command_first_light, "build out/first-light/disk.img and vars.fd"),
@@ -617,7 +646,9 @@ def main():
         ("dev-slice", command_world_slice, "build out/dev-slice/: the same, with bash, git, Python, curl, jq and make, too"),
         ("test", command_test, "build out/test/: two worlds and the places of the acceptance tests"),
         ("full", command_test, "build out/full/: two worlds and a small record area, for the test T24"),
-        ("package", command_world_slice, "build out/package/: the disk of the folder that tools/package/make.py makes"),
+        ("npm", command_test, "build out/npm/: Node, npm and the way to its registry, for the test T20"),
+        ("package", command_test, "build out/package/: the disk of the folder that tools/package/make.py makes"),
+        ("package-mirror", command_test, "build out/package-mirror/: the same with bench/mirror.py as the registry of npm"),
         ("devtest", command_devtest, "build out/devtest-NAME/ with test programs from kernel/testprogs"),
     ):
         one = commands.add_parser(name, help=text)
@@ -625,11 +656,14 @@ def main():
             one.add_argument("name", metavar="NAME", help="the image goes to out/devtest-NAME/")
             one.add_argument("programs", metavar="PLACE=PROGRAM", nargs="+", help="for example screen=hello port=ticker")
             one.add_argument("--world", metavar="FILE", help="world 0 begins with this world kernel and without files")
-        one.add_argument("--bad", metavar="NAME", help="switch on the cargo feature NAME (bad_...) in every crate that has it")
+        one.add_argument("--bad", metavar="NAME", help="switch on the cargo feature NAME (bad_... or shake_...) in every crate that has it")
+        one.add_argument("--ship", action="store_true", help="for an image that people get: refuse if any test feature is on")
         one.add_argument("--target-dir", metavar="DIR", help="where cargo keeps its files")
         one.set_defaults(run=run)
     commands.add_parser("selftest", help="check the checks of this tool").set_defaults(run=command_selftest)
     args = parser.parse_args()
+    if getattr(args, "ship", False):
+        must_ship(args)
     args.run(args)
 
 

@@ -2,36 +2,48 @@
 
 An operating system for AI agents, with its own small kernel. It is not based on Linux.
 
-**Status on 27 December 2026: version 1 is being built. Of its 24 acceptance tests, 14 pass (T01, T06 to T10, T12 to T18, T24). The other ten have not been run yet, among them those about attacks from the inside (T04, T05).** All of this in an emulator, on one machine.
+**Status on 27 December 2026: version 1 is almost built. Of its 24 acceptance tests, 21 pass. Three are open: T04 and T05, in which somebody attacks the system from the inside, are not written yet, and T23, the test of all tests, waits for them.** All of this in an emulator, on one machine.
 
-For each test that passes we also break the system on purpose, one protection at a time, and the test must notice it. So far it noticed each of the 40 broken builds.
+For each test that passes we also break the system on purpose, one protection at a time, and the test must notice it. So far the tests noticed each of the 50 broken builds.
 
 What works today:
 
+**A whole computer for the agent**
+
 - The system starts in the emulator QEMU, a free program that imitates a PC, with its own boot program, its own kernel and the owner's screen with the stop button.
-- An unchanged BusyBox shell (the usual Linux commands) runs on our own kernel, in a computer of its own inside the system. The stop button freezes it, and it goes on where it was.
-- An MCP client on your PC, for example Claude Code, can connect and work in that inner computer as root: run commands, read and write files. No AI model has been tried in it yet, only the official MCP test client.
-- After each step the whole inner computer is saved on the disk, running programs included, and the agent can go back to an earlier step. If it wrecks its own system, the last good moment comes back by itself.
-- If the power goes, the system starts again where it was. In our test a Node program counts, the PC is switched off in the middle, and after the next start the program goes on and ends well, with no number lost and none twice. A web server that ran beside it goes on too, without being started again.
-- Everything the agent does is written into a record that only grows. A changed bit in it, or an older copy of the whole disk, is noticed at the next start.
-- Two inner computers can run side by side, each with an agent of its own. If one of them fills its part of the disk, or cannot be read any more, the other one goes on.
-- If the disk stops answering, both inner computers stop by themselves within 35 seconds. The agent hears of a step only when it is safe on the disk.
-- Unchanged Node 22, npm 10, bash 5.2, git 2.43, Python 3.12, curl 8.5, jq 1.7 and GNU make 4.3 run on our own kernel, and so do the usual commands: `ls`, `grep`, `sed`, `find`, `tar`, `ps`, `top`, `lsof`, `sqlite3`, `perl`, `rg` and about 200 more. Long test scripts for them print the same as on Linux. In the image for trying it out there is no network yet, so npm can only install what is already inside.
-- In another test the PC is switched off while a script makes 60 git commits and a Python program fills a database. After the next start both go on, and every commit and every row is there once.
+- The agent gets a computer of its own inside the system, and it is root there. It may change everything in it, even the running part of our system that answers its programs. If it wrecks that part, the last good moment comes back by itself.
+- Unchanged Linux programs run on our own kernel: the BusyBox shell, Node 22, npm 10, bash 5.2, git 2.43, Python 3.12, curl 8.5, jq 1.7, GNU make 4.3, and about 200 of the usual commands, such as `ls`, `grep`, `sed`, `find`, `tar`, `ps`, `top`, `lsof`, `sqlite3`, `perl` and `rg`. Long test scripts for them print the same as on Linux.
+- `npm install` works through the network. In our test it asks a server that has the saved answers of the npm registry, and each of the 4,848 files is then as on Linux.
+- An MCP client on your PC, for example Claude Code, can connect and work in that inner computer: run commands, read and write files, go back. No AI model has been tried in it yet, only the official MCP test client.
 - A server inside the inner computer can be reached by the other programs there on `localhost`, as an agent does it when it tests a web program. Nobody outside can reach it.
+- Two inner computers can run side by side, each with an agent of its own. If one of them fills its part of the disk, or cannot be read any more, the other one goes on.
 - In the test bench, where our Linux layer runs as a normal program on Linux: a project with React 19, TypeScript and Vite 7. `npm ci` over a network, the type check and the build give the same files as on Linux. The development server runs, and when the agent changes a file the browser gets the new page.
+
+**Going back, and power cuts**
+
+- After each step the whole inner computer is saved on the disk, running programs included. The agent and the owner can go back to an earlier step. A program that counted then goes on from there, without a gap, also through a pipe.
+- If the power goes, the system starts again where it was. In our test a Node program counts, the PC is switched off in the middle, and after the next start the program goes on and ends well, with no number lost and none twice. A web server that ran beside it goes on too, without being started again.
+- In another test the PC is switched off while a script makes 60 git commits and a Python program fills a database. After the next start both go on, and every commit and every row is there once.
 - In a simulation: more than 30,000 power cuts at random moments, and nothing that was confirmed got lost.
-- A second program, `tools/check.py`, reads the disk and says whether all is right. The agent that wrote it knew only the written plan and never saw the code that makes the disk. It finds nothing wrong on the disks of our test runs, power cuts included, and it names each bit that we changed on purpose.
-- The disk and the network card can reach only the memory that the kernel has given them. In our tests a card that was told to use other memory was shut out at its first try, and a PC without this protection is refused at the start.
+- If the disk stops answering, both inner computers stop by themselves within 35 seconds. The agent hears of a step only when it is safe on the disk.
+- In a test in which nobody did anything for a minute, the whole emulated PC used less than one second of processor time.
+
+**What may leave**
+
 - What the agent wants to send is held until the owner says yes, if the owner's rules say so. The screen shows the request with every byte that would leave. Behind the last byte stand four digits, and typing them lets it go. In the emulator a payment to a test bank goes this way: the bank has nothing before the digits, and afterwards exactly this request, once.
 - Nothing is sent twice by accident. The agent pays, goes back to before, and pays again: the bank gets one payment. The same holds if the power fails while the bank has not answered yet. Then the screen says that the payment may have been sent, and the owner decides.
 - The owner types passwords and API keys on this screen, too. They are encrypted at once for one server, and the agent never sees them. If a server sends the key back, the agent reads `[key hidden]` instead. After a test we search the whole memory of the PC, its disk and every network packet: the key is in none of them.
 - If an agent has read from a place that could trick it, for example news, the owner's rules can say that everything it sends afterwards waits for a yes.
 - Everything that leaves is in the record. After a random day of 200 actions and three power cuts, the servers and the record have the same requests, byte for byte. The network program sees only encrypted bytes.
-- A program in the inner computer can read from the servers on the owner's list. It fetched files of the npm registry from a test server that has saved them, and each one was right to the last byte.
 - In a simulation: 1,500 random runs of an agent and 700 random days, and nothing left twice by accident or without its record.
 
-Not there yet: the inner computers have been attacked only in small parts, the long tests with a shell and with npm are not done, and the speed has not been compared with Linux. No AI model works in it yet. And the system has never run on a real PC.
+**The record and the disk**
+
+- Everything the agent does is written into a record that only grows. A changed bit in it, or an older copy of the whole disk, is noticed at the next start.
+- A second program, `tools/check.py`, reads the disk and says whether all is right. The agent that wrote it knew only the written plan and never saw the code that makes the disk. It finds nothing wrong on the disks of our test runs, power cuts included, and it names each bit that we changed on purpose.
+- The disk and the network card can reach only the memory that the kernel has given them. In our tests a card that was told to use other memory was shut out at its first try, and a PC without this protection is refused at the start.
+
+Not there yet: the inner computers have been attacked only in small parts. No AI model works in one yet. The network has met only our own test servers, not the real npm registry. The speed has not been compared with Linux. And the system has never run on a real PC.
 
 ## The idea
 
@@ -75,14 +87,16 @@ python3 tools/build.py world-slice     builds the image with BusyBox inside
 python3 bench/run.py W00               runs commands in it, stops it with F12, takes it back to an earlier moment
 ```
 
-The acceptance tests that are written so far, with two inner computers and test servers (about 12 minutes on a PC with 4 cores; they need `openssl` for the keys of the servers):
+The acceptance tests, with two inner computers and test servers (15 to 25 minutes on a PC with 4 cores; they need `openssl` for the keys of the servers):
 
 ```
 python3 tools/build.py test            builds the image with two worlds
 python3 bench/run.py T01 T07 T08 T09 T10     start and stop, a disk that hangs, damage, power cuts
+python3 bench/run.py T02 T03 T11 T21         root changes the running system, wrecks it, goes back; and a PC that sleeps
 python3 bench/run.py T06 T12 T13 T14 T15 T16 T17     what may leave: scrambled, asked, once, one total, no key, what was read, the list
 python3 tools/build.py full            builds the image with a small record
 python3 bench/run.py T24               a disk that fills up
+python3 bench/run.py T22               the size of our own code, and the licences of all other code
 python3 bench/run.py --broken T12      builds five broken systems; the test must fail on each of them
 ```
 
@@ -106,6 +120,15 @@ python3 tools/build.py node-slice      builds the image
 python3 bench/run.py W03               Node and npm at work, a power cut, and back to the moment before npm install
 ```
 
+`npm install` through the door, against a test server (after the two `fetch` commands above):
+
+```
+python3 bench/mirror.py --record       once: saves the answers of the npm registry
+python3 world/build.py                 builds our Linux layer for the test bench
+python3 tools/build.py npm             builds the image
+python3 bench/run.py T20               npm install and npm test, twice, and every file is compared with Linux
+```
+
 With bash, git, Python, curl, jq, make and the usual commands of GNU and others, too (after the two `fetch` commands above; about 40 MB more of downloads):
 
 ```
@@ -118,14 +141,18 @@ To try it by hand, or to connect an MCP client such as Claude Code (the texts in
 
 ```
 python3 tools/package/make.py          makes out/package/pilot-os-try/, a folder with all that is needed beside QEMU and Python
-python3 tools/package/play.py out/package/pilot-os-try     plays the person: npm install, a server, two power cuts, a wrecked system, and back
 ```
 
-`npm install` over a network, in the test bench:
+It has a small test bank and two demonstrations. In one the agent pays: small amounts go at once, a large one waits for the four digits, and one that a page has talked the agent into is refused. In the other it works: `npm install`, a server, a power cut, a wrecked system, and back. A test plays the person in front of the screen:
 
 ```
-python3 bench/mirror.py --record       once: saves the answers of the npm registry
-python3 world/build.py
+python3 tools/package/make.py --mirror       the same package, with our server in the place of the npm registry
+python3 tools/package/play.py out/package-mirror/pilot-os-try --mirror
+```
+
+In the test bench, without QEMU (after `bench/mirror.py --record` and `world/build.py` above):
+
+```
 python3 world/test.py N20              runs npm install and npm test inside, and compares every file with Linux
 python3 world/tests/project.py --record    once: fetches the 69 packages of a small React project
 python3 world/tests/project.py         installs, checks and builds it inside, and runs its development server
@@ -160,7 +187,7 @@ python3 floor/broken.py                                        the same for the 
 
 ## Claims
 
-This project only claims what a test has shown. Ten acceptance tests have not been run yet, among them those about attacks from the inside. So there are no speed or security claims. The numbers in the build notes are those of an emulator. `docs/next/claims.md` lists what we may say in public, and after which test.
+This project only claims what a test has shown. The two acceptance tests about attacks from the inside are not written yet. So there are no speed or security claims. The numbers in the build notes are those of an emulator. `docs/next/claims.md` lists what we may say in public, and after which test.
 
 Not yet checked by an outside party. Do not trust it with real secrets.
 

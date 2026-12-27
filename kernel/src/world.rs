@@ -21,6 +21,7 @@ use abi::{
     SLICE, TIMEUP, USER_TOP, WBASE, WorldLook, WorldRegs,
 };
 use core::cell::Cell;
+use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
 /// The memory of one world. This is the one place where the kernel finds the
 /// RAM frame of a world page (7.3): `for_reading` and `for_writing`, both over
@@ -265,8 +266,11 @@ impl World {
         mem::copy_kernel_half(frames.top, self.flat);
         for page in 0..count as u64 {
             let at = self.pages.for_reading(page).unwrap_or(0);
-            // Present, readable, writable and runnable (5.3).
-            mem::map(frames, self.flat, WBASE + page * PAGE, at, RING3 | WRITE);
+            // Present, readable, writable and runnable (5.3). The broken build
+            // `bad_world_ro` takes writing away from code of the world kernel (8.1).
+            let code = cfg!(feature = "bad_world_ro") && (256..432).contains(&page);
+            let rights = if code { RING3 } else { RING3 | WRITE };
+            mem::map(frames, self.flat, WBASE + page * PAGE, at, rights);
         }
         let tables = count as u64 / 64 + 512;
         let base = frames.take(tables);
@@ -329,6 +333,16 @@ impl World {
             [to.reason, to.vector, to.error, to.addr] = why;
         }
         self.regs.gpr[RAX] = why[0];
+        // Spaces are a cache, which the kernel may empty at any time (section 7).
+        // With the test feature `shake_spaces` it does so at every tenth return.
+        // The space that is loaded now is no danger: nobody takes a free table
+        // before the world kernel runs, and then its flat view is loaded.
+        if cfg!(feature = "shake_spaces") {
+            static RETURNS: AtomicU32 = AtomicU32::new(1);
+            if RETURNS.fetch_add(1, Relaxed).is_multiple_of(10) {
+                (0..self.spaces.len()).for_each(|space| self.clear(space));
+            }
+        }
     }
 
     /// One entry of MAP. The caller has asked `checks::may_map`. False = the
@@ -405,7 +419,9 @@ impl World {
             pages.note(*slot);
             *slot &= !DIRTY;
         });
-        for top in self.spaces.into_iter().filter(|top| *top != 0) {
+        // The broken build `bad_dirty` does not look at the spaces (T11).
+        let known = |top: &u64| *top != 0 && !cfg!(feature = "bad_dirty");
+        for top in self.spaces.into_iter().filter(known) {
             mem::each_page(top, 39, 0, USER_TOP, &mut |slot, _| {
                 pages.note(*slot);
                 *slot &= !DIRTY;
@@ -425,7 +441,10 @@ impl World {
         }
         self.collect();
         self.pages.forget_marks();
-        self.regs = regs;
+        // The broken build `bad_regs` lets a world that goes back keep its registers (T11).
+        if self.state == LOOK_EMPTY || !cfg!(feature = "bad_regs") {
+            self.regs = regs;
+        }
         (self.inside, self.waiting) = (None, false);
         (self.events, self.asked, self.ran) = (PUTBACK, false, false);
         self.state = LOOK_PAUSED;

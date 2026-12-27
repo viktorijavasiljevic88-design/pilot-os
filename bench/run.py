@@ -45,8 +45,8 @@ sys.path[:0] = [str(BENCH), str(BENCH / "tests")]
 
 from harness import OUT, ROOT                                                           # noqa: E402
 from harness.machine import die_with_parent                                           # noqa: E402
-from harness.testing import (CAUGHT, ERROR, NOT_TESTED, Job, Result, as_expected,      # noqa: E402
-                             report, run_test, show_path)
+from harness.testing import (CAUGHT, ERROR, NOT_CAUGHT, NOT_TESTED, Job, Result,       # noqa: E402
+                             as_expected, report, run_test, show_path)
 
 
 def say(text=""):
@@ -91,13 +91,20 @@ def jobs_of(module, broken, options):
         arguments["seed"] = secrets.randbelow(1_000_000) if options.get("seed") is None else options["seed"]
     if not broken:
         image = options.get("image") or OUT / module.BUILD
-        return [Job(title=f"{module.NAME} {module.TITLE}", module=module.__name__, function="run", name=module.NAME,
+        runs = [Job(title=f"{module.NAME} {module.TITLE}", module=module.__name__, function="run", name=module.NAME,
                     image=image, expect={"kind": "pass"}, arguments=arguments)]
+        # The same test on a build with a test feature, which removes no protection: it must pass, too (15.8).
+        for feature, more in getattr(module, "FEATURES", {}).items() if not options.get("image") else ():
+            runs.append(Job(title=f"{module.NAME} with the test feature {feature}", module=module.__name__, function="run",
+                            name=module.NAME, broken=feature, image=OUT / f"{module.BUILD}-{feature}", expect={"kind": "pass"},
+                            arguments={**arguments, **more}))
+        return runs
     runs = []
     for bad, check in getattr(module, "BROKEN", {}).items():
         runs.append(Job(title=f"{module.NAME} with the broken build {bad}", module=module.__name__, function="run",
                         name=module.NAME, broken=bad, image=OUT / f"{module.BUILD}-{bad}", arguments=arguments,
-                        expect={"kind": "verdict", "named": check, "verdict": CAUGHT},
+                        # Without a check it is a build that lacks nothing, and the test must not catch it (T23).
+                        expect={"kind": "verdict", "named": check, "verdict": CAUGHT if check else NOT_CAUGHT},
                         prepare=lambda build=module.BUILD, bad=bad: build_broken(build, bad, options.get("target_dir"))))
     return runs
 
@@ -107,8 +114,10 @@ def list_tests(modules):
         print(f"{name}  {module.TITLE}")
         for number, text in getattr(module, "CHECKS", {}).items():
             print(f"    check {number}  {text}")
+        for feature in getattr(module, "FEATURES", {}):
+            print(f"    once more with the test feature {feature}")
         for bad, check in getattr(module, "BROKEN", {}).items():
-            print(f"    broken build {bad}: must fail at check {check}")
+            print(f"    broken build {bad}: " + (f"must fail at check {check}" if check else "must not be caught"))
         faults = dict(getattr(module, "FAULTS", {}), **{wrong: rest for wrong, (_, *rest) in getattr(module, "WRONG_LINES", {}).items()})
         for fault, (check, _) in faults.items():
             print(f"    with --broken: a stand-in with the fault {fault} must make T00 fail at check {check}")

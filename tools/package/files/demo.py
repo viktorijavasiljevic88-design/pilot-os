@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Demonstrimi i Pilot OS. Lidhet me porten e agjentit (127.0.0.1:4555) dhe punon brenda si nje agjent.
+"""Demonstrimi 1 i Pilot OS. Lidhet me porten e agjentit (127.0.0.1:4555) dhe punon brenda si nje agjent.
 
 It speaks MCP, one JSON message per line, as any agent does. It needs only
 Python 3.8 or newer. The PC must be on: nis-windows.bat or nis-linux-mac.sh.
@@ -45,7 +45,7 @@ class Pilot:
         self.link.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
         # An empty line first: it ends what an earlier client may have left.
         self.send(b"\n")
-        self.ask("initialize", {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "demo", "version": "3"}})
+        self.ask("initialize", {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "demo", "version": "4"}})
         self.send(json.dumps({"jsonrpc": "2.0", "method": "notifications/initialized"}).encode() + b"\n")
         # The first call after a start tells the agent what has happened, and does nothing else.
         self.news, _ = self.tool("run", cmd="true", seconds=5)
@@ -127,8 +127,22 @@ def visitors(pilot, first, count):
     return moment
 
 
+def internet(pilot):
+    """A package from the real registry. If this PC has no internet, that is no failure of the demonstration."""
+    say()
+    say("[6] AI INSTALON NJE PAKETE NGA INTERNETI I VERTETE (vetem lexim)")
+    began = time.monotonic()
+    text, error = pilot.tool("run", cmd="mkdir -p /root/net && cd /root/net && npm init -y >/dev/null && npm install cowsay && npx cowsay Pershendetje nga Pilot OS", seconds=170)
+    if not error and text.startswith("exit 0"):
+        show("\n".join(text.splitlines()[1:-1]))
+        say(f"    ({since(began)})")
+    else:
+        say("    Kjo nuk shkoi. Nese ky kompjuter ka internet, dergoma kete tekst:")
+        show(text[-900:])
+
+
 def demo():
-    say("PILOT OS: DEMONSTRIM (rreth 2 minuta)")
+    say("PILOT OS, DEMONSTRIMI 1: PUNA E AI-se (rreth 3 minuta)")
     say("Cdo hap shihet edhe ne dritaren e Pilot OS.")
     say()
     pilot = Pilot(f"Pilot OS nuk eshte i ndezur. Nise: {START}")
@@ -191,8 +205,9 @@ def demo():
     say(f"    U kthye per {took:.2f} sekonda. Serveri punon prape:")
     visitors(pilot, 5, 1)
 
+    internet(pilot)
     say()
-    say("U KRY. Serveri eshte ende aty. Mund ta provosh vete me Claude Code: shiko LEXOME.txt")
+    say("U KRY. Serveri eshte ende aty. Tash shiko demonstrimin 2, me parate: demo-pagesa")
 
 
 def main():

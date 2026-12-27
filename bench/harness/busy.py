@@ -16,15 +16,21 @@ from .testing import Failed
 
 
 class Counter:
-    """A loop of the shell that counts up in a file of its world, as a job."""
+    """A loop of the shell that counts up in a file of its world, as a job.
 
-    def __init__(self, agent):
+    `loop` is another command that does so: MARK stands for the text before
+    the number, and for the name of the file in /tmp.
+    """
+
+    LOOP = 'i=0; while :; do i=$((i+1)); echo "MARK $i." > /tmp/MARK; done'
+
+    def __init__(self, agent, loop=LOOP):
         self.pc, self.world = agent.pc, agent.world
         # Nothing else in the memory of a PC looks like this. The command
         # itself holds no digit behind it.
-        mark = f"count-{secrets.token_hex(6)}"
-        self._pattern = re.compile(rb"%s (\d+)\." % mark.encode())
-        self.job = agent.job(f'i=0; while :; do i=$((i+1)); echo "{mark} $i." > /tmp/{mark}; done')
+        self.mark = f"count-{secrets.token_hex(6)}"
+        self._pattern = re.compile(rb"%s (\d+)\." % self.mark.encode())
+        self.job = agent.job(loop.replace("MARK", self.mark))
 
     def look(self):
         """How far it has counted: the greatest number behind its mark in the memory of the world."""

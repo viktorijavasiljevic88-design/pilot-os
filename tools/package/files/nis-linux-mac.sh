@@ -12,6 +12,6 @@ exec qemu-system-x86_64 -name "Pilot OS" \
   -device intel-iommu,intremap=off \
   -drive id=d0,if=none,format=qcow2,file=disk.qcow2,cache=writeback \
   -device virtio-blk-pci,drive=d0,disable-legacy=on,iommu_platform=on,bootindex=0 \
-  -netdev user,id=n0,restrict=on \
+  -netdev user,id=n0 \
   -device virtio-net-pci,netdev=n0,disable-legacy=on,iommu_platform=on,romfile= \
   -vga std -serial file:ditari.txt -serial null -serial tcp:127.0.0.1:4555,server=on,wait=off -no-reboot "$@"

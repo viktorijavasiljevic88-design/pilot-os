@@ -1,0 +1,13 @@
+{ "disk_mb": 8192, "record_mb": 1024,
+  "worlds": [ {"name": "world 0", "mb": 1024, "files": "seed/package"} ],
+  "places": [
+    {"place": 1, "name": "npm", "host": "registry.npmjs.org", "addr": "10.0.2.2:9445", "pin": "mirror",
+     "read": "free", "send": "closed"},
+    {"place": 2, "name": "bank", "host": "bank.test", "addr": "10.0.2.2:9446", "pin": "package",
+     "read": "free", "send": "free", "only_after": ["npm", "bank"], "day_limit": "10.00",
+     "key_header": "authorization", "key_prefix": "Bearer ", "path": "/pay",
+     "fields": [ {"name": "amount", "kind": "amount", "most": 100000},
+                 {"name": "to", "kind": "choice", "choices": ["alice", "bob"]},
+                 {"name": "once", "kind": "once"} ]},
+    {"place": 3, "name": "news", "host": "news.test", "addr": "10.0.2.2:9446", "pin": "package",
+     "read": "free", "send": "closed"} ] }

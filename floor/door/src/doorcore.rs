@@ -567,8 +567,12 @@ impl Door {
         let now = self.clock();
         let world = &self.worlds[w];
         if let Some(step) = world.waits_for_done().filter(|step| now >= step.until) {
+            // The world answered when it made this moment. What the timer has
+            // saved since then may hold a world that hangs.
+            let last = world.known.last_done().and_then(|line| line.moment);
+            let moment = last.unwrap_or(0) as u64;
             let (limit, number) = (step.seconds as u64, step.number as u64);
-            let facts = [GRACE / SECOND, limit, number, world.known.good as u64];
+            let facts = [GRACE / SECOND, limit, number, moment];
             self.no_result(w, rec::EXIT_NO_ANSWER, say::NO_ANSWER, &facts, b"");
         }
         let world = &mut self.worlds[w];
