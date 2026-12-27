@@ -48,6 +48,7 @@ WORK = [
      "for i in {1..40}; do echo $i > f$i; git add f$i; git -c user.name=a -c user.email=a@b commit -qm $i; done"),
     ("files", "write, read and delete 3,000 small files", "rm -rf /root/many; mkdir /root/many; cd /root/many",
      "for i in {1..3000}; do echo $i > $i; done; cat * | wc -c; cd /; rm -r /root/many"),
+    ("calls", "200,000 calls of the system (dd, one byte each)", ":", "dd if=/dev/zero of=/dev/null bs=1 count=100000"),
     ("pipe", "2 million lines through two pipes", ":", "seq 1 2000000 | grep 7 | wc -l"),
     ("counting", "only counting, in Python", ":", "python3 -c 'x = 0\nfor i in range(6000000): x += i * i'"),
 ]

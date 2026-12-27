@@ -44,6 +44,8 @@ pub struct Chips {
     ns_per_count: u64,
     /// Steps of the local timer in 10 ms.
     timer_per_10ms: u64,
+    /// When the timer rings, at the latest. 0 = it has rung.
+    pub rings: u64,
     /// Add this to the time since start to get the time since 1970.
     pub add_for_1970: u64,
 }
@@ -55,6 +57,7 @@ impl Chips {
             counter_start: 0,
             ns_per_count: 0,
             timer_per_10ms: 0,
+            rings: 0,
             add_for_1970: 0,
         }
     }
@@ -93,15 +96,21 @@ impl Chips {
         0xFEE0_0000 | self.processor() << 12
     }
 
-    /// Sets the one-shot timer to ring at the time `at`, or switches it off
-    /// when `at` is "no limit". An idle PC then gets no interrupt at all.
-    pub fn timer(&self, now: u64, at: u64) {
+    /// Makes sure that the one-shot timer rings at the time `at` or before it.
+    /// "No limit" switches it off if it has rung: an idle PC then gets no
+    /// interrupt at all. A write to the timer stops a virtual PC for a moment,
+    /// so a timer that rings early enough stays as it is (7.2, rule 5).
+    pub fn timer(&mut self, now: u64, at: u64) {
         // The broken build `bad_tick` lets it ring every 100 microseconds.
         let at = if cfg!(feature = "bad_tick") {
             at.min(now + 100_000)
         } else {
             at
         };
+        if now < self.rings && self.rings <= at {
+            return;
+        }
+        self.rings = at;
         let steps = match at {
             NO_LIMIT => 0,
             // At least one step, so that a time in the past rings at once.

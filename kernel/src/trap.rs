@@ -211,8 +211,8 @@ fn exception(k: &mut Kernel, frame: &Frame, me: Option<Who>, inside: Option<usiz
 
 fn interrupt(k: &mut Kernel, vector: u64, now: u64) {
     match vector {
-        // The way back asks who runs now; nothing else to do.
-        TIMER => {}
+        // The way back asks who runs now, and sets the timer again.
+        TIMER => k.chips.rings = 0,
         KEYBOARD => {
             // If port 0x64 bit 0 is set, read port 0x60. F12 closes the gate
             // right here, inside the interrupt, so no program can delay it.
