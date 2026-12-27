@@ -30,7 +30,7 @@ python3 seed/fetch.py                  # BusyBox: seed/busybox
 python3 seed/fetch_npm.py              # Node, npm, their libraries: seed/npm (141 MB, not in git)
 python3 bench/mirror.py --record       # once: the answers of the npm registry, out/mirror (not in git)
 python3 world/build.py
-python3 world/test.py N20              # checks a to f and h, about 26 s
+python3 world/test.py N20              # checks a to f, h and i, about 30 s
 python3 world/test.py N20 g            # the shaken install, about 2 minutes
 python3 world/test.py --broken N20     # bad_wx and bad_umask, about 1 minute
 ```
@@ -200,7 +200,7 @@ Tried once with the programs of this machine, in a scratch seed.
 
 - Node on our own kernel (done since: W03). A world with several places of the real door.
 - `sendmsg`: a Node program cannot hand an open connection to its child.
-- `fs.watch`: inotify is refused whole (8.4).
+- `fs.watch`: inotify is refused whole (8.4). (Built since: [tools.md](tools.md).)
 - The put-back tests of N20 use one moment per run.
 - `cp -p` of BusyBox says that it cannot keep the owner: `chown` is refused. (Built since.)
 - `docs/build-notes/world-requests.md` was not changed. Two requests in it are

@@ -61,6 +61,7 @@ use alloc::vec::Vec;
 
 pub mod locks;
 pub mod names;
+pub mod watch;
 
 pub use names::*;
 
@@ -283,6 +284,8 @@ pub enum Source {
     CpuTimes,
     /// `/proc/sys/vm/overcommit_memory`: memory is promised freely (8.5).
     Overcommit,
+    /// A limit that never changes, in `/proc/sys`.
+    Limit(usize),
     /// `/proc/pilot/refused`: the calls and control codes that were refused.
     Refused,
     /// `/proc/pilot/missing`: paths under /proc, /sys and /dev that were asked for and are not there.
@@ -340,6 +343,8 @@ pub struct Files {
     born: u64,
     /// The locks that programs hold on files.
     locks: locks::Locks,
+    /// Who wants to be told what happens to which node (inotify).
+    watches: watch::Watches,
 }
 
 struct Seat {
@@ -426,6 +431,7 @@ impl Files {
             missing_more: false,
             born: 0,
             locks: locks::Locks::default(),
+            watches: watch::Watches::default(),
         }
     }
 
@@ -988,7 +994,8 @@ pub fn find(w: &World, from: Ino, path: &[u8], follow: bool) -> Result<Ino, Errn
 }
 
 /// Notes a path that a program asked for and that is not there, if it lies
-/// under /proc, /sys or /dev (contract, 8.4: `/proc/pilot/missing`).
+/// under /proc, /sys or /dev (contract, 8.4: `/proc/pilot/missing`). The names
+/// in /dev/shm are the programs' own.
 fn missed(w: &mut World, from: Ino, path: &[u8]) {
     let mut full = if path.first() == Some(&b'/') {
         Vec::new()
@@ -1002,7 +1009,7 @@ fn missed(w: &mut World, from: Ino, path: &[u8]) {
         full.strip_prefix(top)
             .is_some_and(|rest| rest.first() == Some(&b'/'))
     };
-    if !(under(b"/proc") || under(b"/sys") || under(b"/dev")) {
+    if !(under(b"/proc") || under(b"/sys") || under(b"/dev")) || under(b"/dev/shm") {
         return;
     }
     full.truncate(512);
@@ -1031,6 +1038,7 @@ fn forget_if_unused(w: &mut World, ino: Ino) {
     if node.links > 0 || node.opened > 0 || ino == ROOT || ino == ANON {
         return;
     }
+    watch::gone(w, ino);
     if let Some(Node {
         kind: Kind::File { pages, .. },
         ..
@@ -1173,13 +1181,11 @@ pub fn make_folders(w: &mut World, path: &[u8]) -> Result<Ino, Errno> {
 
 /// The same for a path that counts from the folder `at`.
 pub fn make_folders_from(w: &mut World, at: Ino, path: &[u8]) -> Result<Ino, Errno> {
-    let now = stamp(w);
     let mut at = at;
     for name in path.split(|&c| c == b'/').filter(|n| !n.is_empty()) {
         at = match w.files.walk(at, name, true) {
             Err(ENOENT) if !w.files.node(at)?.fixed => {
-                w.files
-                    .make(at, name, Kind::Folder(Dir::new()), 0o755, now)?
+                make_told(w, at, name, Kind::Folder(Dir::new()), 0o755)?
             }
             found => found?,
         };
@@ -1318,6 +1324,8 @@ pub fn load_seed(w: &mut World) -> Result<(), &'static str> {
     let pilot = folder(w, proc, b"pilot");
     let sys = folder(w, proc, b"sys");
     let vm = folder(w, sys, b"vm");
+    let fs = folder(w, sys, b"fs");
+    let inotify = folder(w, fs, b"inotify");
     for (dir, name, source, mode) in [
         (proc, "meminfo", Source::MemInfo, 0o444),
         (proc, "version", Source::Version, 0o444),
@@ -1331,6 +1339,24 @@ pub fn load_seed(w: &mut World) -> Result<(), &'static str> {
         (pilot, "refused", Source::Refused, 0o444),
         (pilot, "missing", Source::Missing, 0o444),
         (vm, "overcommit_memory", Source::Overcommit, 0o644),
+        (
+            inotify,
+            "max_queued_events",
+            Source::Limit(watch::EVENTS_MOST),
+            0o444,
+        ),
+        (
+            inotify,
+            "max_user_instances",
+            Source::Limit(watch::WATCHERS_MOST),
+            0o444,
+        ),
+        (
+            inotify,
+            "max_user_watches",
+            Source::Limit(watch::WATCHES_MOST),
+            0o444,
+        ),
     ] {
         if dir != ROOT {
             let _ = w
@@ -1437,6 +1463,31 @@ pub fn proc_gone(w: &mut World, pid: Pid) {
     let _ = unname(w, proc, &number(pid as u64), now);
 }
 
+/// Makes a new node for a program, and tells who watches the folder.
+fn make_told(w: &mut World, dir: Ino, name: &[u8], kind: Kind, mode: u16) -> Result<Ino, Errno> {
+    let now = stamp(w);
+    let ino = w.files.make(dir, name, kind, mode, now)?;
+    let bit = watch::kind_bit(w, ino);
+    watch::told_name(w, dir, name, bit, watch::IN_CREATE, 0);
+    Ok(ino)
+}
+
+/// Takes a name away for a program, as unlink and rmdir do, and tells who watches.
+fn unname_told(w: &mut World, dir: Ino, name: &[u8]) -> Result<(), Errno> {
+    let ino = w.files.folder(dir)?.get(name).ok_or(ENOENT)?;
+    let bit = watch::kind_bit(w, ino);
+    // One more user until all is told: Linux tells the new number of names first.
+    w.files.node_mut(ino)?.opened += 1;
+    let now = stamp(w);
+    unname(w, dir, name, now)?;
+    if bit == 0 {
+        watch::told_alone(w, ino, watch::IN_ATTRIB);
+    }
+    let_go(w, ino);
+    watch::told_name(w, dir, name, bit, watch::IN_DELETE, 0);
+    Ok(())
+}
+
 /// Takes the name `name` out of the folder `dir`, whatever it is. The node
 /// lives on while it has other names or users.
 fn unname(w: &mut World, dir: Ino, name: &[u8], now: u64) -> Result<Ino, Errno> {
@@ -1458,8 +1509,7 @@ pub fn unlink_name(w: &mut World, dir: Ino, name: &[u8]) -> Result<(), Errno> {
     if matches!(w.files.node(ino)?.kind, Kind::Folder(_) | Kind::FdDir(_)) {
         return Err(EISDIR);
     }
-    let now = stamp(w);
-    unname(w, dir, name, now).map(|_| ())
+    unname_told(w, dir, name)
 }
 
 /// The door has sent its list of places (`w.core.places`): `/etc/hosts` is
@@ -1583,6 +1633,7 @@ fn text_of(w: &mut World, source: Source) -> Vec<u8> {
             .into_bytes()
         }
         Source::Overcommit => b"1\n".to_vec(),
+        Source::Limit(most) => format!("{most}\n").into_bytes(),
         Source::Refused => crate::calls::refused_text(w).into_bytes(),
         Source::Missing => {
             let mut text = Vec::new();
@@ -1799,6 +1850,10 @@ pub trait Open {
     fn socket(&mut self) -> Option<&mut dyn crate::http::Socket> {
         None
     }
+    /// The number of the watcher, if this is one (watch.rs).
+    fn watcher(&self) -> Option<u32> {
+        None
+    }
 }
 
 impl Files {
@@ -1851,6 +1906,7 @@ pub fn release(w: &mut World, id: OpenId) {
     }
     // The last holder. The seat stays taken until the object has closed.
     locks::closed(w, id);
+    watch::closed(w, id);
     if let Some(mut open) = w.files.opens[id as usize].open.take() {
         open.close(w);
     }
@@ -2579,7 +2635,27 @@ pub fn open_node(w: &mut World, ino: Ino, flags: u32) -> Result<OpenId, Errno> {
         truncate_node(w, ino, 0)?;
     }
     let kept = flags & !(O_CREAT | O_EXCL | O_TRUNC | O_NOCTTY | O_CLOEXEC) | O_LARGEFILE;
-    Ok(install(w, open, kept))
+    let id = install(w, open, kept);
+    watch::used(w, id, watch::IN_OPEN);
+    if truncate {
+        watch::told(w, ino, watch::IN_MODIFY);
+    }
+    Ok(id)
+}
+
+/// A file with several names remembers the one by which it was opened last:
+/// `/proc/PID/fd` shows that one, and who watches a folder is told it.
+fn remember(w: &mut World, spot: &Spot, ino: Ino) {
+    let (dir, name) = (spot.dir, &spot.name[..]);
+    let other = |node: &Node| (node.parent, &node.name[..]) != (dir, name);
+    if w.files.node(ino).is_ok_and(other)
+        && w.files
+            .folder(dir)
+            .is_ok_and(|names| names.get(name) == Some(ino))
+        && let Ok(node) = w.files.node_mut(ino)
+    {
+        (node.parent, node.name) = (dir, Rc::from(name));
+    }
 }
 
 /// What openat does: follows `path` from the folder `from`, makes the file
@@ -2616,6 +2692,7 @@ pub fn open_path(
                 Found::Node(ino) => ino,
                 Found::FdLink(..) => return Err(ELOOP),
             };
+            remember(w, &spot, ino);
             open_node(w, ino, flags)
         }
         None if !create => {
@@ -2627,13 +2704,12 @@ pub fn open_path(
             if w.files.node(spot.dir)?.fixed {
                 return Err(ENOENT); // nothing can be made in /proc
             }
-            let now = stamp(w);
             let kind = Kind::File {
                 pages: PageList::new(),
                 size: 0,
             };
             let rights = (mode & 0o7777 & !fs.umask) as u16;
-            let ino = w.files.make(spot.dir, &spot.name, kind, rights, now)?;
+            let ino = make_told(w, spot.dir, &spot.name, kind, rights)?;
             open_node(w, ino, flags & !O_TRUNC)
         }
     }
@@ -2945,6 +3021,9 @@ fn read_into(w: &mut World, t: Tid, fd: i32, to: u64, count: u64, at: Option<u64
             Io::Fail(e) => return Err(e),
         }
     }
+    if done > 0 {
+        watch::used(w, id, watch::IN_ACCESS);
+    }
     Ok(done as i64)
 }
 
@@ -3061,6 +3140,9 @@ pub(crate) fn write_pieces(
             Err(e) => return Err(e),
         }
     }
+    if done > 0 {
+        watch::used(w, id, watch::IN_MODIFY);
+    }
     Ok(done as i64)
 }
 
@@ -3175,6 +3257,9 @@ pub fn sys_sendfile(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
     }
     if done == 0 {
         result?; // nothing has changed: the call can wait and run again (8.2)
+    } else {
+        watch::used(w, from, watch::IN_ACCESS);
+        watch::used(w, to, watch::IN_MODIFY);
     }
     if place_at != 0 {
         mem::write(w, space, place_at, &((start + done) as i64))?;
@@ -3627,6 +3712,7 @@ pub fn sys_ftruncate(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
         return Err(EINVAL);
     }
     truncate_node(w, ino, to)?;
+    watch::told(w, ino, watch::IN_MODIFY);
     Ok(0)
 }
 
@@ -3637,10 +3723,12 @@ pub fn sys_truncate(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
     let cwd = fs_of(w, t)?.cwd;
     let ino = look_node(w, cwd, &path, Follow::Yes)?;
     match w.files.node(ino)?.kind {
-        Kind::File { .. } => truncate_node(w, ino, to).map(|()| 0),
-        Kind::Folder(_) | Kind::FdDir(_) => Err(EISDIR),
-        _ => Err(EINVAL),
+        Kind::File { .. } => truncate_node(w, ino, to)?,
+        Kind::Folder(_) | Kind::FdDir(_) => return Err(EISDIR),
+        _ => return Err(EINVAL),
     }
+    watch::told(w, ino, watch::IN_MODIFY);
+    Ok(0)
 }
 
 pub fn sys_dup(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
@@ -3771,6 +3859,9 @@ pub fn sys_getdents64(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
     view(w).need_folder(ino)?;
     let start = with_open(w, id, |open, w| open.seek(w, 0, SEEK_CUR))??;
     let node = w.files.node(ino)?;
+    if node.links == 0 {
+        return Err(ENOENT); // the folder was removed: not even `.` and `..` are left
+    }
     let mut out: Vec<u8> = Vec::new();
     let mut pos = start;
     let mut full = false;
@@ -3789,39 +3880,36 @@ pub fn sys_getdents64(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
         out[at + 19..at + 19 + name.len()].copy_from_slice(name);
         true
     };
-    // A folder that was removed has no names left, not even `.` and `..`.
-    if node.links > 0 {
-        for (place, name, to) in [(0, &b"."[..], ino), (1, &b".."[..], node.parent)] {
-            if pos == place && !full {
-                full = !emit(place + 1, name, to as u64, DT_DIR);
-                pos += !full as u64;
+    for (place, name, to) in [(0, &b"."[..], ino), (1, &b".."[..], node.parent)] {
+        if pos == place && !full {
+            full = !emit(place + 1, name, to as u64, DT_DIR);
+            pos += !full as u64;
+        }
+    }
+    match &node.kind {
+        Kind::Folder(names) if !full && pos >= 2 => {
+            for (place, name, to, kind) in names.from(pos - 2) {
+                if !emit(place + 3, name, to as u64, kind) {
+                    full = true;
+                    break;
+                }
+                pos = place + 3;
             }
         }
-        match &node.kind {
-            Kind::Folder(names) if !full && pos >= 2 => {
-                for (place, name, to, kind) in names.from(pos - 2) {
-                    if !emit(place + 3, name, to as u64, kind) {
-                        full = true;
-                        break;
-                    }
-                    pos = place + 3;
+        Kind::FdDir(pid) if !full && pos >= 2 => {
+            // One link for each file number of the process, worked out now.
+            let numbers = w.procs.get(*pid).map(|p| p.fds.list()).unwrap_or_default();
+            let first = pos - 2;
+            for (fd, _) in numbers.into_iter().filter(|(fd, _)| *fd as u64 >= first) {
+                let shown = (*pid as u64) << 16 | fd as u64;
+                if !emit(fd as u64 + 3, &number(fd as u64), shown, DT_LNK) {
+                    full = true;
+                    break;
                 }
+                pos = fd as u64 + 3;
             }
-            Kind::FdDir(pid) if !full && pos >= 2 => {
-                // One link for each file number of the process, worked out now.
-                let numbers = w.procs.get(*pid).map(|p| p.fds.list()).unwrap_or_default();
-                let first = pos - 2;
-                for (fd, _) in numbers.into_iter().filter(|(fd, _)| *fd as u64 >= first) {
-                    let shown = (*pid as u64) << 16 | fd as u64;
-                    if !emit(fd as u64 + 3, &number(fd as u64), shown, DT_LNK) {
-                        full = true;
-                        break;
-                    }
-                    pos = fd as u64 + 3;
-                }
-            }
-            _ => {}
         }
+        _ => {}
     }
     if out.is_empty() && full {
         return Err(EINVAL); // the room is too small for one name
@@ -3829,5 +3917,6 @@ pub fn sys_getdents64(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
     let space = w.space_of(t)?;
     mem::put(w, space, to, &out)?;
     with_open(w, id, |open, w| open.seek(w, pos as i64, SEEK_SET))??;
+    watch::used(w, id, watch::IN_ACCESS);
     Ok(out.len() as i64)
 }

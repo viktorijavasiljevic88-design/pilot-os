@@ -1,4 +1,4 @@
-# Build notes: bash, git and Python
+# Build notes: bash, git, Python, and a project with React
 
 The programs that a coding agent uses every day, unchanged, in a world.
 Written on 27 December 2026 against `docs/first-version.md`.
@@ -18,10 +18,15 @@ Written on 27 December 2026 against `docs/first-version.md`.
    shell of BusyBox (8.8 of the contract).
 4. The files come from Ubuntu 24.04, unchanged: `python3 seed/fetch_dev.py`
    makes `seed/dev`, 187 MB, with Node and npm in it, too.
-5. Of the 153 Linux calls that [../next/linux-programs.md](../next/linux-programs.md)
-   asks for before the first public release, 149 are built. The four that are
-   missing belong together: they watch files (`inotify`).
-6. There is no network yet. `git clone` works from a folder, not from a
+5. **A real project works**, in the test bench: React 19, TypeScript 5 and
+   Vite 7. `npm ci`, the type check and the build give the same output and the
+   same files as on Linux, byte for byte. The development server runs, and when
+   the agent changes a file the browser is told and gets the new page. All of
+   this goes on after the world was put back: `python3 world/tests/project.py`.
+6. All 153 Linux calls that [../next/linux-programs.md](../next/linux-programs.md)
+   asks for before the first public release are built, and 21 more. Named pipes
+   are still refused.
+7. There is no network yet. `git clone` works from a folder, not from a
    server, and `pip install` only from files that are in the world.
 
 ## 1. Commands
@@ -33,6 +38,8 @@ python3 seed/fetch_dev.py                        # bash, git, Python and what th
 python3 world/build.py
 python3 world/tests/process.py                   # C programs of our own: calls one by one, about 40 s
 python3 world/tests/process.py --dev --all       # bash, git, Python: plain, 5 put-backs, shaken; about 9 minutes
+python3 world/tests/project.py --record          # once: the 69 packages of the React project, 16 MB
+python3 world/tests/project.py                   # that project on Linux and in a world, about 45 s
 python3 tools/build.py dev-slice                 # the image out/dev-slice/, world 0 with 1 GB
 python3 bench/run.py W04                         # on our own kernel, 67 s
 ```
@@ -48,15 +55,17 @@ By hand: `out/world/worldhost --mb 1024 --run 'python3 --version' seed/dev`.
 | `images/dev.json` | the disk of `dev-slice` |
 | `bench/tests/w04_git_python.py` | W04 |
 | `world/tests/dev/*.sh`, `*.txt` | the three scripts, and what Linux prints. `process.py --dev --write` writes the texts anew; without it a difference is a failure |
-| `world/tests/process/{names,locks,groups,rings,waits,shared}.c` | the new calls one by one, against Linux |
+| `world/tests/process/{names,locks,groups,rings,waits,shared,watch}.c` | the new calls one by one, against Linux |
+| `world/tests/project.py`, `world/tests/project/` | the React project: its files, its list of packages with their sums, and a program that plays the browser |
 | `world/worldsys/src/files/names.rs` | names in the tree: links, owners, rights, `unlinkat`, `renameat2` |
 | `world/worldsys/src/files/locks.rs` | `flock`, and the locks of `fcntl`, of both kinds |
+| `world/worldsys/src/files/watch.rs` | `inotify` |
 | `world/worldsys/src/proc/groups.rs` | process groups, sessions, users, `waitid` |
 | `world/worldsys/src/proc/timers.rs` | clocks that ring: `alarm`, `setitimer`, `timer_create` |
 
 ## 3. What was built or changed
 
-**69 calls beside the lists of 8.4.** The contract names them by the program
+**73 calls beside the lists of 8.4.** The contract names them by the program
 that asked for them. Each does its work in full. What it does not do is refused
 and counted in `/proc/pilot/refused`: a named pipe, a user other than 0, two
 names changed for each other, clocks of processor time.
@@ -81,6 +90,16 @@ grows now, whatever a program asks for when it opens it.
 
 **The tool `write` makes the folders** on the way to a file, as agents expect.
 
+**Watching files (`watch.rs`).** Whatever changes a file tells those who watch
+it or its folder, in the order of Linux 6.18: `watch.c` compares 144
+events one by one. What the agent's tool `write` does is told, too. So a server
+under `node --watch` starts anew when the agent changes its file (check i of
+`python3 world/test.py N20`), and Vite sends the new page to the browser.
+
+**Three small libraries of the C library** (librt, libutil, libresolv) are in
+`seed/npm` now. Node does not name them, but the native part of rollup does,
+and with it every project with Vite.
+
 ## 4. Numbers
 
 The same script, once each. Seconds.
@@ -91,9 +110,17 @@ The same script, once each. Seconds.
 | `git.sh`, 120,000 kernel calls | 0.5 | 6.4 | 7.2 |
 | `python.sh`, 121,000 kernel calls | 1.8 | 7.3 | 18.2 |
 
+The React project, in the bench only: `npm ci` 13 s (Linux 1.4 s), type check 5 s
+(0.7 s), build 14 s (0.9 s).
+
 These are not promises. The bench pays 20 microseconds for each kernel call,
 and QEMU without hardware help translates every instruction. How fast this is
 on a real processor is not known yet.
+
+One thing is known: **reading the clock is the most frequent call by far.** In
+the build with Vite it is 118,060 of 129,481 Linux calls. Linux answers it
+without a call. The plan for that is in
+[../next/linux-programs.md](../next/linux-programs.md), 3.2.
 
 ## 5. Traps
 
@@ -106,11 +133,17 @@ on a real processor is not known yet.
 - bash prints the process number when it says "Aborted". No test may compare it.
 - Python makes compiled copies of its library (`.pyc`) at the first start in a
   new world. They are not in the seed, so the first start is slower.
+- A file with two names is told to a watcher under the name by which it was
+  opened last, not under the newest one. `readlink` of `/proc/PID/fd/N` shows
+  that name, too.
+- Linux answers `utimensat` that changes neither time with 0, also when the
+  file is not there. And a list of a removed folder is `ENOENT`, not empty.
 
 ## 6. Not done, not tested
 
-- `inotify`. `node --watch`, `tail -f` of GNU and most development servers want
-  it. Named pipes: `mkfifo` is refused.
+- Named pipes: `mkfifo` is refused.
+- The React project on our own kernel; the `tail -f` of GNU, which also watches
+  files (BusyBox looks every second instead).
 - Handing an open file to another process through a socket (`sendmsg` with
   more than bytes): refused and counted.
 - git over the network. The programs for it are not in `seed/dev`, because they

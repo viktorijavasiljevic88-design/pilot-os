@@ -178,7 +178,7 @@ UB6 and UB7 are tests A1 and A2 of [any-ai.md](any-ai.md), section 10, which is 
 - 15 that the rung's own scripts need (measured by the checker of this plan, section 2.2): `fchdir symlinkat linkat fchmodat mkdirat creat fchownat fstatfs`; `inotify_init`, so that the inotify group is whole (rule 3); and the six calls that read extended attributes, `listxattr llistxattr flistxattr getxattr lgetxattr fgetxattr`, which answer "no attributes". The research's own traces of shell tools and of pip hold most of them.
 - 13 added by rule and not yet run under the filter. By rule 2a: `alarm`, `pause`, `sync`, and with `alarm` the whole timer group `timer_create timer_settime timer_gettime timer_delete timer_getoverrun` (the tool `timeout` uses it). For owners of files: `chown lchown`, which like `fchownat` always succeed for user 0 until rung C checks rights; GNU tar and `cp -a` restore owners and failed without them. For named pipes: `mknodat`, for pipes only. With `sync`: `syncfs` and `msync` (section 3.5).
 
-**Built so far (27 December 2026):** 149 of the 153, and 21 calls more. Missing are the inotify group (`inotify_init inotify_init1 inotify_add_watch inotify_rm_watch`), named pipes from `mknodat`, and most of the special files below. bash, git and Python pass our own scripts, not yet UB1 to UB3 as they stand above: [../build-notes/tools.md](../build-notes/tools.md).
+**Built so far (27 December 2026):** all 153, and 21 calls more. Missing are named pipes from `mknodat`, and most of the special files below. bash, git and Python pass our own scripts, not yet UB1 to UB3 as they stand above. A project with React, TypeScript and Vite gives the same files as on Linux: [../build-notes/tools.md](../build-notes/tools.md).
 
 **Stay refused on rung B.** For each: who asked for it and passed without it.
 
@@ -423,7 +423,7 @@ On Linux a program reads the clock without a call: a small piece of kernel code,
 
 **Why version 1 leaves it out** (first-version, 8.5, gives the fact, the reasons are our reading): every clock read then passes the world kernel, which owns the world's clock and must make it go on from its last value after a put back (first-version, 8.2). That is one moving part less while moments are being proven. glibc and musl work without the page. The price is one full trip per clock read: about 16,400 in one `npm install`.
 
-**When it comes back:** with rung C, in stage 3. This is the one answer for both files: speed.md lists it as change 3 of its call path (5.4) and no longer puts it into the first public release. It must be there for rung C: Go, Java and Chromium read the clock all the time. Rung B is built and tested without it; that its programs pass without the page was tried for six of them (section 2.2) and not yet for the two agents.
+**When it comes back:** with rung C, in stage 3. This is the one answer for both files: speed.md lists it as change 3 of its call path (5.4) and no longer puts it into the first public release. It must be there for rung C: Go, Java and Chromium read the clock all the time. **Measured since (27 December 2026):** in `vite build` of a small React project, 118,060 of 129,481 Linux calls read the clock. So the page would help web projects on rung B already, and it is worth trying earlier. Rung B is built and tested without it; that its programs pass without the page was tried for six of them (section 2.2) and not yet for the two agents.
 
 **How**
 

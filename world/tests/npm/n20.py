@@ -1,6 +1,6 @@
 """Test N20: Node and npm in a world. It is test T20 of the contract in the workbench.
 
-    python3 world/test.py N20              the checks a to f and h
+    python3 world/test.py N20              the checks a to f, h and i
     python3 world/test.py N20 a e          only these
     python3 world/test.py N20 g            the one that takes two minutes
     python3 world/test.py --broken N20     the two broken builds must fail at their check
@@ -22,6 +22,8 @@ the same command runs on this Linux in a private copy of the same seed
   g  shaken          the same in a world whose kernel empties all spaces at every tenth ENTER.
                      It takes about two minutes, so it runs only when it is named
   h  put back        a put-back in the middle of the install: npm goes on as a job and gets there
+  i  watch           `node --watch` starts a program anew when the agent's tool `write` or a command
+                     changes its file; the same once more after the world was put back while it watched
 
 What is compared of the files: kind, rights, name, link target of everything,
 and the SHA-256 of every file. Left out are /proc, /dev, /boot and /var/pilot,
@@ -278,6 +280,32 @@ class N20:
         return "pass", f"{said}; npm went on as a job, {open_reads}; the files are as on Linux, {job['seconds']:.1f} s after the put-back"
 
 
+    def i(self):
+        """A program under `node --watch`: the tool `write` changes its file, then a command does."""
+        program, watcher = "/root/work/program.js", 2
+        text = "console.log('version {}'); setInterval(() => {{}}, 1000);"
+        printed = f"/var/pilot/out/{watcher}"
+
+        def look(n):
+            return f"i=0; until grep -q 'version {n}' {printed} || [ $i = 200 ]; do sleep 0.1; i=$((i+1)); done; cat {printed}"
+
+        changes = ["--write", f"{program}={text.format(2)}", "--run", look(2), "--run", f"sed -i s/2/3/ {program}; {look(3)}"]
+        start = ["--write", f"{program}={text.format(1)}", "--seconds", "2", "--run", f"node --watch {program}", "--seconds", "60"]
+        # The moment is taken before the first change (step 3), the put-back comes after step 5.
+        run, _ = self.world("watch", ["--moment-step", "3", "--back-step", "5"] + start + changes + changes)
+        steps = [run.done(n) for n in range(1, 9)]
+        if None in steps or run.one("back") is None:
+            return "error", run.why()
+        if steps[1]["job"] != watcher:
+            return "differs", f"`node --watch` has ended by itself: {self.test.short(steps[1]['text'], 300)}"
+        lines = ["version 1"]
+        for n, step in ((2, steps[3]), (3, steps[4]), (2, steps[6]), (3, steps[7])):
+            lines = lines[:2 * n - 3] + [f"Restarting '{program}'", f"version {n}"]
+            if step["text"].decode(errors="replace").splitlines() != lines:
+                return "differs", f"after version {n} was written the watcher has printed {self.test.short(step['text'], 300)}"
+        return "pass", f"started anew after the tool `write` and after `sed -i` ({steps[3]['seconds']:.1f} and {steps[4]['seconds']:.1f} s), and the same after a put-back"
+
+
 class Echo(http.server.ThreadingHTTPServer):
     daemon_threads = True
 
@@ -311,7 +339,7 @@ class EchoHandler(http.server.BaseHTTPRequestHandler):
 NAMES = {
     "a": "node and small scripts", "b": "npm and its settings", "c": "timers, files, child processes, threads",
     "d": "the network from inside", "e": "npm install and npm test", "f": "back, and once more",
-    "g": "the install in a shaken world", "h": "a put-back in the middle",
+    "g": "the install in a shaken world", "h": "a put-back in the middle", "i": "a program that watches its file",
 }
 
 
@@ -324,7 +352,7 @@ def checks(test, setup, wanted):
         # The long ones first: they run next to each other and to the short ones.
         if "e" in wanted or "f" in wanted:
             jobs["ef"] = pool.submit(n20.e_and_f)
-        for letter in "ghcdba":
+        for letter in "ghcidba":
             if letter in wanted:
                 jobs[letter] = pool.submit(getattr(n20, letter))
         results = {}

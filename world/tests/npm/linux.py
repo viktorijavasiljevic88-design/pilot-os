@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
-"""Runs commands on real Linux with the network of a world. For world/test.py N20.
+"""Runs commands on real Linux with the network of a world. For world/test.py N20
+and world/tests/project.py.
 
-    unshare --net python3 world/tests/npm/linux.py TREE COMMAND [COMMAND ...]
+    unshare --net python3 world/tests/npm/linux.py [--answers DIR] TREE COMMAND [COMMAND ...]
 
+DIR holds the saved answers of the registry (default out/mirror).
 TREE is a private copy of seed/npm (seed/fetch.py, `private_root`). Every
 COMMAND runs in it as `/bin/sh -c COMMAND`, one after the other, in /root, with
 the environment of a command in a world. The result is one line of JSON: a list
@@ -52,10 +54,13 @@ def give_addresses():
 
 
 def main():
-    tree, commands = sys.argv[1], sys.argv[2:]
-    give_addresses()
     fetch, mirror = load(ROOT / "seed" / "fetch.py"), load(ROOT / "bench" / "mirror.py")
-    server = mirror.Mirror(mirror.Store(), (f"10.77.0.{PLACE[0]}", 80)).start()
+    words, answers = sys.argv[1:], mirror.FOLDER
+    if words[0] == "--answers":
+        answers, words = words[1], words[2:]
+    tree, commands = words[0], words[1:]
+    give_addresses()
+    server = mirror.Mirror(mirror.Store(answers), (f"10.77.0.{PLACE[0]}", 80)).start()
     Path(tree, "etc/hosts").write_text(HOSTS)
     results = []
     for command in commands:

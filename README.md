@@ -15,7 +15,7 @@ What works today:
 - Unchanged Node 22, npm 10, bash 5.2, git 2.43 and Python 3.12 run on our own kernel. Long test scripts for bash, git and Python print the same as on Linux. There is no network yet, so npm can only install what is already inside.
 - In another test the PC is switched off while a script makes 60 git commits and a Python program fills a database. After the next start both go on, and every commit and every row is there once.
 - A server inside the inner computer can be reached by the other programs there on `localhost`, as an agent does it when it tests a web program. Nobody outside can reach it.
-- In the test bench, where our Linux layer runs as a normal program on Linux: `npm install` over a network and `npm test` of a small project give the same files as on Linux.
+- In the test bench, where our Linux layer runs as a normal program on Linux: a project with React 19, TypeScript and Vite 7. `npm ci` over a network, the type check and the build give the same files as on Linux. The development server runs, and when the agent changes a file the browser gets the new page.
 - In a simulation: more than 30,000 power cuts at random moments, and nothing that was confirmed got lost.
 
 Not there yet: the rules for what may leave, and the network. The door, the part that will decide what may leave, has no rules yet, and nothing can leave this computer.
@@ -95,6 +95,8 @@ python3 bench/run.py W04               the three at work, a power cut in the mid
 python3 bench/mirror.py --record       once: saves the answers of the npm registry
 python3 world/build.py
 python3 world/test.py N20              runs npm install and npm test inside, and compares every file with Linux
+python3 world/tests/project.py --record    once: fetches the 69 packages of a small React project
+python3 world/tests/project.py         installs, checks and builds it inside, and runs its development server
 ```
 
 The disk, in a simulation (needs only Rust, and Python 3 for the second command):

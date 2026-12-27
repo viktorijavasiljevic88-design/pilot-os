@@ -581,6 +581,7 @@ fn write(w: &mut World, path: &[u8], old: Option<&[u8]>, text: &[u8]) -> Result<
         let flags = O_WRONLY | O_CREAT | O_TRUNC;
         let open = files::open_path(w, &fs, start, path, flags, 0o644).map_err(error)?;
         let result = files::write(w, open, None, text);
+        files::watch::written(w, open);
         files::release(w, open);
         return match result {
             Io::Done(n) if n == text.len() => Ok(n as u64),
@@ -621,5 +622,6 @@ fn write(w: &mut World, path: &[u8], old: Option<&[u8]>, text: &[u8]) -> Result<
     if new_len < size {
         files::truncate_node(w, ino, new_len).map_err(error)?;
     }
+    files::watch::rewritten(w, ino);
     Ok(new_len)
 }

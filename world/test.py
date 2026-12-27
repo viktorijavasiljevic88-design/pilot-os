@@ -8,7 +8,7 @@
                                          if the test then fails at check a
     python3 world/test.py diff           every case in world/tests/diff/, on Linux and in a world
     python3 world/test.py diff 02-files  only these cases
-    python3 world/test.py N20            Node and npm: the checks a to h of test N20
+    python3 world/test.py N20            Node and npm: the checks a to i of test N20
     python3 world/test.py --broken N20   the broken builds bad_wx and bad_umask must fail at their check
     python3 world/test.py all            bench, W19 and diff
 
@@ -695,9 +695,9 @@ def diff(setup, wanted):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Tests of the Linux layer.", usage="test.py [options] bench | W19 [a-g ...] | diff [case ...] | N20 [a-h ...] | all")
+    parser = argparse.ArgumentParser(description="Tests of the Linux layer.", usage="test.py [options] bench | W19 [a-g ...] | diff [case ...] | N20 [a-i ...] | all")
     parser.add_argument("what", help="bench, W19, diff, N20 or all")
-    parser.add_argument("parts", nargs="*", help="checks of W19 (a to g) or N20 (a to h), or names of diff cases")
+    parser.add_argument("parts", nargs="*", help="checks of W19 (a to g) or N20 (a to i), or names of diff cases")
     parser.add_argument("--broken", action="store_true", help="with W19 or N20: the broken builds must fail at their named check")
     parser.add_argument("--out", metavar="DIR", help="the build to test, from the root of the repository (default out/world)")
     parser.add_argument("--seed", type=int, help="the seed of the random choices")
@@ -710,8 +710,8 @@ def main():
         parser.error(f"unknown test {args.what!r}")
     if what == "w19" and any(letter not in CHECKS for letter in args.parts):
         parser.error("the checks of W19 are a, b, c, d, e, f and g")
-    if what == "n20" and any(letter not in list("abcdefgh") for letter in args.parts):
-        parser.error("the checks of N20 are a, b, c, d, e, f, g and h")
+    if what == "n20" and any(letter not in list("abcdefghi") for letter in args.parts):
+        parser.error("the checks of N20 are a, b, c, d, e, f, g, h and i")
     if args.broken and what not in ("w19", "n20"):
         parser.error("--broken goes with W19 or N20")
 

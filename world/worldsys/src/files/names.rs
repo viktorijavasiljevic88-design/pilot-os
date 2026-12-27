@@ -74,10 +74,8 @@ pub(crate) fn make_socket_name(w: &mut World, t: Tid, path: &[u8]) -> Result<Ino
     if spot.slash {
         return Err(ENOENT);
     }
-    let now = stamp(w);
     let mode = (0o777 & !fs.umask) as u16;
-    w.files
-        .make(spot.dir, &spot.name, Kind::SocketName, mode, now)
+    make_told(w, spot.dir, &spot.name, Kind::SocketName, mode)
 }
 
 /// The node of the Unix socket at `path`, for `connect`.
@@ -95,11 +93,9 @@ pub fn sys_mkdirat(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
     let from = start_of(w, t, a[0] as i32, &path)?;
     let umask = fs_of(w, t)?.umask;
     let spot = free_spot(w, from, &path)?;
-    let now = stamp(w);
     // Of the special bits only the sticky one is kept for a new folder.
     let mode = (a[2] as u32 & 0o1777 & !umask) as u16;
-    w.files
-        .make(spot.dir, &spot.name, Kind::Folder(Dir::new()), mode, now)?;
+    make_told(w, spot.dir, &spot.name, Kind::Folder(Dir::new()), mode)?;
     Ok(0)
 }
 
@@ -124,9 +120,7 @@ pub fn sys_symlinkat(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
     if spot.slash {
         return Err(ENOENT);
     }
-    let now = stamp(w);
-    w.files
-        .make(spot.dir, &spot.name, Kind::Link(target), 0o777, now)?;
+    make_told(w, spot.dir, &spot.name, Kind::Link(target), 0o777)?;
     Ok(0)
 }
 
@@ -180,6 +174,8 @@ pub fn sys_linkat(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
     // The newest name is the one the node remembers: programs often link a
     // file to its final name and then remove the first one.
     (node.parent, node.name) = (spot.dir, name);
+    watch::told_alone(w, ino, watch::IN_ATTRIB);
+    watch::told_name(w, spot.dir, &spot.name, 0, watch::IN_CREATE, 0);
     Ok(0)
 }
 
@@ -213,9 +209,8 @@ pub fn sys_mknodat(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
     if spot.slash {
         return Err(ENOENT);
     }
-    let now = stamp(w);
     let rights = (mode & 0o7777 & !umask) as u16;
-    w.files.make(spot.dir, &spot.name, kind, rights, now)?;
+    make_told(w, spot.dir, &spot.name, kind, rights)?;
     Ok(0)
 }
 
@@ -248,8 +243,7 @@ fn remove_file(w: &mut World, t: Tid, dirfd: i32, path_at: u64) -> Res {
     if node.fixed {
         return Err(EPERM);
     }
-    let now = stamp(w);
-    unname(w, spot.dir, &spot.name, now).map(|_| 0)
+    unname_told(w, spot.dir, &spot.name).map(|()| 0)
 }
 
 fn remove_folder(w: &mut World, t: Tid, dirfd: i32, path_at: u64) -> Res {
@@ -273,8 +267,7 @@ fn remove_folder(w: &mut World, t: Tid, dirfd: i32, path_at: u64) -> Res {
         Kind::Folder(_) => {}
         _ => return Err(ENOTDIR),
     }
-    let now = stamp(w);
-    unname(w, spot.dir, &spot.name, now).map(|_| 0)
+    unname_told(w, spot.dir, &spot.name).map(|()| 0)
 }
 
 /// unlinkat: takes away a file, or with AT_REMOVEDIR an empty folder.
@@ -384,8 +377,10 @@ pub fn sys_renameat2(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
     }
     w.files.check_name(new.dir, &new.name, true)?;
     let now = stamp(w);
-    // What is at the new name goes away; then the name changes hands.
-    if there.is_some() {
+    // What is at the new name goes away; then the name changes hands. It
+    // keeps one more user until all is told, so that its end comes last.
+    if let Some(there) = there {
+        w.files.node_mut(there)?.opened += 1;
         unname(w, new.dir, &new.name, now)?;
     }
     let sort = dtype(&w.files.node(ino)?.kind);
@@ -395,6 +390,17 @@ pub fn sys_renameat2(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
     w.files.touch(new.dir, now);
     let node = w.files.node_mut(ino)?;
     (node.parent, node.name, node.ctime) = (new.dir, name, now);
+    let cookie = w.files.watches.next_cookie();
+    let bit = watch::kind_bit(w, ino);
+    watch::told_name(w, old.dir, &old.name, bit, watch::IN_MOVED_FROM, cookie);
+    watch::told_name(w, new.dir, &new.name, bit, watch::IN_MOVED_TO, cookie);
+    if let Some(there) = there {
+        watch::told_alone(w, there, watch::IN_ATTRIB | watch::kind_bit(w, there));
+    }
+    watch::told_alone(w, ino, watch::IN_MOVE_SELF);
+    if let Some(there) = there {
+        let_go(w, there);
+    }
     Ok(0)
 }
 
@@ -414,6 +420,7 @@ fn set_rights(w: &mut World, ino: Ino, mode: u64) -> Res {
     let now = stamp(w);
     let node = w.files.node_mut(ino)?;
     (node.mode, node.ctime) = ((mode & 0o7777) as u16, now);
+    watch::told(w, ino, watch::IN_ATTRIB);
     Ok(0)
 }
 
@@ -444,6 +451,8 @@ fn set_owner(w: &mut World, ino: Ino, uid: u64, gid: u64) -> Res {
     if ino == ANON {
         return Ok(0); // one node for all of them; it has no owner to change
     }
+    let before = (node.uid, node.gid, node.mode);
+    let given = uid as u32 != u32::MAX || gid as u32 != u32::MAX;
     if uid as u32 != u32::MAX {
         node.uid = uid as u32;
     }
@@ -457,6 +466,9 @@ fn set_owner(w: &mut World, ino: Ino, uid: u64, gid: u64) -> Res {
         }
     }
     node.ctime = now;
+    if given || before != (node.uid, node.gid, node.mode) {
+        watch::told(w, ino, watch::IN_ATTRIB);
+    }
     Ok(0)
 }
 
@@ -507,6 +519,9 @@ pub fn sys_utimensat(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
             };
         }
     }
+    if set == [None, None] {
+        return Ok(0); // Linux does not even look whether the file is there
+    }
     let ino = if a[1] == 0 {
         // No path: the file number itself (futimens).
         ino_of(w, open_of(w, t, dirfd)?).ok_or(EINVAL)?
@@ -521,6 +536,12 @@ pub fn sys_utimensat(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
         node.mtime = time;
     }
     node.ctime = now;
+    let what = match set {
+        [Some(_), Some(_)] => watch::IN_ATTRIB,
+        [Some(_), None] => watch::IN_ACCESS,
+        _ => watch::IN_MODIFY,
+    };
+    watch::told(w, ino, what);
     Ok(0)
 }
 

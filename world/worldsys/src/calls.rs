@@ -268,6 +268,19 @@ pub static TABLE: &[Entry] = &[
     // Memory.
     e("mremap", Beside, mem::sys_mremap),
     e("msync", Beside, mem::sys_msync),
+    // Watching files.
+    e(
+        "inotify_add_watch",
+        Beside,
+        files::watch::sys_inotify_add_watch,
+    ),
+    e("inotify_init", Beside, files::watch::sys_inotify_init),
+    e("inotify_init1", Beside, files::watch::sys_inotify_init1),
+    e(
+        "inotify_rm_watch",
+        Beside,
+        files::watch::sys_inotify_rm_watch,
+    ),
     // Processes, groups, users.
     e("fork", Beside, proc::sys_fork),
     e("getpgid", Beside, groups::sys_getpgid),
@@ -408,7 +421,7 @@ pub fn refused_text(w: &World) -> String {
 /// True for the calls that make something new in the world kernel's own
 /// memory: a process, a thread, a memory, a pipe, an open file.
 fn makes_something(number: u64) -> bool {
-    const MAKERS: [u64; 16] = [
+    const MAKERS: [u64; 19] = [
         nr("clone"),
         nr("fork"),
         nr("vfork"),
@@ -425,6 +438,9 @@ fn makes_something(number: u64) -> bool {
         nr("accept4"),
         nr("epoll_create1"),
         nr("eventfd2"),
+        nr("inotify_init"),
+        nr("inotify_init1"),
+        nr("inotify_add_watch"),
     ];
     MAKERS.contains(&number)
 }
@@ -617,6 +633,10 @@ mod tests {
                 "getresuid",
                 "getsid",
                 "getxattr",
+                "inotify_add_watch",
+                "inotify_init",
+                "inotify_init1",
+                "inotify_rm_watch",
                 "lchown",
                 "lgetxattr",
                 "linkat",

@@ -16,8 +16,9 @@ What lies in seed/npm:
   usr/bin/npm, usr/bin/npx                     links into the next folder, as in the package of Node
   usr/lib/node_modules/npm/                    npm 10.9.9, 1,964 files
   lib64/ld-linux-x86-64.so.2, lib/x86_64-linux-gnu/*
-                                               the shared libraries that the Node file names,
-                                               from packages of Ubuntu 24.04
+                                               the shared libraries that the Node file names, and
+                                               three small ones of the C library that native parts
+                                               of npm packages name; from packages of Ubuntu 24.04
   root/.npmrc                                  what npm must know (contract, 8.7); in git
   root/demo/                                   the project of appendix A; in git
 
@@ -69,6 +70,9 @@ PACKAGES = [
         "libm.so.6": LIBS + "libm.so.6",
         "libdl.so.2": LIBS + "libdl.so.2",
         "libpthread.so.0": LIBS + "libpthread.so.0",
+        "librt.so.1": LIBS + "librt.so.1",
+        "libutil.so.1": LIBS + "libutil.so.1",
+        "libresolv.so.2": LIBS + "libresolv.so.2",
     }),
     ("libgcc-s1_14.2.0-4ubuntu2~24.04.2_amd64.deb", "7f73898296df2842701361260233d9938c7d3b4a8bbdf358db315ad7f156f193", "gcc-14", {
         "libgcc_s.so.1": LIBS + "libgcc_s.so.1",
@@ -81,6 +85,10 @@ PACKAGES = [
 ARCHIVES = ["http://archive.ubuntu.com/ubuntu/pool/main/g/{source}/{name}",
             "http://security.ubuntu.com/ubuntu/pool/main/g/{source}/{name}",
             "https://launchpad.net/ubuntu/+archive/primary/+files/{name}"]
+
+# Parts of the C library that Node does not name. Many npm packages bring a native
+# part that does, for example rollup, which every project with Vite has.
+FOR_NATIVE_PARTS = ["librt.so.1", "libutil.so.1", "libresolv.so.2"]
 
 # Our own files in seed/npm. They are in git. Everything else is made here.
 OWN_FILES = ["root/.npmrc", "root/demo/package.json", "root/demo/test.js"]
@@ -169,12 +177,12 @@ def needed(program):
 
 
 def libraries(program):
-    """{name: bytes} of every library that Node needs, also through other libraries."""
+    """{name: bytes} of every library that Node needs, also through other libraries, and `FOR_NATIVE_PARTS`."""
     names, loader = needed(program)
     if loader != f"/{LOADER_FOLDER}/{LOADER}":
         die(f"Node wants the loader {loader}, which this tool does not know")
     home = {name: package for package in PACKAGES for name in package[3]}
-    todo, found, opened = names + [LOADER], {}, {}
+    todo, found, opened = names + [LOADER] + FOR_NATIVE_PARTS, {}, {}
     while todo:
         name = todo.pop()
         if name in found:
@@ -265,7 +273,7 @@ def check():
         wrong.append("usr/bin/node is not the file of nodejs.org: run python3 seed/fetch_npm.py")
     if npm_sum(read_npm(TREE / NPM_FOLDER)) != NPM_SUM:
         wrong.append("npm is not the npm of the package")
-    for name in needed(data)[0]:
+    for name in needed(data)[0] + FOR_NATIVE_PARTS:
         if not (TREE / LIBRARY_FOLDER / name).is_file() and name != LOADER:
             wrong.append(f"the library {name} is missing")
     if not (TREE / LOADER_FOLDER / LOADER).is_file():

@@ -321,6 +321,7 @@ fn load_open(
         crate::Io::Done(n) => n,
         _ => return Err(Stop::Fail(EIO)),
     };
+    files::watch::looked_into(w, open);
     if first[..n].starts_with(b"#!") {
         let (program, word) = script_line(&first[..n])?;
         return Err(Stop::Script(program, word));
