@@ -1,12 +1,15 @@
-PILOT OS: PROVA E PESTE
-=======================
+PILOT OS: PROVA E GJASHTE
+=========================
 
 Cka ka te re:
 
+  - U provua ne Windows te vertete, me npm nga interneti i vertete. Te dy
+    demonstrimet kaluan. Nje gabim qe dilte vetem aty eshte rregulluar.
+  - Ne nje laptop me ekran te vogel, demonstrimi te thote si ta shohesh
+    krejt dritaren.
   - Nje AI i vertete ka punuar brenda per here te pare. Beri nje server te
     vogel, e prishi sistemin me qellim, dhe u kthye vete prapa.
   - Kur mungon dicka, ose kur zip-i nuk eshte nxjerre, skedaret ta thone.
-  - Pa internet, demonstrimi i punes nuk pret me dy minuta.
 
 Prej proves se katert:
 
@@ -44,6 +47,10 @@ MENYRA ME E LEHTE: hap Claude Code ne kete dosje dhe shkruaj
    Mac, Linux:   sh nis-linux-mac.sh
 
    Prit shiritin e kuq (STOPPED). Shtyp G. Behet blu (RUNNING).
+
+   Rreshti i fundit i dritares duhet te shihet: "F12 = stop everything...".
+   Nese del jashte ekranit (laptop i vogel), kliko View, pastaj Zoom Out.
+   Ne Mac: View, pastaj Zoom To Fit, dhe zvogeloje dritaren.
 
 
 3. SHIKO DEMONSTRIMIN ME PARATE (rreth 4 minuta)
@@ -121,11 +128,9 @@ CFARE NUK KA ENDE
 NESE NUK PUNON
 
    Bej nje foto dhe dergoma.
-   Provuar vetem ne Linux, me QEMU 8.2.2 dhe 11.1.2. Pjesen per Windows e
-   kam provuar vetem me nje program qe e imiton Windows-in. Ne nje Windows
-   ose Mac te vertete nuk e ka provuar askush, dhe as npm nga interneti i
-   vertete: aty ku e ndertova, nje ndermjetes e nderron certifikaten e cdo
-   serveri, dhe Pilot OS me te drejte e refuzon. Prandaj me trego si te
+   E kam provuar ne Windows Server 2025 me QEMU 11.2.0, ne nje kompjuter te
+   GitHub-it, dhe ne Linux me QEMU 8.2.2 dhe 11.1.2. Ne Windows 11 ne
+   shtepi dhe ne Mac nuk e ka provuar askush ende. Prandaj me trego si te
    doli ty.
    Per ta hequr nga Claude Code:  claude mcp remove pilot-os
 

@@ -28,24 +28,36 @@ def say(text="", end="\n"):
     print(text, end=end, flush=True)
 
 
+def small_screen():
+    """On a small laptop the lower end of the window lies outside the screen, and the four digits stand there."""
+    if sys.platform != "win32":
+        return
+    import ctypes
+    ctypes.windll.user32.SetProcessDPIAware()       # else Windows gives the height in points of its own
+    if ctypes.windll.user32.GetSystemMetrics(1) < 880:
+        say("Ekrani yt eshte i vogel. Ne dritaren e Pilot OS kliko View, pastaj Zoom Out, qe te shihet e tera.")
+
+
 class Pilot:
     """One connection to the agent port."""
 
     def __init__(self, hint):
-        self.rest, self.number, told = b"", 0, False
+        told = False
         while True:
+            self.rest, self.number = b"", 0
             try:
                 self.link = socket.create_connection(PLACE, timeout=3)
+                self.link.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+                # An empty line first: it ends what an earlier client may have left.
+                self.send(b"\n")
+                self.ask("initialize", {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "demo", "version": "4"}})
                 break
-            except OSError:
+            except (OSError, Gone):
+                # Nobody is there, or a PC that is just being closed: Windows lets us in for a moment longer.
                 if not told:
                     say(f"    {hint}")
                     told = True
                 time.sleep(1)
-        self.link.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-        # An empty line first: it ends what an earlier client may have left.
-        self.send(b"\n")
-        self.ask("initialize", {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "demo", "version": "4"}})
         self.send(json.dumps({"jsonrpc": "2.0", "method": "notifications/initialized"}).encode() + b"\n")
         # The first call after a start tells the agent what has happened, and does nothing else.
         self.news, _ = self.tool("run", cmd="true", seconds=5)
@@ -150,6 +162,7 @@ def internet(pilot):
 def demo():
     say("PILOT OS, DEMONSTRIMI 1: PUNA E AI-se (rreth 3 minuta)")
     say("Cdo hap shihet edhe ne dritaren e Pilot OS.")
+    small_screen()
     say()
     pilot = Pilot(f"Pilot OS nuk eshte i ndezur. Nise: {START}")
 
