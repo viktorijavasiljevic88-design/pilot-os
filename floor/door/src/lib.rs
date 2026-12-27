@@ -10,4 +10,3 @@
 extern crate alloc;
 
 pub mod doorcore;
-mod text;

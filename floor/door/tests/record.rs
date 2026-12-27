@@ -10,6 +10,7 @@
 mod play;
 
 use ::history::keeper::Keeper;
+use ::port::words;
 use abi::kinds::{history, port, screen, tool, world as kind};
 use abi::{
     LOOK_BROKEN, LOOK_PAUSED, LOOK_RUNNING, W_HISTORY, W_PORT, W_SCREEN, W_WORLD, WorldLook,
@@ -122,13 +123,9 @@ impl Pc {
                     self.hear_history(answers);
                 }
                 W_PORT => {
-                    let (what, _, mut get) = Get::open(&m).unwrap();
-                    assert_eq!(what, port::REPLY);
-                    let (ok, moment) = (get.u8().unwrap(), get.u32().unwrap());
-                    get.raw(16).unwrap();
-                    let text = get.str(8_000).unwrap().to_vec();
+                    let reply = words::read(&m).expect("a good REPLY");
                     self.replies
-                        .push((ok, moment, String::from_utf8(text).unwrap()));
+                        .push((reply.ok as u8, reply.moment, reply.text));
                 }
                 W_SCREEN if m[..2] == screen::GOOK.to_le_bytes() => {
                     let stops = Get::open(&m).and_then(|(_, _, mut get)| get.u32()).unwrap();

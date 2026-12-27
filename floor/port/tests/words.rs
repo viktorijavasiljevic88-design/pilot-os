@@ -1,0 +1,94 @@
+//! The words that the port makes from the facts of the door (contract, 12.2).
+//! What each sentence says is tested where the facts come from, in the tests
+//! of the door. Here: every number of the door has words, and whatever comes,
+//! nothing panics and an answer keeps its form.
+
+use abi::kinds::{port as kind, say};
+use port::words;
+use rt::Put;
+
+/// Everything that the door can say.
+fn numbers() -> Vec<u16> {
+    [1..=say::BACK, say::FAILED..=say::NOT_BACK]
+        .into_iter()
+        .flatten()
+        .collect()
+}
+
+fn reply(ok: bool, what: u16, facts: &[u64], texts: &[Vec<u8>]) -> Vec<u8> {
+    let m = Put::new(kind::REPLY, 1).u8(ok as u8).u32(3).u64(4);
+    let m = m.raw(&[7; 8]).u16(what).u16(facts.len() as u16);
+    let m = facts.iter().fold(m, |m, fact| m.u64(*fact));
+    let m = m.u16(texts.len() as u16);
+    texts.iter().fold(m, |m, text| m.str(text)).done()
+}
+
+fn is_error(what: u16) -> bool {
+    what > say::BACK
+}
+
+/// 12.2: "exactly these four lines", or the moment and the record code at the end.
+fn has_its_form(what: u16, text: &str) {
+    assert!(text.len() <= 8_000, "{what}: {} bytes", text.len());
+    if is_error(what) {
+        let lines: Vec<_> = text.split('\n').collect();
+        let starts = ["failed: ", "why: ", "changed: ", "next: "];
+        assert_eq!(lines.len(), 4, "{what}: {text}");
+        for (line, start) in lines.iter().zip(starts) {
+            assert!(line.starts_with(start), "{what}: {text}");
+        }
+    } else {
+        let last = "[moment 3, record 4-0707070707070707]";
+        assert_eq!(text.lines().last(), Some(last), "{what}: {text}");
+    }
+}
+
+#[test]
+fn every_number_of_the_door_has_words() {
+    let unknown = "nobody knows what that means";
+    for what in numbers() {
+        let text = words::read(&reply(!is_error(what), what, &[], &[])).unwrap();
+        let text = text.whole();
+        has_its_form(what, &text);
+        assert!(!text.contains(unknown), "{what}: {text}");
+    }
+    let other = words::read(&reply(false, 9_999, &[], &[])).unwrap();
+    assert!(other.whole().contains(unknown));
+}
+
+#[test]
+fn whatever_the_facts_are_an_answer_keeps_its_form() {
+    let seed = std::env::var("SEED").map_or(1, |seed| seed.parse().unwrap());
+    println!("SEED={seed}");
+    let mut state = seed as u64;
+    let mut random = move |below: u64| {
+        // splitmix64
+        state = state.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut z = state;
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        (z ^ (z >> 31)) % below
+    };
+    let numbers = numbers();
+    for _ in 0..20_000 {
+        let what = numbers[random(numbers.len() as u64) as usize];
+        let facts: Vec<u64> = (0..random(14))
+            .map(|_| match random(4) {
+                0 => random(u64::MAX),
+                1 => random(1 << 32),
+                _ => random(12),
+            })
+            .collect();
+        let texts: Vec<Vec<u8>> = (0..random(4))
+            .map(|_| {
+                let length = [0, 5, 300, 9_000][random(4) as usize];
+                (0..length).map(|_| random(256) as u8).collect()
+            })
+            .collect();
+        let m = reply(!is_error(what), what, &facts, &texts);
+        has_its_form(what, &words::read(&m).unwrap().whole());
+        // A message that is cut, or longer than it says, is none.
+        assert!(words::read(&m[..m.len() - 1]).is_none());
+        assert!(words::read(&[&m[..], b"x"].concat()).is_none());
+    }
+}

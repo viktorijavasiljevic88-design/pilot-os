@@ -3,8 +3,8 @@
 //! records the same way when they are written. So after a start it knows what
 //! it knew before (tests/record.rs).
 
-use super::{BREAKS_MOST, Door, Stopped, describe, tell};
-use crate::text::one_line;
+use super::{BREAKS_MOST, Door, describe, tell};
+use abi::kinds::say;
 use abi::rec::{self, KEPT_NOTHING};
 use alloc::collections::{BTreeMap, BTreeSet, VecDeque};
 use alloc::format;
@@ -49,8 +49,9 @@ pub(super) struct Known {
     pub breaks: u8,
     /// Moment `moment` was damaged at the last start, so the world went back to an older one.
     pub damaged: Option<u32>,
-    /// The world was put back, and the agent has not heard of it (10.7).
-    pub news: Option<String>,
+    /// The world was put back, by whom and to which moment, and the agent has
+    /// not heard of it (10.7).
+    pub news: Option<(u8, u32)>,
     pub list: VecDeque<Line>,
     /// How many lines the list has lost at its start.
     pub lost: u32,
@@ -70,7 +71,7 @@ impl Door {
                 get.raw(8 + 32)?;
                 (self.older, self.went) = (get.u8()?, false);
                 // For each world that history could load, a BACK by 4 follows (section 4).
-                let stopped = Some(Stopped::Damaged);
+                let stopped = Some(say::DAMAGED);
                 self.worlds
                     .iter_mut()
                     .for_each(|world| world.stopped = stopped);
@@ -171,7 +172,6 @@ impl Known {
             KEPT_NOTHING => String::new(),
             kept => format!("(before: moment {kept}) "),
         };
-        what += &one_line(note);
         let how = match by {
             rec::BY_AGENT => "back",
             rec::BY_OWNER => "by the owner",
@@ -184,21 +184,9 @@ impl Known {
                 what += &format!("moment {before} is damaged");
             }
         }
-        self.news = (self.step > 0).then(|| self.put_back(by));
-        self.add_line(0, Some(to), how, what.into_bytes());
-    }
-
-    /// Who has put this world back, and to which moment.
-    pub fn put_back(&self, by: u8) -> String {
-        let who = match by {
-            rec::BY_AGENT => String::from("back put the whole world back"),
-            rec::BY_OWNER => String::from("the owner put the whole world back"),
-            rec::BY_FLOOR => format!("the world broke ({}) and was put back", self.broke),
-            _ => String::from(
-                "Pilot OS was started again, and the world went on from its last moment on the disk: it was put back",
-            ),
-        };
-        format!("{who} to moment {}", self.moment)
+        self.news = (self.step > 0).then_some((by, to));
+        let what = [what.as_bytes(), note].concat();
+        self.add_line(0, Some(to), how, what);
     }
 
     /// The steps that are part of a moment.
@@ -220,15 +208,10 @@ impl Known {
         now.difference(&then).copied().collect()
     }
 
-    /// What a moment is, for a sentence.
-    pub fn about(&self, moment: u32) -> String {
-        String::from(match self.moments.get(&moment) {
-            _ if moment == 0 => " (the start)",
-            Some(at) if at.step != 0 => return format!(" (end of step {})", at.step),
-            Some(at) if at.why == rec::WHY_BACK => " (kept before a put-back)",
-            Some(_) => " (saved while it ran)",
-            None => "",
-        })
+    /// Why there is this moment, and the step whose end it is. 0: not known.
+    pub fn about(&self, moment: u32) -> (u8, u32) {
+        let moment = self.moments.get(&moment);
+        moment.map_or((0, 0), |at| (at.why, at.step))
     }
 
     /// A step gets its number.

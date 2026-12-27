@@ -7,3 +7,4 @@
 extern crate alloc;
 
 pub mod mcp;
+pub mod words;

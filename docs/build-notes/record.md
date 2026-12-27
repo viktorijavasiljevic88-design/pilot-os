@@ -19,7 +19,8 @@ against `docs/first-version.md`.
 4. One tool makes every disk now: `tools/image`. `tools/firstmoment` is gone.
 5. **Two parts are almost full.** History with histfmt has 1,983 of its 2,000
    own lines. The door has 1,599 of 1,800, without rules, places and sends.
-   Section 5 says what to do about it.
+   Section 5 says what to do about it. (The door has room again:
+   [step-3.md](step-3.md).)
 
 ## 1. What works, and how I know
 
@@ -87,7 +88,7 @@ agent that is root, and together with the record.
 | `floor/history/src/virtio.rs` | the driver: one queue, one request at a time |
 | `floor/history/src/main.rs` | kernel calls, world memory, the main loop |
 | `floor/door/src/doorcore/learn.rs` | what the door learns from records: the same code for new ones and for old ones after a start |
-| `floor/door/src/doorcore/tell.rs`, `text.rs` | the words of the answers |
+| `floor/door/src/doorcore/tell.rs` | the facts for the answers. Their words were here too; since step 3 they are in `floor/port/src/words.rs` |
 | `floor/doorlist/` | still the stand-in with the fixed list, for `world-slice` and `first-light` |
 | `images/disk.json`, `images/node.json` | what is on the disks of the images |
 | `bench/tests/w02_power_fails.py`, `w03_node_works.py` | the two new tests |
@@ -144,6 +145,7 @@ All are answered in the plan.
    not have to be trusted: a wrong word cannot let anything out. So REPLY gets
    fields instead of a text, and `floor/port`, which is not in the trusted sum,
    writes the words. That moves about 300 lines.
+   (Done since: [step-3.md](step-3.md).)
 2. **History has 17 lines left.** What comes next for it must take the place of
    something else.
 3. `tools/check.py` (9.7) must be written by someone who has not read histfmt.

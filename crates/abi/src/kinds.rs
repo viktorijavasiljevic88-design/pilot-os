@@ -55,6 +55,33 @@ pub mod port {
     pub const REPLY: u16 = 0x0601;    pub const TOOL: u16 = 0x0681;
 }
 
+/// What a REPLY says. The door gives the facts, numbers and texts, and the port
+/// makes the words from them. The table in section 11 has the facts of each.
+pub mod say {
+    // The answers of a tool that has done its work.
+    pub const RESULT: u16 = 1;           pub const STATUS: u16 = 2;
+    pub const STEPS: u16 = 3;            pub const BACK: u16 = 4;
+    // Errors.
+    pub const FAILED: u16 = 11;          pub const NO_WORLD: u16 = 12;
+    pub const TOO_MANY_STEPS: u16 = 13;  pub const TOO_MANY_BACKS: u16 = 14;
+    pub const NO_ANSWER: u16 = 15;       pub const NO_HELLO: u16 = 16;
+    pub const ANEW: u16 = 17;            pub const NEWS: u16 = 18;
+    pub const STOPPED_IN_LINE: u16 = 19; pub const STOPPED_WHILE_IT_RAN: u16 = 20;
+    pub const BACK_IN_LINE: u16 = 21;    pub const BACK_WHILE_IT_RAN: u16 = 22;
+    pub const BROKE_AFTER: u16 = 23;     pub const NOT_KEPT: u16 = 24;
+    pub const NOT_BACK: u16 = 25;
+    /// Why nothing runs in a world: the first number of the two STOPPED and of STATUS.
+    pub const BROKE: u8 = 1;             pub const NO_WAY_BACK: u8 = 2;
+    pub const NO_ROOM: u8 = 3;           pub const DAMAGED: u8 = 4;
+    pub const LOST: u8 = 5;
+    /// The state of a world in STATUS.
+    pub const RUNNING: u8 = 1;           pub const STARTING: u8 = 2;
+    pub const PAUSED: u8 = 3;            pub const BROKEN: u8 = 4;
+    pub const STOPPED: u8 = 5;
+    /// At most so many steps or jobs are named in one REPLY.
+    pub const NAMES_MOST: usize = 2_000;
+}
+
 /// The number of each tool, as it travels in TOOL and CALL.
 pub mod tool {
     pub const RUN: u8 = 1;      pub const JOB: u8 = 2;       pub const READ: u8 = 3;

@@ -24,13 +24,16 @@
 //! in one place: `Door::go_on`. The event handlers only change that state.
 //! What stands in the record changes it in one place too, `learn.rs`: at the
 //! start with every record of the disk, later with the same records when they
-//! are written. The texts are in `tell.rs`.
+//! are written.
+//!
+//! What the agent reads is not written here. The door gives the facts, and the
+//! port makes the words from them (`To::reply`). What the owner reads on the
+//! screen is in `tell.rs`.
 
 mod learn;
 mod tell;
 
-use crate::text::{cut, four, one_line, steps_named};
-use abi::kinds::{history, port, screen, tool, world as kind};
+use abi::kinds::{history, port, say, screen, tool, world as kind};
 use abi::rec::{self, KEPT_NOTHING};
 use abi::{
     LOOK_BROKEN, LOOK_EMPTY, MSG_MAX, NO_LIMIT, W_HISTORY, W_PORT, W_SCREEN, W_WORLD, WHO_FLOOR,
@@ -76,14 +79,10 @@ const BREAKS_MOST: u8 = 3;
 const BACKS_MOST: usize = 4;
 /// The arguments of a tool: they must fit into a record (9.2) and its message.
 const ARGS_MOST: usize = 64_000;
-/// The text of an answer; the port adds the last line (12.2: 8,000 bytes in all).
-const TEXT_MOST: usize = 7_900;
-/// One part of an answer whose length somebody else chose: a command, a note, a list of jobs.
-const PART_MOST: usize = 1_000;
+/// Of a text that goes to the agent. A whole answer has 8,000 bytes (12.2).
+const TEXT_MOST: usize = 8_000;
 /// `read` gets at most so many bytes, so that the first line fits too.
 const READ_MOST: u32 = 7_700;
-const NOT_STARTED: &str = "nothing. It was not started";
-const AGAIN: &str = "call it again if you still want it";
 
 /// What a DONE of the world says (section 11).
 struct Done {
@@ -145,17 +144,12 @@ enum Asked {
     Back(Back),
 }
 
-/// Why nothing runs in a world, until it is put back or for good.
-#[derive(Clone, Copy)]
-enum Stopped {
-    /// Three breaks without a finished step (10.7).
-    Broke,
-    /// It broke, and the moment before that is damaged on the disk.
-    NoWayBack,
-    /// Its part of the record is used up (9.6).
-    NoRoom,
-    /// None of its moments is whole (9.5).
-    Damaged,
+/// A `back` that is done. It waits for HELLO, which names the jobs.
+struct Report {
+    from: Option<u32>,
+    facts: Vec<u64>,
+    note: Vec<u8>,
+    until: u64,
 }
 
 struct World {
@@ -174,10 +168,12 @@ struct World {
     line: VecDeque<Step>,
     asked: Option<(u32, Asked)>,
     backs: VecDeque<Back>,
-    /// A `back` that is done and waits for HELLO, the text for the agent, and until when.
-    report: Option<(Option<u32>, String, u64)>,
+    report: Option<Report>,
     broken: Option<WorldLook>,
-    stopped: Option<Stopped>,
+    /// Why nothing runs in it, until it is put back or for good: three breaks
+    /// without a finished step (10.7), no whole moment before the break, its
+    /// part of the record is used up (9.6), or none of its moments is whole (9.5).
+    stopped: Option<u8>,
     /// Commands that go on, as far as the door knows.
     jobs: BTreeSet<u32>,
 }
@@ -203,25 +199,20 @@ impl To {
         id
     }
 
-    /// REPLY (section 11).
-    fn answer(&mut self, from: Option<u32>, ok: bool, moment: u32, text: String) {
+    /// REPLY (section 11): `what` there is to say, and the facts for it.
+    fn reply(&mut self, from: Option<u32>, moment: u32, what: u16, facts: &[u64], texts: &[&[u8]]) {
         let Some(id) = from else {
             return;
         };
-        // Whatever a world sends, the answer fits into its message and is not lost.
-        let text = match text.len() > TEXT_MOST {
-            true => cut(&text, TEXT_MOST - 3),
-            false => text,
-        };
+        let ok = what <= say::BACK;
         let m = Put::new(port::REPLY, id).u8(ok as u8).u32(moment);
-        let m = m.u64(self.code.0).raw(&self.code.1);
-        self.send(W_PORT, m.str(text.as_bytes()));
-    }
-
-    /// An error for the agent: `four` has the names of its lines (12.2).
-    fn refuse(&mut self, from: Option<u32>, moment: u32, what: &[u8], lines: [&str; 3]) {
-        let [why, changed, next] = lines;
-        self.answer(from, false, moment, four(what, why, changed, next));
+        let m = m.u64(self.code.0).raw(&self.code.1).u16(what);
+        let m = facts
+            .iter()
+            .fold(m.u16(facts.len() as u16), |m, fact| m.u64(*fact));
+        // Whatever a world sends, the answer fits into its message and is not lost.
+        let one = |m: Put, text: &&[u8]| m.str(&text[..text.len().min(TEXT_MOST)]);
+        self.send(W_PORT, texts.iter().fold(m.u16(texts.len() as u16), one));
     }
 }
 
@@ -393,8 +384,8 @@ impl Door {
             if world.waits_for_hello() {
                 at = at.min(world.hello_by);
             }
-            if let Some((_, _, until)) = &world.report {
-                at = at.min(*until);
+            if let Some(report) = &world.report {
+                at = at.min(report.until);
             }
         }
         at
@@ -436,8 +427,8 @@ impl Door {
                     step.until = step.until.saturating_add(stopped);
                 }
                 world.hello_by = world.hello_by.saturating_add(stopped);
-                if let Some((_, _, until)) = &mut world.report {
-                    *until += stopped;
+                if let Some(report) = &mut world.report {
+                    report.until += stopped;
                 }
                 if !world.ready {
                     // From now on it can speak.
@@ -456,31 +447,30 @@ impl Door {
         let now = self.now.0;
         let world = &self.worlds[w];
         if let Some(step) = world.waits_for_done().filter(|step| now >= step.until) {
-            let (grace, limit) = (GRACE / SECOND, step.seconds);
-            let why = format!("the world gave no answer {grace} s after the limit of {limit} s");
-            let number = step.number;
-            let changed = format!("not known. If the command still runs, it is job {number}");
-            let good = world.known.good;
-            let next = format!("ask status, or go back to moment {good} with back");
-            self.no_result(w, rec::EXIT_NO_ANSWER, [&why, &changed, &next]);
+            let (limit, number) = (step.seconds as u64, step.number as u64);
+            let facts = [GRACE / SECOND, limit, number, world.known.good as u64];
+            self.no_result(w, rec::EXIT_NO_ANSWER, say::NO_ANSWER, &facts, b"");
         }
         let world = &mut self.worlds[w];
         if world.waits_for_hello() && now >= world.hello_by {
-            let why = "the world says nothing since it was put back";
-            let next = "go back to another moment with back";
-            world.end_line(&mut self.to, [why, NOT_STARTED, next]);
+            world.end_line(&mut self.to, say::NO_HELLO, &[], b"");
         }
-        if world.report.as_ref().is_some_and(|report| now >= report.2) {
-            world.report_without_jobs(&mut self.to);
+        if world
+            .report
+            .as_ref()
+            .is_some_and(|report| now >= report.until)
+        {
+            world.report(&mut self.to, false);
         }
     }
 
     /// The step that runs ends without a DONE: STEP with this `exit` (9.2), and an error.
-    fn no_result(&mut self, w: usize, exit: i32, lines: [&str; 3]) {
+    fn no_result(&mut self, w: usize, exit: i32, what: u16, facts: &[u64], text: &[u8]) {
         if let Some(step) = self.worlds[w].doing.take() {
             self.log(w as u8, rec::STEP, step.record(w as u8, exit));
             let good = self.worlds[w].known.good;
-            self.to.refuse(step.from, good, &step.what, lines);
+            self.to
+                .reply(step.from, good, what, facts, &[&step.what, text]);
         }
     }
 
@@ -514,7 +504,7 @@ impl Door {
     fn ask_back(&mut self, w: usize, back: Back) {
         let world = &mut self.worlds[w];
         // The world is put back again before it could say its HELLO.
-        world.report_without_jobs(&mut self.to);
+        world.report(&mut self.to, false);
         let fields = |m: Put| m.u8(w as u8).u32(back.to).u8(back.by).str(&back.note);
         let id = self.to.ask(W_HISTORY, history::BACK, fields);
         let ended = take(&mut world.line).into();
@@ -523,7 +513,7 @@ impl Door {
 
     /// HOLD: history keeps the world stopped, and only a `back` changes that.
     fn stays_stopped(&mut self, w: usize) {
-        self.worlds[w].stopped = Some(Stopped::Broke);
+        self.worlds[w].stopped = Some(say::BROKE);
         let on = |m: Put| m.u8(w as u8).u8(1);
         self.to.ask(W_HISTORY, history::HOLD, on);
     }
@@ -552,10 +542,10 @@ impl Door {
 
     /// Starts the next step in line, if the world can take one.
     fn begin_step(&mut self, w: usize) -> bool {
-        if let Some((why, next)) = self.stopped(w) {
-            let changed = "not known: nothing runs in the world, so nothing can look";
-            self.no_result(w, rec::EXIT_UNDONE, [&why, changed, next]);
-            self.worlds[w].end_line(&mut self.to, [&why, NOT_STARTED, next]);
+        if let Some((facts, text)) = self.stopped(w) {
+            let what = say::STOPPED_WHILE_IT_RAN;
+            self.no_result(w, rec::EXIT_UNDONE, what, &facts, &text);
+            self.worlds[w].end_line(&mut self.to, say::STOPPED_IN_LINE, &facts, &text);
             return false;
         }
         let world = &mut self.worlds[w];
@@ -566,14 +556,14 @@ impl Door {
             return false;
         };
         let changes = matches!(step.tool, tool::RUN | tool::WRITE);
-        if let Some(news) = world.known.news.take_if(|_| changes) {
+        if let Some((by, to)) = world.known.news.take_if(|_| changes) {
             // The agent does not know yet that the world was put back (10.7).
-            let why = format!("{news} while no step ran, so this call was not done");
-            let changed = format!("what came after that moment is undone. {}", world.jobs());
-            let next = "look what is there, then call it again if you still want it";
-            let good = world.known.good;
-            self.to
-                .refuse(step.from, good, &step.what, [&why, &changed, next]);
+            let facts = world.with_jobs(vec![by as u64, to as u64]);
+            let (good, texts) = (
+                world.known.good,
+                [&step.what[..], world.known.broke.as_bytes()],
+            );
+            self.to.reply(step.from, good, say::NEWS, &facts, &texts);
             return true;
         }
         step.number = world.known.step.saturating_add(1);
@@ -597,33 +587,33 @@ impl Door {
         let (w, number, from) = (get.u8()? as usize, get.u8()?, Some(id));
         let mut args = m.get(10..).filter(|args| args.len() <= ARGS_MOST)?.to_vec();
         if !self.worlds.get(w).is_some_and(|world| world.here) {
-            let why = format!("this PC has no world {w}");
-            let next = "use the agent port of world 0";
-            self.to
-                .refuse(from, 0, b"this call", [&why, "nothing", next]);
+            let texts: [&[u8]; 1] = [b"this call"];
+            self.to.reply(from, 0, say::NO_WORLD, &[w as u64], &texts);
             return Some(());
         }
         let moment = self.worlds[w].known.moment;
         match number {
             tool::STATUS => {
                 get.end()?;
-                let text = self.status(w);
-                self.to.answer(from, true, moment, text);
+                self.status(w, from);
             }
             tool::STEPS => {
                 let (first, count) = (get.u32()?, get.u32()?);
                 get.end()?;
-                let text = self.worlds[w].known.steps(first, count as usize);
-                self.to.answer(from, true, moment, text);
+                let known = &self.worlds[w].known;
+                let lines = known.steps(first, count as usize);
+                let lines: Vec<&[u8]> = lines.iter().map(|line| &line[..]).collect();
+                let facts = [first as u64, known.step as u64];
+                self.to.reply(from, moment, say::STEPS, &facts, &lines);
             }
             tool::BACK => {
                 let (to, note) = (get.u32()?, get.str(MSG_MAX)?.to_vec());
                 get.end()?;
                 let (by, ended) = (rec::BY_AGENT, Vec::new());
                 if self.worlds[w].backs.len() >= BACKS_MOST {
-                    let why = format!("{BACKS_MOST} calls of back wait already");
-                    let lines = [&why, "nothing", "wait for their answers"];
-                    self.to.refuse(from, moment, b"back", lines);
+                    let (facts, texts): (_, [&[u8]; 1]) = ([BACKS_MOST as u64], [b"back"]);
+                    self.to
+                        .reply(from, moment, say::TOO_MANY_BACKS, &facts, &texts);
                 } else {
                     self.worlds[w].backs.push_back(Back {
                         to,
@@ -637,9 +627,9 @@ impl Door {
             _ => {
                 let (what, seconds) = describe(number, &args)?;
                 if self.worlds[w].line.len() >= LINE_MOST {
-                    let why = format!("{LINE_MOST} steps wait in line already");
-                    let next = "wait for their answers, then call it again";
-                    self.to.refuse(from, moment, &what, [&why, "nothing", next]);
+                    let facts = [LINE_MOST as u64];
+                    self.to
+                        .reply(from, moment, say::TOO_MANY_STEPS, &facts, &[&what]);
                     return Some(());
                 }
                 if number == tool::READ {
@@ -681,7 +671,7 @@ impl Door {
                 // but it may run on as a job. It gets its STEP now (10.8).
                 let next = world.known.step.saturating_add(1);
                 if !world.ready && world.jobs.contains(&next) {
-                    let news = world.known.put_back(rec::BY_START);
+                    let news = (rec::BY_START, world.known.moment);
                     world.known.news.get_or_insert(news);
                     let m = histfmt::Put::new().u32(next).u8(w as u8).u8(0).str(b"");
                     let m = m.u32(rec::EXIT_JOB as u32).u64(0);
@@ -690,17 +680,12 @@ impl Door {
                 let world = &mut self.worlds[w];
                 world.ready = true;
                 self.to.send(wire, Put::new(kind::PLACES, id).u16(0));
-                if let Some((from, mut text, _)) = world.report.take() {
-                    text += &format!("\n{}", world.jobs());
-                    self.to.answer(from, true, world.known.moment, text);
-                }
+                world.report(&mut self.to, true);
                 // "On HELLO the door ends all open exchanges of that world"
                 // (section 11). After a put-back none is open any more. A world
                 // that says HELLO in the middle of a step has forgotten the step.
                 if world.waits_for_done().is_some() {
-                    let why = "the world started its talk with the door anew and gives no answer to this step";
-                    let next = "ask status, or go back to a moment with back";
-                    self.no_result(w, rec::EXIT_NO_ANSWER, [why, "not known", next]);
+                    self.no_result(w, rec::EXIT_NO_ANSWER, say::ANEW, &[], b"");
                 }
             }
             kind::DONE => {
@@ -782,21 +767,21 @@ impl Door {
                 let w = get.u8()? as usize;
                 get.end()?;
                 if id == 0 {
-                    self.worlds.get_mut(w)?.stopped = Some(Stopped::NoRoom);
+                    self.worlds.get_mut(w)?.stopped = Some(say::NO_ROOM);
                 }
             }
             history::FAILED => {
                 let (why, count) = (get.u8()?, get.u16()?);
                 let near = (0..count).map(|_| get.u32());
                 let near = near.collect::<Option<Vec<_>>>()?;
-                let text = one_line(get.str(MSG_MAX)?);
+                let text = get.str(MSG_MAX)?;
                 get.end()?;
                 let asks = |world: &World| world.asked.as_ref().is_some_and(|asked| asked.0 == id);
                 if id == 0 || self.going.take_if(|going| going.0 == id).is_some() {
                     // Without a GO in the record the gate never opens again.
-                    self.lost = Some(text);
+                    self.lost = Some(String::from_utf8_lossy(text).into_owned());
                 } else if let Some(w) = self.worlds.iter().position(asks) {
-                    self.failed(w, why, &near, &text);
+                    self.failed(w, why, &near, text);
                 }
                 // Else it was a LOG for a world without room. Its next save finds none either.
             }
@@ -837,8 +822,7 @@ impl Door {
         let world = &mut self.worlds[w];
         if world.broken.is_none() {
             if let Some(step) = step {
-                let (ok, text) = tell::result(&step, self.now.0);
-                self.to.answer(step.from, ok, moment, text);
+                self.result(&step, moment);
             }
             return;
         }
@@ -846,12 +830,9 @@ impl Door {
         // hold a broken world. A break goes back to the one before it (9.3).
         world.known.good = good;
         if let Some(step) = step {
-            let why = "the world broke just when this step had ended";
-            let changed = format!(
-                "the world goes back to moment {good}, before this step. The state after it is moment {moment}, but it may be broken"
-            );
+            let facts = [good as u64, moment as u64];
             self.to
-                .refuse(step.from, good, &step.what, [why, &changed, AGAIN]);
+                .reply(step.from, good, say::BROKE_AFTER, &facts, &[&step.what]);
         }
     }
 
@@ -859,15 +840,9 @@ impl Door {
     fn backed(&mut self, w: usize, back: Back, kept_as: u32) {
         let (to, before) = (back.to, self.worlds[w].known.moment);
         let held = self.worlds[w].stopped.is_some();
-        let kept = match kept_as {
-            KEPT_NOTHING => format!(
-                "The state before is not kept: nothing had changed since moment {before}, or there was no room for it."
-            ),
-            kept => {
-                self.learn_moment(w, kept, rec::WHY_BACK, 0);
-                format!("The state before is kept as moment {kept}.")
-            }
-        };
+        if kept_as != KEPT_NOTHING {
+            self.learn_moment(w, kept_as, rec::WHY_BACK, 0);
+        }
         let undone = self.worlds[w].known.undone(to);
         let body = histfmt::Put::new().u8(w as u8).u32(to).u32(kept_as);
         self.learn(&Rec {
@@ -887,45 +862,39 @@ impl Door {
         world.hello_by = self.now.0 + HELLO_LIMIT;
 
         // The step that runs and those in line end with an error that says so.
-        let who = world.known.put_back(back.by);
         let told = world.doing.is_some() || !back.ended.is_empty();
-        let why = format!("{who} while this step ran");
-        let changed = format!(
-            "the world is at moment {to} again, and what it did after that is undone. If this step ran at that moment already, it goes on there as a job"
-        );
-        self.no_result(w, rec::EXIT_UNDONE, [&why, &changed, AGAIN]);
-        let why = format!("{who} before this step began");
+        let (facts, broke) = ([back.by as u64, to as u64], world.known.broke.clone());
+        let broke = broke.as_bytes();
+        let what = say::BACK_WHILE_IT_RAN;
+        self.no_result(w, rec::EXIT_UNDONE, what, &facts, broke);
         for step in &back.ended {
-            let lines = [&why, NOT_STARTED, AGAIN];
-            self.to.refuse(step.from, to, &step.what, lines);
+            let texts = [&step.what[..], broke];
+            self.to
+                .reply(step.from, to, say::BACK_IN_LINE, &facts, &texts);
         }
         let world = &mut self.worlds[w];
         if told || back.by == rec::BY_AGENT {
             world.known.news = None;
         }
         if back.by == rec::BY_AGENT {
-            let undone = match undone.is_empty() {
-                true => String::from("No step is undone."),
-                false => format!(
-                    "Undone inside the world: step {}.",
-                    cut(&steps_named(&undone), PART_MOST)
-                ),
-            };
-            let about = world.known.about(to);
-            let mut text = format!("You are at moment {to}{about}. {kept}\n{undone}");
-            if !back.note.is_empty() {
-                let note = cut(&one_line(&back.note), PART_MOST);
-                text += &format!("\nYour note: {note}");
-            }
-            world.report = Some((back.from, text, self.now.0 + REPORT_LIMIT));
+            let (why, step) = world.known.about(to);
+            let count = undone.len() as u64;
+            let facts = [to, why as u32, step, kept_as, before, 0].map(u64::from);
+            let undone = undone.iter().take(say::NAMES_MOST).map(|step| *step as u64);
+            world.report = Some(Report {
+                from: back.from,
+                facts: facts.into_iter().chain([count]).chain(undone).collect(),
+                note: back.note,
+                until: self.now.0 + REPORT_LIMIT,
+            });
         }
     }
 
     /// History did not do it.
-    fn failed(&mut self, w: usize, why: u8, near: &[u32], text: &str) {
+    fn failed(&mut self, w: usize, why: u8, near: &[u32], text: &[u8]) {
         let world = &mut self.worlds[w];
         if why == 2 {
-            world.stopped = Some(Stopped::NoRoom);
+            world.stopped = Some(say::NO_ROOM);
         }
         match world.asked.take() {
             None => {}
@@ -933,34 +902,21 @@ impl Door {
                 let Some(step) = world.doing.take() else {
                     return;
                 };
-                let what = step.what.clone();
+                let (what, good) = (step.what.clone(), world.known.good);
                 world.known.ends(step.number, None, "not kept", what);
-                let why = format!("the step ended, but no moment could be kept after it: {text}");
-                let changed = "the step did its work, but the world has stopped, and what it did is lost at the next put-back";
-                let lines = [&why, changed, "tell the owner"];
                 self.to
-                    .refuse(step.from, world.known.good, &step.what, lines);
+                    .reply(step.from, good, say::NOT_KEPT, &[], &[&step.what, text]);
             }
             Some((_, Asked::Back(back))) => {
                 if back.by == rec::BY_FLOOR {
-                    world.stopped.get_or_insert(Stopped::NoWayBack);
+                    world.stopped.get_or_insert(say::NO_WAY_BACK);
                 }
-                let near: Vec<_> = near.iter().map(|moment| format!("{moment}")).collect();
-                let next = match why {
-                    // The disk failed, or the record has no room: no other moment helps.
-                    1 | 2 => String::from("tell the owner"),
-                    _ if near.is_empty() => {
-                        String::from("ask steps for the moments, and try another one")
-                    }
-                    _ => format!(
-                        "choose one of the moments that are there: {}",
-                        near.join(", ")
-                    ),
-                };
+                let near = near.iter().map(|moment| *moment as u64);
+                let facts: Vec<u64> = [why as u64].into_iter().chain(near).collect();
                 let what = format!("back to moment {}", back.to);
-                let lines = [text, "nothing", &next];
-                let moment = world.known.moment;
-                self.to.refuse(back.from, moment, what.as_bytes(), lines);
+                let (moment, texts) = (world.known.moment, [what.as_bytes(), text]);
+                self.to
+                    .reply(back.from, moment, say::NOT_BACK, &facts, &texts);
                 // The steps in line go on as if nothing had been asked.
                 for step in back.ended.into_iter().rev() {
                     world.line.push_front(step);
@@ -1031,9 +987,9 @@ impl World {
     }
 
     /// The steps in line end with the same error.
-    fn end_line(&mut self, to: &mut To, lines: [&str; 3]) {
+    fn end_line(&mut self, to: &mut To, what: u16, facts: &[u64], text: &[u8]) {
         for step in take(&mut self.line) {
-            to.refuse(step.from, self.known.good, &step.what, lines);
+            to.reply(step.from, self.known.good, what, facts, &[&step.what, text]);
         }
     }
 
@@ -1045,27 +1001,29 @@ impl World {
             back.from = None;
             back.ended.iter_mut().for_each(|step| step.from = None);
         }
-        if let Some((from, _, _)) = &mut self.report {
-            *from = None;
+        if let Some(report) = &mut self.report {
+            report.from = None;
         }
     }
 
-    /// The answer to a `back` that is done, if it still waits for HELLO.
-    fn report_without_jobs(&mut self, to: &mut To) {
-        if let Some((from, mut text, _)) = self.report.take() {
-            text += "\nThe world has not said yet which jobs still run in it.";
-            to.answer(from, true, self.known.moment, text);
-        }
-    }
-
-    fn jobs(&self) -> String {
-        match self.jobs.is_empty() {
-            true => String::from("No job runs here."),
-            false => {
-                let jobs = cut(&steps_named(&self.jobs), PART_MOST);
-                format!("Still running here: job {jobs}.")
+    /// The answer to a `back` that is done, if it still waits. `heard`: the
+    /// world has said HELLO, so its jobs are known.
+    fn report(&mut self, to: &mut To, heard: bool) {
+        if let Some(mut report) = self.report.take() {
+            if heard {
+                report.facts[5] = 1;
+                report.facts = self.with_jobs(report.facts);
             }
+            let (moment, note) = (self.known.moment, &report.note[..]);
+            to.reply(report.from, moment, say::BACK, &report.facts, &[note]);
         }
+    }
+
+    /// Facts, and behind them the jobs that still run.
+    fn with_jobs(&self, mut facts: Vec<u64>) -> Vec<u64> {
+        let jobs = self.jobs.iter().take(say::NAMES_MOST);
+        facts.extend(jobs.map(|job| *job as u64));
+        facts
     }
 }
 

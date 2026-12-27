@@ -160,6 +160,36 @@ fn section_11_message_kinds() {
     must_hold(&source("abi"), &tools, "tool numbers of section 11");
 }
 
+/// Section 11 names what a REPLY can say, why a world is stopped, and its
+/// state, each time as a number and a name in capitals: "2 STATUS".
+#[test]
+fn section_11_what_a_reply_says() {
+    let contract = contract();
+    let eleven = section(&contract, "## 11. ");
+    let from = eleven.find("A REPLY has no sentences.").unwrap();
+    let to = eleven.find("**Flow control.**").unwrap();
+    let words: Vec<&str> = eleven[from..to]
+        .split([' ', ',', ':', '.', '\n'])
+        .filter(|word| !word.is_empty())
+        .collect();
+    let names = words.windows(2).filter_map(|two| {
+        let (number, name) = (two[0].parse::<u16>().ok()?, two[1]);
+        let capitals = |c: char| c.is_ascii_uppercase() || c == '_';
+        (name.len() > 3 && name.chars().all(capitals)).then_some((number, name))
+    });
+    let mut wanted: Vec<String> = names
+        .enumerate()
+        .map(|(at, (number, name))| {
+            let kind = if at < 19 { "u16" } else { "u8" };
+            format!("pubconst{name}:{kind}={number};")
+        })
+        .collect();
+    assert_eq!(wanted.len(), 19 + 5 + 5, "{wanted:?}");
+    wanted.push(String::from("pubconstNAMES_MOST:usize=2_000;"));
+    assert!(eleven[from..to].contains("names at most 2,000"));
+    must_hold(&source("abi"), &wanted, "what a REPLY of section 11 says");
+}
+
 #[test]
 fn kinds_are_all_different() {
     use abi::kinds::*;

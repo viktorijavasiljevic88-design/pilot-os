@@ -1,18 +1,20 @@
-//! What the agent and the owner read: the answers to `status`, `steps` and a
-//! finished step (contract, 12.2), the strip and the list of steps (13.1).
+//! The answers to `status`, `steps` and a finished step (contract, 12.2), and
+//! what the owner reads: the strip and the list of steps (13.1).
 
 use super::learn::{Known, Line};
-use super::{BREAKS_MOST, Door, PART_MOST, SECOND, Step, Stopped, TEXT_MOST};
-use crate::text::{cut, four, one_line, output, seconds};
-use abi::kinds::{screen, tool};
+use super::{BREAKS_MOST, Door, SECOND, Step};
+use abi::kinds::{say, screen, tool};
 use abi::{LOOK_BROKEN, LOOK_PAUSED, W_SCREEN, rec};
 use alloc::format;
 use alloc::string::String;
+use alloc::vec;
 use alloc::vec::Vec;
 use rt::Put;
 
 /// How many lines of the list of steps fit on the screen (rows 2 to 46).
 const PAGE_LINES: usize = 45;
+/// The most lines that `steps` gives (12.1).
+const STEPS_MOST: usize = 50;
 /// From so many percent on the strip says how full the record is (9.6).
 const WARN_AT: u8 = 70;
 
@@ -28,129 +30,75 @@ pub(super) fn how(tool: u8, exit: i32) -> String {
     })
 }
 
-/// The answer to a finished step: did it work, and the text (12.2).
-pub(super) fn result(step: &Step, now: u64) -> (bool, String) {
-    let Some(done) = &step.done else {
-        return (false, String::new());
-    };
-    let took = seconds(now.saturating_sub(step.began + step.stopped));
-    let (len, job) = (done.len, done.job);
-    if !done.ok {
-        let next = match step.tool {
-            tool::READ => "look at its folder with run, for example ls -la",
-            tool::WRITE => "check the path and the text, then call write again",
-            tool::JOB => "look at the numbers with steps",
-            _ => "check \"dir\", or look around with another run",
-        };
-        let why = one_line(&done.text);
-        return (false, four(&step.what, &why, "nothing", next));
-    }
-    let mut args = histfmt::Get(&step.args);
-    let mut text = match step.tool {
-        tool::RUN if job != 0 => format!(
-            "still running after {took} as job {}, {len} bytes so far. Use job to wait more or to stop it",
-            step.number
-        ),
-        tool::RUN => format!("exit {}, {took}, {len} bytes", done.exit),
-        tool::JOB if job != 0 => format!("job {job} still runs, {len} bytes so far"),
-        tool::JOB => format!("{}: exit {}, {len} bytes", one_line(&step.what), done.exit),
-        tool::READ => {
-            let from = args.str().and_then(|_| args.u64()).unwrap_or(0);
-            let bytes = done.text.len();
-            let end = from.saturating_add(bytes as u64);
-            let more = match end < len {
-                true => format!(". Read on with from {end}"),
-                false => String::new(),
-            };
-            format!("{bytes} bytes from byte {from}, the file has {len}{more}")
-        }
-        _ => {
-            let path = cut(&one_line(step.what.get(6..).unwrap_or(b"")), PART_MOST);
-            format!("written: {path} has {len} bytes now")
-        }
-    };
-    if step.stopped > 0 {
-        let stopped = seconds(step.stopped);
-        text += &format!(". The owner stopped the PC for {stopped} meanwhile");
-    }
-    // The whole output is in a file of the step that ran the command.
-    let of = match step.tool {
-        tool::RUN => Some(step.number),
-        tool::JOB => args.u32(),
-        _ => None,
-    };
-    if let Some(of) = of {
-        text += &output(&done.text, len, TEXT_MOST - text.len(), of);
-    } else if step.tool == tool::READ && !done.text.is_empty() {
-        text.push('\n');
-        text += &String::from_utf8_lossy(&done.text);
-    }
-    (true, text)
-}
-
 impl Door {
-    /// Why nothing can run in this world, and what helps.
-    pub(super) fn stopped(&self, w: usize) -> Option<(String, &'static str)> {
-        if let Some(text) = &self.lost {
-            return Some((format!("nothing runs any more: {text}"), "tell the owner"));
-        }
-        let world = &self.worlds[w];
-        let (why, next) = match world.stopped? {
-            Stopped::Broke => (
-                format!(
-                    "broke {BREAKS_MOST} times and no step was finished in between, so it stays stopped. The last time: {}",
-                    world.known.broke
-                ),
-                "go back to an older moment with back",
-            ),
-            Stopped::NoWayBack => (
-                String::from("broke, and its last good moment is damaged on the disk"),
-                "go back to another moment with back",
-            ),
-            Stopped::NoRoom => (
-                String::from(
-                    "has used up its part of the record, so nothing that it does can be kept",
-                ),
-                "tell the owner",
-            ),
-            Stopped::Damaged => (
-                String::from("is damaged on the disk: none of its moments is whole"),
-                "tell the owner",
-            ),
+    /// The answer to a finished step (12.2).
+    pub(super) fn result(&mut self, step: &Step, moment: u32) {
+        let Some(done) = &step.done else {
+            return;
         };
-        Some((format!("world {w} {why}"), next))
+        let (what, facts) = match done.ok {
+            false => (say::FAILED, vec![step.tool as u64]),
+            true => {
+                let mut args = histfmt::Get(&step.args);
+                // The step that ran the command, or the first byte that `read` wants.
+                let of = match step.tool {
+                    tool::RUN => step.number as u64,
+                    tool::JOB => args.u32().unwrap_or(0) as u64,
+                    _ => args.str().and_then(|_| args.u64()).unwrap_or(0),
+                };
+                let took = self.now.0.saturating_sub(step.began + step.stopped);
+                let (exit, job) = (done.exit as i64 as u64, done.job as u64);
+                let tool = step.tool as u64;
+                (
+                    say::RESULT,
+                    vec![tool, of, took, step.stopped, exit, job, done.len],
+                )
+            }
+        };
+        self.to
+            .reply(step.from, moment, what, &facts, &[&step.what, &done.text]);
     }
 
-    pub(super) fn status(&self, w: usize) -> String {
+    /// Why nothing can run in this world: the number of the reason, the world
+    /// and the count of breaks, and what is known about it.
+    pub(super) fn stopped(&self, w: usize) -> Option<([u64; 3], Vec<u8>)> {
+        let world = &self.worlds[w];
+        let (why, text) = match &self.lost {
+            Some(text) => (say::LOST, text),
+            None => (world.stopped?, &world.known.broke),
+        };
+        let facts = [why as u64, w as u64, BREAKS_MOST as u64];
+        Some((facts, Vec::from(text.as_bytes())))
+    }
+
+    pub(super) fn status(&mut self, w: usize, from: Option<u32>) {
         let (world, known) = (&self.worlds[w], &self.worlds[w].known);
+        let stopped = self.stopped(w);
         let state = match world.look {
-            _ if world.broken.is_some() => String::from("broken; it goes back by itself"),
-            look => match self.stopped(w) {
-                Some((why, next)) => format!("stopped. {why}. What helps: {next}"),
-                None if look == LOOK_BROKEN => String::from("broken"),
-                None if look == LOOK_PAUSED => String::from("paused for a moment"),
-                None if !world.ready => String::from("starting"),
-                None => String::from("running"),
-            },
+            _ if world.broken.is_some() => say::BROKEN,
+            _ if stopped.is_some() => say::STOPPED,
+            LOOK_BROKEN => say::BROKEN,
+            LOOK_PAUSED => say::PAUSED,
+            _ if !world.ready => say::STARTING,
+            _ => say::RUNNING,
         };
+        let ([why, _, breaks], text) = stopped.unwrap_or_default();
         let saved = known.moments.get(&known.moment).map_or(0, |at| at.time);
-        let running = match &world.doing {
-            None => String::from("no step"),
-            Some(step) => format!(
-                "step {} for {}: {}",
-                step.number,
-                seconds(self.now.0.saturating_sub(step.began + step.stopped)),
-                cut(&one_line(&step.what), PART_MOST)
-            ),
-        };
-        format!(
-            "world {w}: {state}\nmoment {}, saved {} s ago; newest step {}\nrunning now: {running}\nwaiting in line: {}\n{}\nplaces: none. This build has no way out, so nothing can leave this computer",
-            known.moment,
-            self.now.1.saturating_sub(saved) / SECOND, // an age in whole seconds
-            known.step,
-            world.line.len(),
-            world.jobs(),
-        )
+        let age = self.now.1.saturating_sub(saved) / SECOND; // in whole seconds
+        let (mut step, mut ran, mut what): (_, _, &[u8]) = (0, 0, b"");
+        if let Some(doing) = &world.doing {
+            let since = doing.began + doing.stopped;
+            (step, ran, what) = (doing.number, self.now.0.saturating_sub(since), &doing.what);
+        }
+        let (moment, newest) = (known.moment as u64, known.step as u64);
+        let (step, line) = (step as u64, world.line.len() as u64);
+        let state = state as u64;
+        let facts = vec![
+            why, w as u64, breaks, state, moment, age, newest, step, ran, line,
+        ];
+        let (facts, moment) = (world.with_jobs(facts), known.moment);
+        self.to
+            .reply(from, moment, say::STATUS, &facts, &[&text, what]);
     }
 
     /// The most important thing that the strip has no field for (section 11).
@@ -162,10 +110,10 @@ impl Door {
         for world in here() {
             let text = match world.stopped {
                 None => continue,
-                Some(Stopped::Damaged) => "IS DAMAGED",
-                Some(Stopped::NoRoom) => "IS STOPPED: ITS RECORD IS FULL",
-                Some(Stopped::Broke) => "BROKE 3 TIMES: IT STAYS STOPPED",
-                Some(Stopped::NoWayBack) => "IS STOPPED: IT CANNOT GO BACK",
+                Some(say::DAMAGED) => "IS DAMAGED",
+                Some(say::NO_ROOM) => "IS STOPPED: ITS RECORD IS FULL",
+                Some(say::BROKE) => "BROKE 3 TIMES: IT STAYS STOPPED",
+                Some(_) => "IS STOPPED: IT CANNOT GO BACK",
             };
             return format!("WORLD {} {text}", world.number);
         }
@@ -241,7 +189,8 @@ impl Door {
 
 impl Known {
     /// The answer to the tool `steps`: from the oldest line to the newest.
-    pub fn steps(&self, from: u32, count: usize) -> String {
+    pub fn steps(&self, from: u32, count: usize) -> Vec<Vec<u8>> {
+        let count = count.min(STEPS_MOST);
         let first = match from {
             0 => self.list.len().saturating_sub(count),
             // Lines without a step (breaks, put-backs) stand between the steps.
@@ -250,19 +199,8 @@ impl Known {
                 first.unwrap_or(self.list.len())
             }
         };
-        let all = self.list.iter().skip(first).take(count);
-        let mut lines: Vec<String> = all.map(|line| one_line(&line.shown())).collect();
-        while lines.iter().map(|line| line.len() + 1).sum::<usize>() > TEXT_MOST {
-            lines.remove(0);
-        }
-        match lines.is_empty() {
-            true => format!(
-                "no step from {} on. The newest is {}",
-                from.max(1),
-                self.step
-            ),
-            false => lines.join("\n"),
-        }
+        let lines = self.list.iter().skip(first).take(count);
+        lines.map(Line::shown).collect()
     }
 }
 

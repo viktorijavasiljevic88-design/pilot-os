@@ -6,7 +6,7 @@
 //! `cargo test -p port --features bad_mcp`.
 
 use abi::WORLDS;
-use abi::kinds::{port as kind, tool};
+use abi::kinds::{port as kind, say, tool};
 use port::mcp::{Do, Mcp};
 use rt::Put;
 use serde_json::{Value, json};
@@ -60,14 +60,24 @@ fn nth(world: u32, n: u32) -> u32 {
     1 + world + n * WORLDS
 }
 
-fn reply(id: u32, ok: u8, moment: u32, code_no: u64, text: &[u8]) -> Vec<u8> {
-    Put::new(kind::REPLY, id)
-        .u8(ok)
-        .u32(moment)
+/// A REPLY as the door sends it: what there is to say, and the facts for it.
+fn reply(id: u32, code_no: u64, what: u16, facts: &[u64], texts: &[&[u8]]) -> Vec<u8> {
+    let code = [0x9a, 0xb3, 0xc0, 0xd1, 0x5e, 0x77, 0xf2, 0x04];
+    let m = Put::new(kind::REPLY, id)
+        .u8((what <= say::BACK) as u8)
+        .u32(58)
         .u64(code_no)
-        .raw(&[0x9a, 0xb3, 0xc0, 0xd1, 0x5e, 0x77, 0xf2, 0x04])
-        .str(text)
-        .done()
+        .raw(&code)
+        .u16(what)
+        .u16(facts.len() as u16);
+    let m = facts.iter().fold(m, |m, fact| m.u64(*fact));
+    let m = m.u16(texts.len() as u16);
+    texts.iter().fold(m, |m, text| m.str(text)).done()
+}
+
+/// The answer to `steps`, with this one line.
+fn one_step(id: u32, line: &[u8]) -> Vec<u8> {
+    reply(id, 0, say::STEPS, &[0, 1], &[line])
 }
 
 fn answered(mcp: &mut Mcp, m: &[u8]) -> Vec<Value> {
@@ -370,7 +380,20 @@ fn a_reply_becomes_the_result() {
     tool_of(mcp, &call(42, "run", json!({"cmd": "x"})));
     let result = |text: &str, error: bool| json!({"content": [{"type": "text", "text": text}], "isError": error});
 
-    let got = answered(mcp, &reply(ids[1], 1, 58, 0, b"exit 0, 1.2 s, 2 bytes\nhi"));
+    let run = |code_no, out: &[u8]| {
+        let facts = [
+            tool::RUN as u64,
+            7,
+            1_250_000_000,
+            0,
+            0,
+            0,
+            out.len() as u64,
+        ];
+        let id = if code_no == 0 { ids[1] } else { ids[0] };
+        reply(id, code_no, say::RESULT, &facts, &[b"run x", out])
+    };
+    let got = answered(mcp, &run(0, b"hi"));
     assert_eq!(got.len(), 1);
     assert_eq!(got[0]["id"], 42);
     assert_eq!(
@@ -378,23 +401,20 @@ fn a_reply_becomes_the_result() {
         result("exit 0, 1.2 s, 2 bytes\nhi\n[moment 58, no record]", false)
     );
     // The same reply a second time answers nothing.
-    assert_eq!(
-        answered(mcp, &reply(ids[1], 1, 58, 0, b"hi")),
-        Vec::<Value>::new()
-    );
+    assert_eq!(answered(mcp, &run(0, b"hi")), Vec::<Value>::new());
 
     // With a record, the last line is that of 12.2.
-    let got = answered(mcp, &reply(ids[0], 1, 58, 1240, b"x\n"));
-    assert_eq!(
-        got[0]["result"],
-        result("x\n[moment 58, record 1240-9ab3c0d15e77f204]", false)
-    );
+    let got = answered(mcp, &run(1240, b"x\n"));
+    let text = "exit 0, 1.2 s, 2 bytes\nx\n[moment 58, record 1240-9ab3c0d15e77f204]";
+    assert_eq!(got[0]["result"], result(text, false));
 
     // An error keeps its four lines and gets no more.
-    let four = "failed: read x\nwhy: there is no such file\nchanged: nothing\nnext: look";
+    let four = "failed: read x\nwhy: there is no such file\nchanged: nothing\n\
+                next: look at its folder with run, for example ls -la";
     tool_of(mcp, &call(43, "status", json!({})));
-    let got = answered(mcp, &reply(ids[2], 0, 58, 0, four.as_bytes()));
-    assert_eq!(got[0]["result"], result(four, true));
+    let texts: [&[u8]; 2] = [b"read x", b"there is no such file"];
+    let m = reply(ids[2], 0, say::FAILED, &[tool::READ as u64], &texts);
+    assert_eq!(answered(mcp, &m)[0]["result"], result(four, true));
 }
 
 #[test]
@@ -410,9 +430,11 @@ fn a_text_that_is_not_utf_8_or_too_long_still_becomes_an_answer() {
     .enumerate()
     {
         tool_of(mcp, &call(5, "status", json!({})));
-        let got = answered(mcp, &reply(nth(0, number as u32), 1, 3, 0, text));
+        let facts = [tool::READ as u64, 0, 0, 0, 0, 0, text.len() as u64];
+        let id = nth(0, number as u32);
+        let got = answered(mcp, &reply(id, 0, say::RESULT, &facts, &[b"read x", text]));
         let shown = got[0]["result"]["content"][0]["text"].as_str().unwrap();
-        assert!(shown.ends_with("[moment 3, no record]"), "{shown}");
+        assert!(shown.ends_with("[moment 58, no record]"), "{shown}");
         assert!(
             shown.len() <= 8_000,
             "{} bytes from {} bytes",
@@ -432,16 +454,16 @@ fn a_new_client_does_not_get_the_answers_of_the_old_one() {
     );
     tool_of(mcp, &call(3, "status", json!({})));
     assert_eq!(
-        answered(mcp, &reply(nth(0, 0), 1, 3, 0, b"late")),
+        answered(mcp, &one_step(nth(0, 0), b"late")),
         Vec::<Value>::new()
     );
-    let now = answered(mcp, &reply(nth(0, 1), 1, 3, 0, b"now"));
+    let now = answered(mcp, &one_step(nth(0, 1), b"now"));
     assert_eq!(now[0]["id"], 3);
     // And a request that the agent has cancelled gets none either.
     tool_of(mcp, &call(4, "status", json!({})));
     let cancel = r#"{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":4}}"#;
     assert_eq!(take(mcp, format!("{cancel}\n").as_bytes()), []);
-    let none = answered(mcp, &reply(nth(0, 2), 1, 3, 0, b"x"));
+    let none = answered(mcp, &one_step(nth(0, 2), b"x"));
     assert_eq!(none, Vec::<Value>::new());
 }
 
@@ -461,7 +483,7 @@ fn an_answer_reaches_only_the_agent_that_has_asked() {
         }
     }
     for (world, id, tool) in open {
-        let m = reply(tool, 1, 3, 0, b"x");
+        let m = one_step(tool, b"x");
         let [mine, other] = [world, 1 - world].map(|w| answered(&mut agents[w], &m));
         assert_eq!((mine.len(), other.len()), (1, 0));
         assert_eq!(mine[0]["id"], id);
@@ -543,13 +565,9 @@ fn random_bytes_never_make_it_panic() {
                 mcp.from_agent(piece, &mut out);
             }
             // The door, with ids that are open, and with rubbish.
-            let mut m = reply(
-                random.below(8) as u32,
-                random.below(3) as u8,
-                1,
-                random.below(2) as u64,
-                &bytes,
-            );
+            let (id, code_no) = (random.below(8) as u32, random.below(2) as u64);
+            let (what, facts) = (random.below(30) as u16, [random.next(), 1]);
+            let mut m = reply(id, code_no, what, &facts, &[&bytes]);
             for _ in 0..random.below(3) {
                 let at = random.below(m.len());
                 match random.below(2) {

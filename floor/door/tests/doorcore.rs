@@ -4,6 +4,7 @@
 //! With the broken build `bad_noreturn` the tests about breaks fail, as they
 //! must: `cargo test -p door --features bad_noreturn`.
 
+use ::port::words;
 use abi::kinds::{history, port, screen, tool, world as kind};
 use abi::{
     LOOK_BROKEN, LOOK_RUNNING, NO_LIMIT, W_HISTORY, W_PORT, W_SCREEN, W_WORLD, WHO_FLOOR,
@@ -262,18 +263,17 @@ impl Bench {
     }
 }
 
+/// A REPLY has only facts. The tests look at the words that the port makes from
+/// them, because that is what the agent reads.
 fn read_reply(m: &[u8]) -> Reply {
-    let (what, id, mut get) = Get::open(m).unwrap();
-    assert_eq!(what, port::REPLY);
-    let (ok, moment) = (get.u8().unwrap(), get.u32().unwrap());
-    get.raw(8 + 8).unwrap(); // the record code: `the_record_code_and_how_full_it_is`
-    let text = String::from_utf8(get.str(65_536).unwrap().to_vec()).unwrap();
-    get.end().unwrap();
+    let reply = words::read(m).expect("a good REPLY");
+    let (id, ok, moment, text) = (reply.id, reply.ok, reply.moment, reply.text);
     assert!(text.len() <= 7_900, "{} bytes", text.len());
-    if ok == 0 {
+    assert!(!text.contains("nobody knows what that means"), "{text}");
+    if !ok {
         assert_four(&text);
     }
-    (id, ok, moment, text)
+    (id, ok as u8, moment, text)
 }
 
 fn assert_four(text: &str) {

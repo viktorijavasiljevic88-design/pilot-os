@@ -143,6 +143,7 @@ dependencies = [
  "abi",
  "histfmt",
  "history",
+ "port",
  "rt",
 ]
 

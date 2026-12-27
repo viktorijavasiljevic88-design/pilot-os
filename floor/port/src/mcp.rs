@@ -17,6 +17,7 @@
 //! WHAT IS LEFT OUT. The tools for sending (`send`, `sent`, `withdraw`,
 //! `wait`) are not in the list, because there is no real door that could send.
 
+use crate::words;
 use abi::WORLDS;
 use abi::kinds::{port as kind, tool};
 use alloc::collections::BTreeMap;
@@ -24,13 +25,11 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::mem::take;
-use rt::{Get, Put};
+use rt::Put;
 use serde_json::{Map, Value};
 
 /// The most bytes of one line, without its line end (12).
 const LINE_MOST: usize = 64_000;
-/// The most bytes of the text of an answer (12.2).
-const ANSWER_MOST: usize = 8_000;
 /// Versions of the protocol that this server speaks. An unknown one gets the first.
 const VERSIONS: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 
@@ -129,43 +128,15 @@ impl Mcp {
     /// Takes one message of the door. One that is not a good REPLY, or that
     /// answers nothing that is open, is dropped (section 11).
     pub fn from_door(&mut self, m: &[u8], out: &mut Vec<Do>) {
-        if let Some((id, ok, text)) = self.reply(m) {
-            let text = Value::String(text);
-            let result = format!(
-                r#"{{"content":[{{"type":"text","text":{text}}}],"isError":{}}}"#,
-                !ok
-            );
+        let Some(reply) = words::read(m) else {
+            return;
+        };
+        if let Some(id) = self.open.remove(&reply.id) {
+            let (error, text) = (!reply.ok, Value::String(reply.whole()));
+            let result =
+                format!(r#"{{"content":[{{"type":"text","text":{text}}}],"isError":{error}}}"#);
             out.push(answer(&id, "result", &result));
         }
-    }
-
-    /// Reads a REPLY: the id that the agent gave, `ok`, and the text of the answer.
-    fn reply(&mut self, m: &[u8]) -> Option<(Value, bool, String)> {
-        let (what, id, mut get) = Get::open(m)?;
-        let (ok, moment, code_no) = (get.u8()?, get.u32()?, get.u64()?);
-        let code = u64::from_be_bytes(get.raw(8)?.try_into().ok()?);
-        let text = get.str(abi::MSG_MAX)?;
-        get.end()?;
-        if what != kind::REPLY || ok > 1 {
-            return None;
-        }
-        let id = self.open.remove(&id)?;
-        // A command can write any bytes. JSON takes only UTF-8.
-        let mut text = String::from_utf8_lossy(text).into_owned();
-        // An error has exactly four lines and no moment (12.2).
-        let last = match (ok, code_no) {
-            (0, _) => String::new(),
-            (_, 0) => format!("[moment {moment}, no record]"),
-            _ => format!("[moment {moment}, record {code_no}-{code:016x}]"),
-        };
-        text.truncate(text.floor_char_boundary(ANSWER_MOST - 1 - last.len()));
-        if ok == 1 {
-            if !text.is_empty() && !text.ends_with('\n') {
-                text.push('\n');
-            }
-            text += &last;
-        }
-        Some((id, ok == 1, text))
     }
 
     /// One whole line of the agent.

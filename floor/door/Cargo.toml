@@ -20,8 +20,10 @@ histfmt = { path = "../../crates/histfmt" }  # only `Rec`, `Put` and `Get`: the 
 rt = { workspace = true }
 
 # tests/record.rs plays the door against the real history on a disk in memory.
+# The port has the words for the facts that the door gives.
 [dev-dependencies]
 history = { path = "../history" }
+port = { path = "../port" }
 
 # Broken builds (contract 15.8). Each feature removes exactly one protection.
 [features]

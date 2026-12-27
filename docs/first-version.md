@@ -969,7 +969,7 @@ After a SHOW the door sends a new PAGE at every change of that view, until the n
 
 In STRIP the list holds the worlds in the order of their numbers, at most two. `state` is the number that LOOK gives (section 7): 0 empty, 1 paused, 2 running, 3 broken. `saved_at` counts from 1970. A `code_no` of 0 means that there is no record that can be used, because the disk failed; then the strip says `no record`. `older` is the number of 9.5. What else the strip must say is text in `alert`, the most important one first: the text of FAILED with id 0; `WORLD 0 IS DAMAGED` (none of its moments is whole); `WORLD 0 IS STOPPED: ITS RECORD IS FULL`; `WORLD 0 BROKE 3 TIMES: IT STAYS STOPPED`; `WORLD 0 IS STOPPED: IT CANNOT GO BACK` (it broke, and the moment it goes back to is damaged); `WORLD 0 IS AT 57: MOMENT 58 IS DAMAGED` (9.5, point 5); the two warnings of 9.6. A STRIP with more than two worlds or with an `older` above 2 is dropped and counted.
 
-**Door and port, wire 2.** 0681 `TOOL` from port: world u8, tool u8, arguments. 0601 `REPLY` from the door: ok u8, moment u32, code_no u64, code [8], text str.
+**Door and port, wire 2.** 0681 `TOOL` from port: world u8, tool u8, arguments. 0601 `REPLY` from the door: ok u8, moment u32, code_no u64, code [8], say u16, list of u64, list of str.
 
 | Tool | Arguments |
 |---|---|
@@ -984,6 +984,30 @@ In STRIP the list holds the worlds in the order of their numbers, at most two. `
 | 9 sent | number u32, 0 = the newest 50 |
 | 10 withdraw | number u32 |
 | 11 wait | number u32, seconds u32 |
+
+A REPLY has no sentences. `say` is the number of what there is to say. The list of u64 has the numbers for it and the list of str the texts, and `port` makes the words of 12.2 from them. So this part of the door needs no trust: a wrong word can mislead an agent, but it lets nothing out and changes nothing. The owner never reads these words. What stands on the screen comes from the door as text (wire 0). A number or a text that is missing counts as 0 or as empty, and with a `say` that it does not know the port says so. From 11 on these are errors, with `ok` 0. Their first text is always the call: `run make`.
+
+| `say` | Meaning | Numbers | Texts |
+|---|---|---|---|
+| 1 RESULT | a step has ended | tool, of, how long it ran, how long the PC was stopped meanwhile, exit, job, len; `of` is the step that ran the command (`run`, `job`) or the first byte (`read`) | the call, the output |
+| 2 STATUS | | why it is stopped or 0, world, breaks, state, moment, its age in seconds, newest step, the step that runs or 0, how long it has run, steps in line, then the jobs | the last break, the call that runs |
+| 3 STEPS | | from, newest step | a line for each step |
+| 4 BACK | the world is at another moment | the moment, `why` and `step` of its record, `kept_as`, the moment before, 1 if the jobs are known, how many steps are undone, then the undone steps, then the jobs | the note |
+| 11 FAILED | the tool did not do its work | tool | the call, why |
+| 12 NO_WORLD | this PC has no such world | world | the call |
+| 13 TOO_MANY_STEPS | | how many wait in line | the call |
+| 14 TOO_MANY_BACKS | | how many wait | the call |
+| 15 NO_ANSWER | nothing came in time | seconds after the limit, the limit, step, last good moment | the call |
+| 16 NO_HELLO | the world has said nothing since it was put back | | the call |
+| 17 ANEW | the world has begun its talk with the door anew | | the call |
+| 18 NEWS | the world was put back while no step ran (10.7) | by, to, then the jobs | the call, the last break |
+| 19 STOPPED_IN_LINE, 20 STOPPED_WHILE_IT_RAN | the world stays stopped | why it is stopped, world, breaks | the call, the last break |
+| 21 BACK_IN_LINE, 22 BACK_WHILE_IT_RAN | the world was put back | by, to | the call, the last break |
+| 23 BROKE_AFTER | it broke when the step had just ended | last good moment, the moment of the step | the call |
+| 24 NOT_KEPT | the step ended, but its moment found no room or no disk | | the call, why |
+| 25 NOT_BACK | history did not go back | `why` of its FAILED, then the nearest moments | the call, why |
+
+Why a world is stopped: 1 BROKE three times, 2 NO_WAY_BACK because its last good moment is damaged, 3 NO_ROOM in the record, 4 DAMAGED, 5 LOST: nothing runs any more. State: 1 RUNNING, 2 STARTING, 3 PAUSED, 4 BROKEN, 5 STOPPED. Times are in ns if nothing else is said. A list of undone steps or of jobs names at most 2,000. A text has at most 8,000 bytes.
 
 **Flow control.** The door takes the next PART from a sender only when the world's wire has room. The sender then stops reading from net, and net stops reading from the network.
 
@@ -1025,7 +1049,7 @@ Instructions text: *"You are root in a whole computer called a world. You may ch
 
 ### 12.2 Answers
 
-Plain text, up to 8,000 bytes. An answer that is no error ends with the saved moment and the record code:
+Plain text, up to 8,000 bytes. `port` writes it from the facts that the door gives (`REPLY`, section 11). An answer that is no error ends with the saved moment and the record code:
 
 ```
 exit 0, 1.2 s, 16 bytes
@@ -1151,7 +1175,7 @@ Every program with real decisions is two pieces: a **library without any kernel 
 | `floor/screen` | `view`, keyboard table, font | seal, rt | floorsim draws the screens as text |
 | `floor/sender` | `sendcore` | seal, rt | on the host against `bench/servers.py` |
 | `floor/net` | card, TCP/IP, names | rt | QEMU with a small test sender |
-| `floor/port` | `mcp`, serial ports | rt | the official Python client through floorsim |
+| `floor/port` | `mcp`, `words` (the sentences of 12.2), serial ports | rt | the official Python client through floorsim |
 | `world/worldsys` | the world kernel | abi | worldhost (15.4): real programs on day one |
 | `tools/image` | makes `disk.img` from a JSON file | histfmt | `check.py` |
 | `tools/check.py` | the checker of 9.7 | nothing | damaged disks |
@@ -1170,7 +1194,7 @@ Every program with real decisions is two pieces: a **library without any kernel 
 
 ### 14.2 Interfaces of the floor
 
-Each `mod` is one library. `rt`, `checks`, `histfmt` and `seal` are crates. `doorcore`, `view`, `sendcore` and `mcp` are modules with that name in the library half of their program's crate, and that crate has the name of its folder: `screen::view`. They compile as written; function bodies are left out, and private fields only hold a place.
+Each `mod` is one library. `rt`, `checks`, `histfmt` and `seal` are crates. `doorcore`, `view`, `sendcore`, `mcp` and `words` are modules with that name in the library half of their program's crate, and that crate has the name of its folder: `screen::view`. They compile as written; function bodies are left out, and private fields only hold a place.
 
 ```rust
 pub mod rt {        // crates/rt: used by every floor program
@@ -1312,6 +1336,11 @@ pub mod mcp {       // floor/port: JSON text on one side, door messages on the o
         pub fn from_agent(&mut self, bytes: &[u8], out: &mut Vec<Do>);
         pub fn from_door(&mut self, m: &[u8], out: &mut Vec<Do>);
     }
+}
+pub mod words {     // floor/port: the sentences of 12.2, from the facts of a REPLY
+    pub struct Reply { pub id: u32, pub ok: bool, pub moment: u32, pub text: String, pub last: String }   // last = the moment and the record code
+    impl Reply { pub fn whole(self) -> String; }       // as the agent gets it
+    pub fn read(m: &[u8]) -> Option<Reply>;
 }
 ```
 
