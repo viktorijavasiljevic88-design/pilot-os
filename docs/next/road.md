@@ -267,7 +267,7 @@ The rules of the challenge, as a proposal for decision 7: the target is a secret
 | N8 | Challenge server | N6; decision 7 | C1 to C4 | 0 |
 | N9 | Packet for the reviewer | version 1 | V1 | 0 |
 | N10 | Rung C of linux-programs.md: headless Chromium, databases, Go, Rust, Java; the page for clock reads; AVX | N2, N3 | UC1 to UC11 | 100 to 200 for AVX |
-| N11 | Speed of the Linux layer; several processors | N1, N2 | B6, B8, B10, B11; S1 to S4 | 130 to 250 for the call path; 500 to 900 for processors |
+| N11 | Speed of the Linux layer; protections against processors that leak data from one program to another (Spectre and its kin; they cost time in each call, so both are designed together; not estimated); several processors | N1, N2 | B6, B8, B10, B11; S1 to S4 | 130 to 250 for the call path; 500 to 900 for processors |
 | N12 | Tools with short output; count of model calls per task | N3 | X2 of speed.md, 6.4 | 0 |
 | N13 | First real PC | stage 3 passed | M1 to M5 | not estimated; likely the largest |
 | N14 | Linux guest | N13, or earlier by decision 22 | G1 to G6 | 1,000 to 1,600 for Intel; 400 to 700 more for a graphics card |

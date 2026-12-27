@@ -33,7 +33,7 @@ Contents: 1 What version 1 is, 2 Rules, 3 Shape and trust, 4 Start, 5 Memory lay
 - One MCP connection per world for an agent, over a serial port. A scripted agent for the tests.
 - A BusyBox shell with its usual tools (build step 4), then Node and npm, unchanged (build step 5).
 
-**Not in version 1:** real PCs, USB, an installer, NVMe, several processors, a Linux guest, phone approval, an AI model inside a world, disk encryption (keys are sealed), trial copies of a world, signed start, AVX, TLS 1.2, changing places on the screen (they come from the image file), a record that can grow.
+**Not in version 1:** real PCs, USB, an installer, NVMe, several processors, a Linux guest, phone approval, an AI model inside a world, disk encryption (keys are sealed), trial copies of a world, signed start, AVX, protections against processors that leak data from one program to another (Spectre and its kin), TLS 1.2, changing places on the screen (they come from the image file), a record that can grow.
 
 **npm.** The owner of the project asked whether tools like npm will work. The answer is yes, so npm shapes every layer from the first day: programs that start programs, shared libraries, threads, memory that is writable and runnable at once, worlds of 1 GB and more. The last build step, 5, is npm. If steps 1 to 4 pass and step 5 does not yet, show the result as a test build, say so, and work on nothing else until it passes.
 
