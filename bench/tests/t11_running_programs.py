@@ -74,9 +74,11 @@ class Moment:
 
 
 def values_of(agent, random):
-    """All random values that the program has printed so far."""
-    text, _ = agent.run(f"cat /var/pilot/out/{random}")
-    return text.split()
+    """All random values that the program has printed so far. In pieces: of a long output an answer shows only the beginning and the end."""
+    values = []
+    while more := agent.run(f"tail -n +{len(values) + 1} /var/pilot/out/{random} | head -n 200")[0].split():
+        values += more
+    return values
 
 
 def pieces(values):
