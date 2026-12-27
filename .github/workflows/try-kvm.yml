@@ -31,7 +31,8 @@ jobs:
           sudo python3 bench/mirror.py --record
       - name: The images
         run: |
-          for image in first-light world-slice agent-slice node-slice dev-slice test full npm; do
+          python3 world/build.py > /dev/null
+          for image in first-light world-slice agent-slice node-slice dev-slice "test" "test --bad shake_spaces" full npm; do
             python3 tools/build.py $image > "$RUNNER_TEMP/build.log" 2>&1 && echo "$image: built" || { tail -60 "$RUNNER_TEMP/build.log"; exit 1; }
           done
       - name: The self-test, and the first tests
