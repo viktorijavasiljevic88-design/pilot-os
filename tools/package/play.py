@@ -5,7 +5,8 @@
     python3 tools/package/play.py FOLDER --mirror       for a folder of make.py --mirror; see below
     python3 tools/package/play.py FOLDER --shots DIR    also saves a picture of the screen after each thing that the person does
     python3 tools/package/play.py FOLDER --window       with the window that the person sees; it needs a desktop
-    python3 tools/package/play.py FOLDER --qemu "..."   gives these options to QEMU, too
+    python3 tools/package/play.py FOLDER --fast         with nis-shpejt-...: the processor of this computer runs the programs of the PC itself
+    python3 tools/package/play.py FOLDER --both         every start with the other of the two files, on the same disk
 
 It works in a copy of FOLDER, on Linux, on a Mac and on Windows. It starts
 nis-linux-mac.sh (nis-windows.bat) and the demonstrations, as the person does.
@@ -33,9 +34,9 @@ Ports 4555 and 9446 must be free, with --mirror also 9445.
 """
 
 import argparse
+import itertools
 import json
 import re
-import shlex
 import shutil
 import socket
 import subprocess
@@ -57,6 +58,7 @@ from harness.qmp import Qmp  # noqa: E402
 
 WINDOWS = sys.platform == "win32"
 START = ["cmd", "/c", "nis-windows.bat"] if WINDOWS else ["sh", "nis-linux-mac.sh"]
+FAST = ["cmd", "/c", "nis-shpejt-windows.bat"] if WINDOWS else ["sh", "nis-shpejt-linux.sh"]
 CONTROL = ("127.0.0.1", 4556)       # QEMU's control socket on Windows, which has no unix sockets for Python
 HELD = {} if WINDOWS else {"preexec_fn": die_with_parent}
 AGENT = ("127.0.0.1", 4555)
@@ -68,7 +70,7 @@ class Window(Machine):
     """The PC of the folder. Keys and pictures go through the harness."""
 
     shown = False       # with the window that the person sees
-    more = []           # options for QEMU, behind those of the start file
+    starts = itertools.cycle([START])   # the files that the person starts, one after the other
 
     def __init__(self, folder):
         self.run = folder
@@ -76,8 +78,8 @@ class Window(Machine):
         for name in ("ditari.txt", "qmp.sock"):
             (folder / name).unlink(missing_ok=True)
         control = "tcp:{}:{}".format(*CONTROL) if WINDOWS else "unix:qmp.sock"
-        options = [*([] if self.shown else ["-display", "none"]), "-qmp", control + ",server=on,wait=off", *self.more]
-        self.process = subprocess.Popen(START + options, cwd=folder, stdin=subprocess.DEVNULL, **HELD)
+        options = [*([] if self.shown else ["-display", "none"]), "-qmp", control + ",server=on,wait=off"]
+        self.process = subprocess.Popen(next(self.starts) + options, cwd=folder, stdin=subprocess.DEVNULL, **HELD)
         self.started = time.monotonic()
         self.com1 = Com1(folder / "ditari.txt", check=self.check)
         self.qmp = Qmp(CONTROL if WINDOWS else folder / "qmp.sock", limit=30.0)
@@ -99,7 +101,16 @@ class Window(Machine):
 
 def one_more_client():
     """The port of a PC that is ending: it lets one more client in, and hangs up."""
-    with socket.create_server(AGENT) as port:
+    end = time.monotonic() + 20.0
+    while True:
+        try:
+            port = socket.create_server(AGENT)
+            break
+        except OSError:         # on Windows the PC itself may still hold it
+            if time.monotonic() > end:
+                raise
+            time.sleep(0.1)
+    with port:
         port.settimeout(20.0)
         port.accept()[0].close()
 
@@ -235,9 +246,12 @@ def main():
     parser.add_argument("--mirror", action="store_true", help="the folder was made with make.py --mirror")
     parser.add_argument("--shots", type=Path, metavar="DIR", help="save pictures of the screen here")
     parser.add_argument("--window", action="store_true", help="show the window that the person sees")
-    parser.add_argument("--qemu", default="", metavar="OPTIONS", help="more options for QEMU, as one text")
+    way = parser.add_mutually_exclusive_group()
+    way.add_argument("--fast", action="store_true", help="on the processor of this computer, not on an imitated one")
+    way.add_argument("--both", action="store_true", help="in turn: once on an imitated processor, once on the real one")
     args = parser.parse_args()
-    Window.shown, Window.more = args.window, shlex.split(args.qemu)
+    Window.shown = args.window
+    Window.starts = itertools.cycle([FAST] if args.fast else [START, FAST] if args.both else [START])
     if args.shots is not None:
         args.shots = args.shots.resolve()
         args.shots.mkdir(parents=True, exist_ok=True)

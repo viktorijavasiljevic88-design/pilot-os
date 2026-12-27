@@ -159,7 +159,7 @@ def starts_stopped(t, pc, x):
         raise Failed("the kernel names no memory for world 0")
     has_said(pc, pilot.said("door", "STAND-IN, not the real .*"), 5.0, "that the door of this image is a stand-in")
     has_said(pc, MOMENT_0, 10.0, "that history has loaded the first moment of world 0")
-    before, began = t00.clock_of(pc.screenshot(), x), time.monotonic()
+    before, began = t00.first_clock(pc, x), time.monotonic()
     pc.sleep(QUIET)
     said = [line for line in pc.com1.since(0, FROM_WORLD) if not OWN_WORDS.search(line.text)]
     if said:

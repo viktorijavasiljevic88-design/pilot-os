@@ -68,6 +68,7 @@ TABLE = types.SimpleNamespace(
     # whose groups are its numbers. The bottom row ends with "on for 12 s".
     CLOCK_ROW=47,
     CLOCK=re.compile(r"on for (\d+) s\s*$"),
+    CLOCK_LIMIT=2.0,            # after a start: from the strip to the clock
 
     # The stand-in "port" says "tick N" through SAY, and SAY writes "name: text".
     # (The kernel's own lines on COM1 are in bench/harness/pilot.py.)
@@ -124,6 +125,12 @@ def clock_of(screen, x):
     if not found or not found.groups():
         raise Failed(f'row {x.CLOCK_ROW} shows no clock like "{x.CLOCK.pattern}". It shows "{text.strip()}"')
     return tuple(int(number) for number in found.groups())
+
+
+def first_clock(pc, x):
+    """The clock after a start. The strip is drawn first, and the bottom row a moment later."""
+    screen, _ = pc.wait_screen(lambda s: None if x.CLOCK.search(s.text(x.CLOCK_ROW)) else f"no clock in row {x.CLOCK_ROW}", x.CLOCK_LIMIT)
+    return clock_of(screen, x)
 
 
 def clock_must_move(before, screen, x, seconds):
@@ -189,7 +196,7 @@ def start(t, pc, x, starts):
 
 def stays_stopped(t, pc, x, starts):
     """Check 3: the gate is closed, so port must not run; the screen program must."""
-    before = clock_of(pc.screenshot(), x)
+    before = first_clock(pc, x)
     began = time.monotonic()
     ticks = pc.com1.since(0, x.TICK) + pc.com1.watch(x.TICK, x.QUIET)
     if ticks:

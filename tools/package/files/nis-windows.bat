@@ -28,6 +28,15 @@ if not exist "%QEMU%" (
  -vga std -serial file:ditari.txt -serial null -serial tcp:127.0.0.1:4555,server=on,wait=off -no-reboot %*
 if errorlevel 1 (
   echo.
-  echo Dicka nuk shkoi. Dergoje nje foto te kesaj dritareje.
+  if defined SHPEJT (
+    echo Windows nuk ia dha procesorin Pilot OS. Kerko "PowerShell" te Start, kliko me te djathten,
+    echo zgjidh "Run as administrator", dhe shkruaj:
+    echo.
+    echo     Enable-WindowsOptionalFeature -Online -FeatureName HypervisorPlatform -All
+    echo.
+    echo Pastaj rinise kompjuterin. Ose perdor nis-windows.bat: punon kudo, por me ngadale.
+  ) else (
+    echo Dicka nuk shkoi. Dergoje nje foto te kesaj dritareje.
+  )
   pause
 )
