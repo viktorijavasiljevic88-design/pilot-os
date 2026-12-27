@@ -19,7 +19,7 @@ import time
 from pathlib import Path
 
 from . import pilot
-from .com1 import Com1, TimedOut
+from .serial import Com1, TimedOut
 from .qmp import Qmp, QmpError
 from .screen import Screen
 
@@ -106,7 +106,7 @@ def sum_of(path):
 
 try:
     _PRCTL = ctypes.CDLL(None).prctl
-except (OSError, AttributeError):                       # not a system with prctl
+except (OSError, AttributeError, TypeError):            # not a system with prctl; TypeError comes from Windows
     _PRCTL = None
 
 

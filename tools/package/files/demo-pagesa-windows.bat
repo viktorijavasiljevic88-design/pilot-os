@@ -22,4 +22,6 @@ if not defined PY (
   exit /b 1
 )
 %PY% "%~dp0demo-pagesa.py"
+set "CODE=%errorlevel%"
 pause
+exit /b %CODE%

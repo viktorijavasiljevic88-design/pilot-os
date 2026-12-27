@@ -4,10 +4,12 @@
     python3 tools/package/play.py FOLDER                everything that LEXOME.txt tells the person to try
     python3 tools/package/play.py FOLDER --mirror       for a folder of make.py --mirror; see below
     python3 tools/package/play.py FOLDER --shots DIR    also saves a picture of the screen after each thing that the person does
+    python3 tools/package/play.py FOLDER --window       with the window that the person sees; it needs a desktop
+    python3 tools/package/play.py FOLDER --qemu "..."   gives these options to QEMU, too
 
-It works in a copy of FOLDER. It starts nis-linux-mac.sh without a window and
-runs the demonstrations. What they tell the person to do, it does, key by key,
-and nothing else:
+It works in a copy of FOLDER, on Linux, on a Mac and on Windows. It starts
+nis-linux-mac.sh (nis-windows.bat) and the demonstrations, as the person does.
+What they tell the person to do, it does, key by key, and nothing else:
 
   1. demo-pagesa.py: it types the bank's password, drops the payment that comes
      from the trick, and lets the large one go. The bank must have two payments.
@@ -19,7 +21,8 @@ and nothing else:
   6. ura.py: an MCP client reaches the eleven tools through it.
 
 Every demonstration checks every answer itself and ends with exit code 0 only if
-all are right. "npm install" asks the real registry. Where something stands
+all are right. The first one with work installs a package from the real registry,
+and "npm install express" asks it, too. Where something stands
 between this computer and the registry and changes its certificate, the PC
 refuses that, as it must. For such a computer there is --mirror: bench/mirror.py
 stands in the place of the registry, and asks the real one for what it does not have.
@@ -30,6 +33,7 @@ Ports 4555 and 9446 must be free, with --mirror also 9445.
 import argparse
 import json
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -37,16 +41,21 @@ import tempfile
 import time
 from pathlib import Path
 
+from PIL import ImageGrab
+
 sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "bench"))
 
-from harness.com1 import Com1  # noqa: E402
+from harness.serial import Com1  # noqa: E402
 from harness.machine import Machine, die_with_parent  # noqa: E402
 from harness.owner import Owner  # noqa: E402
 from harness.qmp import Qmp  # noqa: E402
 
-START = ["sh", "nis-linux-mac.sh", "-display", "none", "-qmp", "unix:qmp.sock,server=on,wait=off"]
+WINDOWS = sys.platform == "win32"
+START = ["cmd", "/c", "nis-windows.bat"] if WINDOWS else ["sh", "nis-linux-mac.sh"]
+CONTROL = ("127.0.0.1", 4556)       # QEMU's control socket on Windows, which has no unix sockets for Python
+HELD = {} if WINDOWS else {"preexec_fn": die_with_parent}
 TOOLS = 11
 SEEN = "Kete demonstrim e ke pare tashme"
 
@@ -54,21 +63,34 @@ SEEN = "Kete demonstrim e ke pare tashme"
 class Window(Machine):
     """The PC of the folder. Keys and pictures go through the harness."""
 
+    shown = False       # with the window that the person sees
+    more = []           # options for QEMU, behind those of the start file
+
     def __init__(self, folder):
         self.run = folder
         self.stop_is_failure, self.screen, self._stop_seen, self._off, self._keys_free = True, None, 0, False, 0.0
         for name in ("ditari.txt", "qmp.sock"):
             (folder / name).unlink(missing_ok=True)
-        self.process = subprocess.Popen(START, cwd=folder, stdin=subprocess.DEVNULL, preexec_fn=die_with_parent)
+        control = "tcp:{}:{}".format(*CONTROL) if WINDOWS else "unix:qmp.sock"
+        options = [*([] if self.shown else ["-display", "none"]), "-qmp", control + ",server=on,wait=off", *self.more]
+        self.process = subprocess.Popen(START + options, cwd=folder, stdin=subprocess.DEVNULL, **HELD)
         self.started = time.monotonic()
         self.com1 = Com1(folder / "ditari.txt", check=self.check)
-        self.qmp = Qmp(folder / "qmp.sock", limit=15.0)
+        self.qmp = Qmp(CONTROL if WINDOWS else folder / "qmp.sock", limit=30.0)
 
     def close(self):
         """As a person closes it: QEMU ends by itself."""
         self.qmp.command("quit")
         self.process.wait(timeout=30)
         self.stop()
+
+    def stop(self):
+        if WINDOWS and self.alive():
+            # The .bat file has started QEMU: both must go.
+            subprocess.run(["taskkill", "/F", "/T", "/PID", str(self.process.pid)], capture_output=True)
+            self.process.wait(timeout=30)
+            self._off = True
+        super().stop()
 
 
 class Person:
@@ -83,7 +105,7 @@ class Person:
         told = line.strip().removeprefix(">>>").strip().split("   ")[0]
         window = self.window
         owner = window and Owner(window)
-        if "nis-linux-mac.sh" in told:
+        if START[-1] in told:
             self.window = Window(self.folder)
         elif told.startswith("Shtyp G"):
             # History has loaded and checked the world: then the screen shows its steps.
@@ -125,14 +147,20 @@ class Person:
         if self.shots is not None:
             self.pictures += 1
             self.window.screenshot().save_png(self.shots / f"{self.pictures:02}-{name}.png")
+            if Window.shown:
+                try:
+                    ImageGrab.grab().save(self.shots / f"{self.pictures:02}-{name}-desktop.png")
+                except (OSError, ValueError) as problem:
+                    print(f"        no picture of the desktop: {problem}", flush=True)
 
     def play(self, name, kill=False):
         """Runs a demonstration to its end. Gives its exit code and all that it said."""
         self.kill = kill
         print(f"--- {name}{', and the window is closed like a power cut' if kill else ''}", flush=True)
         began, said = time.monotonic(), []
-        demo = subprocess.Popen([sys.executable, "-u", name], cwd=self.folder, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                                stderr=subprocess.STDOUT, text=True, bufsize=1, preexec_fn=die_with_parent)
+        file = ["cmd", "/c", f"{Path(name).stem}-windows.bat"] if WINDOWS else ["sh", f"{Path(name).stem}-linux-mac.sh"]
+        demo = subprocess.Popen(file, cwd=self.folder, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                stderr=subprocess.STDOUT, text=True, errors="replace", bufsize=1, **HELD)
         try:
             for line in demo.stdout:
                 print(f"{time.monotonic() - began:6.1f}  {line}", end="", flush=True)
@@ -194,11 +222,14 @@ def main():
     parser.add_argument("folder", type=Path, help="the folder that make.py made, or its unpacked zip")
     parser.add_argument("--mirror", action="store_true", help="the folder was made with make.py --mirror")
     parser.add_argument("--shots", type=Path, metavar="DIR", help="save pictures of the screen here")
+    parser.add_argument("--window", action="store_true", help="show the window that the person sees")
+    parser.add_argument("--qemu", default="", metavar="OPTIONS", help="more options for QEMU, as one text")
     args = parser.parse_args()
+    Window.shown, Window.more = args.window, shlex.split(args.qemu)
     if args.shots is not None:
         args.shots = args.shots.resolve()
         args.shots.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory() as scratch:
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as scratch:
         folder = Path(scratch) / "pc"
         shutil.copytree(args.folder, folder)
         server = registry(Path(scratch) / "answers") if args.mirror else None
@@ -215,6 +246,8 @@ def main():
         finally:
             if person.window is not None:
                 person.window.stop()
+            if args.shots is not None and (folder / "ditari.txt").is_file():
+                shutil.copy(folder / "ditari.txt", args.shots)
             if server is not None:
                 server.stop()
                 print(f"        the mirror got {server.requests} requests", flush=True)

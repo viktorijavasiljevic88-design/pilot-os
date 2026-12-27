@@ -8,7 +8,7 @@ key. Everything goes through the keyboard and the picture, as for a person.
 import re
 from collections import namedtuple
 
-from .com1 import TimedOut
+from .serial import TimedOut
 from .testing import Failed
 
 VIEWS = {"Steps": 1, "Waiting": 2, "Places": 3, "Record": 4}

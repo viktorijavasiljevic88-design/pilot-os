@@ -30,7 +30,7 @@ from pathlib import Path
 
 from harness import OUT, ROOT, SHOTS, disk, pilot, standin
 from harness import screen as screens
-from harness.com1 import Com1, TimedOut
+from harness.serial import Com1, TimedOut
 from harness.machine import OVMF_VARS, QEMU_COMMAND, Machine, MachineGone, copy_sparse, qemu_arguments
 from harness.screen import COLUMNS, HEIGHT, ROWS, WIDTH, Screen, colour_is, field_problem
 from harness.testing import (CAUGHT, ELSEWHERE, ERROR, FAILED, NOT_CAUGHT, NOT_TESTED, PASSED, Failed, Job, Result, Test,

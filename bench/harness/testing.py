@@ -26,7 +26,7 @@ import traceback
 from pathlib import Path
 
 from . import OUT, ROOT, SHOTS, pilot
-from .com1 import TimedOut
+from .serial import TimedOut
 from .machine import Machine, MachineGone, SOCKET_PATH_MAX
 from .qmp import QmpError
 
