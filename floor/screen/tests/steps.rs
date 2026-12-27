@@ -28,7 +28,7 @@ fn without_a_door_the_text_of_the_first_slice_stays() {
     let mut view = view();
     tell(&mut view, &page(&[(0, 57, STEP)]));
     let grid = drawn(&view, 0);
-    assert!(line(&grid, 3).contains("first slice of Pilot OS"));
+    assert!(line(&grid, 3).contains("Waiting for the door"));
     assert_eq!(line(&grid, 16), door_line(1, 0));
 }
 

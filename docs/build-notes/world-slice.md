@@ -168,10 +168,10 @@ The way of 10.8 is `port -> TOOL -> door -> CALL -> world -> DONE -> door -> REP
 -> port`. What is there for it:
 
 - The world side is ready: run, job, read and write (worldsys, `hand.rs`).
-- The kernel gives `port` COM2 and COM3 with interrupts (`DEV0`, `DEV1`), tested
+- The kernel gives `port` COM3 and COM4 (COM2 and COM3 until 27 December) with interrupts (`DEV0`, `DEV1`), tested
   by `kernel/devtests/com.py`, and wire 2 to the door.
 - The harness and the command of 15.3 give the PC's side: `agent0.sock` in the
-  run folder is COM2, the agent of world 0.
+  run folder is COM3, the agent of world 0.
 
 What has to be done:
 

@@ -9,7 +9,7 @@ publish.workspace = true
 # Two pieces, as section 14.1 asks:
 #   src/lib.rs    the library `mcp`. It makes no kernel call and is tested on
 #                 an ordinary computer (tests/mcp.rs).
-#   src/main.rs   the thin program: the serial port COM2 by interrupts.
+#   src/main.rs   the thin program: the serial port COM3 by interrupts.
 [dependencies]
 abi = { workspace = true }
 rt = { workspace = true }

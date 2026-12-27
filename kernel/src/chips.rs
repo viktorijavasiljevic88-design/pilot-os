@@ -11,8 +11,9 @@ use core::ptr::{read_volatile, write_volatile};
 // Interrupt vectors (7.1).
 pub const TIMER: u64 = 0x20;
 pub const KEYBOARD: u64 = 0x21;
-pub const COM2: u64 = 0x22;
-pub const COM3: u64 = 0x23;
+/// The serial ports of the agents of world 0 (COM3) and world 1 (COM4).
+pub const AGENT0: u64 = 0x22;
+pub const AGENT1: u64 = 0x23;
 pub const IOMMU_FAULT: u64 = 0x24;
 pub const DISK: u64 = 0x30;
 pub const CARD: u64 = 0x31;
@@ -254,7 +255,7 @@ fn start_keyboard() {
 }
 
 /// The I/O APIC: every pin masked, then the keyboard pin to vector 0x21 and
-/// pins 3 and 4 (COM2, COM3) to vectors 0x22 and 0x23, all to this processor.
+/// pins 4 and 3 (COM3, COM4) to vectors 0x22 and 0x23, all to this processor.
 ///
 /// # Safety
 /// `at` must be where the registers of the I/O APIC are mapped.
@@ -281,7 +282,7 @@ unsafe fn start_io_apic(at: u64, processor: u32, boot: &BootInfo) {
         if boot.kbd_pin < pins {
             set(boot.kbd_pin, KEYBOARD as u32 | low_active | by_level);
         }
-        set(3, COM2 as u32);
-        set(4, COM3 as u32);
+        set(4, AGENT0 as u32);
+        set(3, AGENT1 as u32);
     }
 }

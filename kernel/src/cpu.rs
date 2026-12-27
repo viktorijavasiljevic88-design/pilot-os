@@ -263,8 +263,8 @@ const fn emergency_stack_top(n: u64) -> u64 {
     KERNEL_STACK_TOP + n * 0x5000
 }
 
-/// The ports that the program `port` may use: COM2 and COM3 (section 6).
-const PORT_RANGES: [(u16, u16); 2] = [(0x2F8, 0x2FF), (0x3E8, 0x3EF)];
+/// The ports that the program `port` may use: COM3 and COM4 (section 6).
+const PORT_RANGES: [(u16, u16); 2] = [(0x3E8, 0x3EF), (0x2E8, 0x2EF)];
 const PORT_MAP_BYTES: usize = 0x3F0 / 8;
 
 #[repr(C, packed)]
@@ -408,7 +408,7 @@ pub fn tables() {
     }
 }
 
-/// Opens COM2 and COM3 for the program that runs next, or no port at all.
+/// Opens COM3 and COM4 for the program that runs next, or no port at all.
 pub fn allow_ports(yes: bool) {
     // SAFETY: one processor, interrupts off; the processor reads this field at every port access of ring 3.
     unsafe {

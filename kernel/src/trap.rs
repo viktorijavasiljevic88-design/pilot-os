@@ -8,7 +8,7 @@
 //! stack. The `syscall` or a fault of a Linux program inside a world is no
 //! matter of the kernel: it ends the ENTER of its world kernel.
 
-use crate::chips::{CARD, COM2, COM3, DISK, IOMMU_FAULT, KEYBOARD, SPURIOUS, TIMER};
+use crate::chips::{AGENT0, AGENT1, CARD, DISK, IOMMU_FAULT, KEYBOARD, SPURIOUS, TIMER};
 use crate::cpu::{self, Global, KERNEL_STACK_TOP, inb};
 use crate::kernel::{Kernel, kernel, run};
 use crate::program::RSP;
@@ -225,8 +225,8 @@ fn interrupt(k: &mut Kernel, vector: u64, now: u64) {
                 k.raise(SCREEN, KEYS);
             }
         }
-        COM2 => k.raise(PORT, DEV0),
-        COM3 => k.raise(PORT, DEV1),
+        AGENT0 => k.raise(PORT, DEV0),
+        AGENT1 => k.raise(PORT, DEV1),
         IOMMU_FAULT => k.refused(),
         DISK => k.raise(HISTORY, DEV0),
         CARD => k.raise(NET, DEV0),

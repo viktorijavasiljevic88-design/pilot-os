@@ -39,9 +39,10 @@ fn main() -> ! {
         tries!("in from the keyboard port 0x60", [13], "in al, dx", in("dx") 0x60u16, out("al") _),
         tries!("out to the keyboard port 0x64 (restart the PC)", [13], "out dx, al", in("dx") 0x64u16, in("al") 0xFEu8),
         tries!("out to COM1", [13], "out dx, al", in("dx") 0x3F8u16, in("al") b'X'),
-        tries!("in from port 0x2F7, just below COM2", [13], "in al, dx", in("dx") 0x2F7u16, out("al") _),
+        tries!("in from port 0x2E7, just below COM4", [13], "in al, dx", in("dx") 0x2E7u16, out("al") _),
+        tries!("in from COM2, which was the firmware's", [13], "in al, dx", in("dx") 0x2F8u16, out("al") _),
         tries!("in from port 0x3F0, just above COM3", [13], "in al, dx", in("dx") 0x3F0u16, out("al") _),
-        tries!("in of 2 bytes from port 0x2FF, half outside COM2", [13], "in ax, dx", in("dx") 0x2FFu16, out("ax") _),
+        tries!("in of 2 bytes from port 0x2EF, half outside COM4", [13], "in ax, dx", in("dx") 0x2EFu16, out("ax") _),
         tries!("in of 4 bytes from port 0x3ED, half outside COM3", [13], "in eax, dx", in("dx") 0x3EDu16, out("eax") _),
         tries!("out to PCI settings port 0xCF8", [13], "out dx, eax", in("dx") 0xCF8u16, in("eax") 0x8000_0000u32),
         tries!("rdmsr", [13], "rdmsr", in("ecx") 0xC000_0080u32, out("eax") _, out("edx") _),
@@ -100,7 +101,7 @@ fn main() -> ! {
             run: nothing,
         },
         Attempt {
-            name: "in from COM2 and COM3, which port may use",
+            name: "in from COM3 and COM4, which port may use",
             expect: Expect::Return(own_ports),
             run: nothing,
         },
@@ -151,14 +152,14 @@ fn ac_flag_changes_nothing() -> bool {
     good == 0 && bad == BAD && time > 0
 }
 
-/// The line status registers of COM2 and COM3 can be read.
+/// The line status registers of COM3 and COM4 can be read.
 fn own_ports() -> bool {
-    let (com2, com3): (u8, u8);
+    let (com3, com4): (u8, u8);
     // SAFETY: reading these registers changes nothing in the serial ports.
     unsafe {
-        asm!("in al, dx", in("dx") 0x2FDu16, out("al") com2);
         asm!("in al, dx", in("dx") 0x3EDu16, out("al") com3);
+        asm!("in al, dx", in("dx") 0x2EDu16, out("al") com4);
     }
-    say!("line status of COM2 {com2:#x}, of COM3 {com3:#x}");
+    say!("line status of COM3 {com3:#x}, of COM4 {com4:#x}");
     true
 }

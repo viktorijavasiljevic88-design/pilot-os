@@ -99,7 +99,8 @@ class Pc:
             c += ["-netdev", "user,id=n0", "-object", f"filter-dump,id=f0,netdev=n0,file={r}/net.pcap",
                   "-device", f"virtio-net-pci,netdev=n0,disable-legacy=on,iommu_platform={card},romfile={mac}"]
         c += ["-vga", "std", "-display", "none",
-              "-serial", f"file:{r}/com1.log", "-serial", f"unix:{r}/agent0.sock,server=on,wait=off",
+              # COM1: the kernel's lines. COM2: nobody, because the firmware listens there. COM3 and COM4: the agents.
+              "-serial", f"file:{r}/com1.log", "-serial", "null", "-serial", f"unix:{r}/agent0.sock,server=on,wait=off",
               "-serial", f"unix:{r}/agent1.sock,server=on,wait=off",
               "-qmp", f"unix:{r}/qmp.sock,server=on,wait=off", "-no-reboot"]
         return c + self.extra
@@ -226,7 +227,7 @@ class Pc:
         return {name: int(value, 16) for name, value in re.findall(r"\b(CR0|CR3|CR4|EFER)=([0-9a-fA-F]+)", text)}
 
     def agent(self, number):
-        """A connection to the agent port: 0 is COM2, 1 is COM3."""
+        """A connection to the agent port: 0 is COM3, 1 is COM4."""
         link = socket.socket(socket.AF_UNIX)
         link.connect(str(self.run / f"agent{number}.sock"))
         return link

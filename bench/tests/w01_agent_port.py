@@ -24,6 +24,11 @@ part. One numbered check for each point:
        10 s the world is back at its last moment, and the next run works.
     7  The screen shows the steps, the same as the tool `steps` tells them,
        and the strip shows world 0 with its step, its moment and its age.
+    8  The power fails, and at the next start an agent speaks at once, before
+       the firmware of the PC does anything. Nothing comes back while the PC
+       starts and stays stopped: the firmware does not use the agent's port.
+       After G both requests are answered: the firmware has not taken them,
+       and no byte is lost.
 
 Broken builds: bad_mcp leaves the id out of every answer and must fail at
 check 1. bad_noreturn ignores a world that broke and must fail at check 6.
@@ -63,6 +68,7 @@ CHECKS = {
     5: "F12 during a run: nothing comes while stopped, and after G the result comes",
     6: "the agent zeroes the running world kernel: the step says so, the world comes back, the next run works",
     7: "the screen shows the steps and the strip shows world 0",
+    8: "an agent that speaks before the PC has started: the firmware takes and says nothing, and after G it is answered",
 }
 
 BENCH = Path(__file__).resolve().parent.parent
@@ -211,6 +217,10 @@ class Hand:
         """Sends one line and gives the next line that comes, as JSON."""
         self.link.settimeout(limit)
         self.link.sendall(line + b"\n")
+        return self.next(limit, f"a line of {len(line)} bytes: {line[:80]!r}")
+
+    def next(self, limit, what):
+        """The next line that comes, as JSON."""
         end = time.monotonic() + limit
         while b"\n" not in self.rest:
             self.pc.check()
@@ -218,7 +228,7 @@ class Hand:
                 self.link.settimeout(max(0.01, end - time.monotonic()))
                 piece = self.link.recv(65536)
             except socket.timeout:
-                raise Failed(f"no answer within {limit:g} s to a line of {len(line)} bytes: {line[:80]!r}") from None
+                raise Failed(f"no answer within {limit:g} s to {what}") from None
             if not piece:
                 raise Failed("the PC closed the agent port")
             self.rest += piece
@@ -445,6 +455,51 @@ def shows_the_steps(t, pc, agent):
     return screen
 
 
+def speaks_early(t, pc, x):
+    """Check 8."""
+    hello = json.dumps({"jsonrpc": "2.0", "id": "early", "method": "initialize", "params": {
+        "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "early", "version": "1"}}}).encode()
+    ping = b'{"jsonrpc":"2.0","id":"too","method":"ping","params":{"x":"%s"}}' % (b"y" * 3000)
+    came = queue.Queue()
+
+    def speak():
+        while True:
+            try:
+                hand = Hand(pc)
+                break
+            except OSError:
+                time.sleep(0.01)                        # QEMU has not made the socket yet
+        hand.link.sendall(hello + b"\n" + ping + b"\n")
+        came.put((hand, time.monotonic()))
+
+    pc.power_cut()
+    threading.Thread(target=speak, daemon=True).start()
+    t00.start(t, pc, x, starts=2)
+    try:
+        hand, spoke = came.get(timeout=1.0)
+    except queue.Empty:
+        raise NotTested("the agent could not connect before the PC had started") from None
+    try:
+        if spoke > pc.com1.lines[0].at:
+            raise NotTested("the agent connected only after the firmware had written its first line")
+        hand.link.settimeout(QUIET)
+        try:
+            piece = hand.link.recv(65536)
+        except socket.timeout:
+            pass
+        else:
+            raise Failed(f"before the key G the PC wrote to the agent's port: {piece[:200]!r}")
+        pc.press("g")
+        for name, line in (("early", hello), ("too", ping)):
+            got = hand.next(CONNECT, f"what the agent had sent before the start, {len(line)} bytes: {line[:80]!r}")
+            if got.get("id") != name or "result" not in got:
+                raise Failed(f"the request {name!r}, sent before the start, must be answered, but this came: {json.dumps(got)[:300]}")
+    finally:
+        hand.close()
+    t.say(f"an agent sent {len(hello) + len(ping) + 2} bytes {spoke - pc.started:.2f} s after the start of QEMU; the firmware took none "
+          "and wrote none, and after G both requests were answered")
+
+
 def run(t):
     x = t00.TABLE
     pc = t.machine()
@@ -466,6 +521,8 @@ def run(t):
         with t.check(7, CHECKS[7]):
             t.shot(shows_the_steps(t, pc, agent), "7-steps")
             agent.close()
+        with t.check(8, CHECKS[8]):
+            speaks_early(t, pc, x)
     finally:
         if agent is not None:
             agent.kill()

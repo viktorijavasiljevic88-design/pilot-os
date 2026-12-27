@@ -1,8 +1,8 @@
 //! Test program "com", in the place of port: answers a question of section
-//! 17.2 of the contract, "Do COM2 and COM3 deliver interrupts, although COM3
+//! 17.2 of the contract, "Do COM3 and COM4 deliver interrupts, although COM3
 //! shares line 4 with COM1? Do lines of 60,000 bytes arrive whole?"
 //!
-//! It switches on the "a byte came" interrupt of COM2 and COM3 and waits for
+//! It switches on the "a byte came" interrupt of COM3 and COM4 and waits for
 //! DEV0 and DEV1. When a whole line has come on one port, it says the
 //! length of the line, a sum over its bytes and the number of interrupts it
 //! took, and sends the line back on the same port in upper case.
@@ -20,10 +20,10 @@ use core::arch::asm;
 
 rt::program!(main);
 
-const COM: [u16; 2] = [0x2F8, 0x3E8];
+const COM: [u16; 2] = [0x3E8, 0x2E8];
 
 fn out(port: u16, value: u8) {
-    // SAFETY: the kernel lets the program in the place of port use COM2 and COM3.
+    // SAFETY: the kernel lets the program in the place of port use COM3 and COM4.
     unsafe { asm!("out dx, al", in("dx") port, in("al") value) };
 }
 
@@ -66,7 +66,7 @@ fn main() -> ! {
                     .fold(0u32, |sum, b| sum.wrapping_mul(31).wrapping_add(*b as u32));
                 say!(
                     "COM{} line of {} bytes, sum {sum}, {} interrupts",
-                    n + 2,
+                    n + 3,
                     lines[n].len(),
                     interrupts[n]
                 );

@@ -26,7 +26,7 @@
 
     python3 tools/build.py agent-slice [--bad NAME]
         The image out/agent-slice/: the same world, and an MCP client on this
-        computer can work in it as root, through COM2 (bench/bridge.py). What
+        computer can work in it as root, through COM3 (bench/bridge.py). What
         it did is on the disk and is there after the next start. The door has
         no rules and no places yet, so nothing can leave.
 

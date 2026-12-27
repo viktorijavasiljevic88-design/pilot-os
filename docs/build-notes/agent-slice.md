@@ -19,7 +19,11 @@ and says so, and it is smaller. The rest of section 8 is still open: `record.md`
    no rules, no places. Nothing can leave the computer. All moments are lost
    when the PC is switched off.
 4. The real port is built: the library `mcp` (section 14.2) and the serial port
-   COM2 by interrupts. COM3 is not served, because no image has a world 1.
+   by interrupts, for one agent, because no image has a world 1.
+   **Changed on 27 December 2026: the agent's port is COM3, not COM2.** The
+   firmware of the PC uses COM1 and COM2 as its console. It wrote 240 bytes to
+   COM2 at each start, and took what a client sent before our boot program ran as
+   keys for its menus. COM3 and COM4 it leaves alone. W01, check 8, tests it.
 5. **For the next builder: the door is big already.** It has 1,378 of its 1,800
    own lines, and rules, totals and the record are still to come.
 
@@ -80,7 +84,7 @@ qemu-system-x86_64 -machine q35,accel=tcg,kernel-irqchip=off -cpu max,-pcid,-x2a
  -device virtio-blk-pci,drive=d0,disable-legacy=on,iommu_platform=on,bootindex=0 \
  -netdev user,id=n0,restrict=on -device virtio-net-pci,netdev=n0,disable-legacy=on,iommu_platform=on,romfile= \
  -vga std -display gtk -no-reboot \
- -serial file:com1.log -serial unix:agent0.sock,server=on,wait=off
+ -serial file:com1.log -serial null -serial unix:agent0.sock,server=on,wait=off
 ```
 
 The kernel wants a network card and does not start without one. Nobody drives it
@@ -98,7 +102,8 @@ For another client: the command is `python3`, its arguments are the paths of
 
 On Windows, Python has no unix sockets. There, and wherever a socket file is in
 the way, QEMU gives a TCP port instead:
-`-serial tcp:127.0.0.1:4555,server=on,wait=off`, and `bridge.py` gets
+`-serial tcp:127.0.0.1:4555,server=on,wait=off` in the place of the last
+`-serial`, and `bridge.py` gets
 `127.0.0.1:4555`. This port has no password, so use 127.0.0.1 only.
 
 One client at a time. A second one waits until the first has gone.
@@ -196,8 +201,12 @@ Those with a comment `CONTRACT?` in the code come first.
   count too, because the world kernel does not clear them.
 - Many requests at the same moment are slow in QEMU, about 10 ms each, when
   bytes go both ways. A client that asks and waits does not meet this.
-- The port relies on the firmware to have switched on the buffers of COM2. OVMF
-  does. Otherwise a byte that came before the first G could be lost.
+- The port switches on the buffers of its serial chip, and that throws away what the
+  chip holds. So it first takes what is there: a line until its end, and after that
+  until nothing has come for 20 ms. With 2 ms and no regard for lines, one of four runs
+  of W01 with QEMU 11.0.3 lost a byte in the middle of the first line. A client that
+  does not wait for the answer to its first line can still lose a byte, if this computer
+  is busy for more than 20 ms just then.
 - The test takes the Python of `PILOT_MCP_PYTHON`, else its own. In this
   container the default Python has mcp 2.3.0.
 

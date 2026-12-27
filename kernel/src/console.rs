@@ -4,13 +4,16 @@ use crate::cpu::{inb, outb};
 use core::fmt::{self, Write};
 
 const COM1: u16 = 0x3F8;
+const COM2: u16 = 0x2F8;
 
 pub struct Com1;
 
 /// 115,200 bits per second, 8 data bits. The port never asks for an
 /// interrupt: its line (4) belongs to COM3, which the program `port` owns.
+/// COM2 was the firmware's (12) and nobody uses it now. Its line (3) is COM4's.
 pub fn start() {
-    outb(COM1 + 1, 0); // no interrupts
+    outb(COM2 + 1, 0); // no interrupts
+    outb(COM1 + 1, 0);
     outb(COM1 + 3, 0x80); // the next two bytes set the speed
     outb(COM1, 1);
     outb(COM1 + 1, 0);

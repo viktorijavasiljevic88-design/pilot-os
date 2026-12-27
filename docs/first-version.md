@@ -225,7 +225,7 @@ struct Program {
     id: u8, state: Ready | Waiting | Frozen,
     regs: WorldRegs,               // same layout as for a world, FXSAVE area included
     cr3: u64, mask: u64, until: u64, events: u64,
-    ports: Option<[(u16, u16); 2]>,   // I/O ports it may use: only port, 2F8..2FF and 3E8..3EF
+    ports: Option<[(u16, u16); 2]>,   // I/O ports it may use: only port, 3E8..3EF and 2E8..2EF
     file: Range, entry: u64, writable: [Range; 4],   // what RESET wipes and loads again
 }
 struct World {
@@ -363,7 +363,7 @@ It comes back with the full registers in the frame and one of: `SYSCALL` (rip is
 | | exception in ring 0 | the PC stops, except #DB and NMI, which return at once |
 | 0x20 | local timer, one shot | scheduler |
 | 0x21 | keyboard | if port 0x64 bit 0 is set, read port 0x60; code 0x58 (F12 down) closes the gate, adds 1 to `stops` and raises `GATE`, all at once; every code goes to `Keys` with the value of `stops` |
-| 0x22, 0x23 | COM2, COM3 (I/O APIC pins 3 and 4) | `DEV0`, `DEV1` for port |
+| 0x22, 0x23 | COM3, COM4 (I/O APIC pins 4 and 3) | `DEV0`, `DEV1` for port |
 | 0x24 | IOMMU fault | network card: bus mastering off, net Frozen until the next start, `BROKE` for the door, and the line `SHUT OUT net`. Disk: the PC stops. Any other device had no bus mastering, so this should not happen: off again, and a line on COM1, three at most |
 | 0x30, 0x31 | disk; network card (MSI-X) | `DEV0` for the owner |
 
@@ -985,7 +985,7 @@ In STRIP the list holds the worlds in the order of their numbers, at most two. `
 
 ## 12. Agent protocol
 
-MCP over a serial port: COM2 is the agent of world 0, COM3 the agent of world 1. JSON-RPC 2.0 in UTF-8, one message per line, up to 64,000 bytes per line without its end. `port` keeps nothing that matters: after a restart the next request just works.
+MCP over a serial port: COM3 is the agent of world 0, COM4 the agent of world 1. Not COM2: the firmware of the PC uses COM1 and COM2 as its console until the boot program runs. What an agent sends there early would be keys for the menus of the firmware, which is below the floor, and its first line would be lost. The firmware leaves COM3 and COM4 alone, so there the bytes of an early agent wait until port reads them. COM2 is connected to nothing (15.3). JSON-RPC 2.0 in UTF-8, one message per line, up to 64,000 bytes per line without its end. `port` keeps nothing that matters: after a restart the next request just works.
 
 | Request | Answer |
 |---|---|
@@ -1497,7 +1497,7 @@ qemu-system-x86_64 -machine q35,accel=tcg,kernel-irqchip=off -cpu max,-pcid,-x2a
  -netdev user,id=n0 -object filter-dump,id=f0,netdev=n0,file=RUN/net.pcap \
  -device virtio-net-pci,netdev=n0,disable-legacy=on,iommu_platform=on,romfile= \
  -vga std -display none \
- -serial file:RUN/com1.log -serial unix:RUN/agent0.sock,server=on,wait=off -serial unix:RUN/agent1.sock,server=on,wait=off \
+ -serial file:RUN/com1.log -serial null -serial unix:RUN/agent0.sock,server=on,wait=off -serial unix:RUN/agent1.sock,server=on,wait=off \
  -qmp unix:RUN/qmp.sock,server=on,wait=off -no-reboot
 ```
 
@@ -1731,7 +1731,7 @@ QEMU without hardware help, so the times only show that nothing is hopeless. The
 |---|---|
 | Does one TLS connection work on the bare target, inside QEMU? | E |
 | Does the network card work with MSI-X behind the IOMMU and our own `Transport`? DHCP and DNS with smoltcp? | E, A |
-| Do COM2 and COM3 deliver interrupts, although COM3 shares line 4 with COM1? Do lines of 60,000 bytes arrive whole? | F, A |
+| Do COM3 and COM4 deliver interrupts, although COM3 shares line 4 with COM1? Do lines of 60,000 bytes arrive whole? | F, A |
 | How long does `npm install` take in QEMU? In worldhost it takes 6 to 9 s, on Linux 0.9 s | G |
 | Which servers close without the TLS goodbye? A send to them always ends as "unclear" | E |
 

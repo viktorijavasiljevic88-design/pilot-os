@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""COM2 and COM3 raise interrupts for the program in the place of port, and
+"""COM3 and COM4 raise interrupts for the program in the place of port, and
 a line of 60,000 bytes arrives whole (a question of section 17.2).
 
 Image: "hello" in the place of the screen, the test program "com" in the
@@ -39,8 +39,8 @@ def test(c, options):
         c.wait("the kernel gets ready", pc, r"^kernel ready", 90)
         c.wait("the screen's program runs", pc, r"^screen: hello from program 0", 20)
         pc.key("g")
-        c.wait("the program may set up COM2 and COM3", pc, r"^port: com ready$", 10)
-        for number, name in ((0, "COM2"), (1, "COM3")):
+        c.wait("the program may set up COM3 and COM4", pc, r"^port: com ready$", 10)
+        for number, name in ((0, "COM3"), (1, "COM4")):
             link = pc.agent(number)
             short = f"a line for {name}\n".encode()
             link.sendall(short)

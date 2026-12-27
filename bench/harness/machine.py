@@ -34,7 +34,7 @@ qemu-system-x86_64 -machine q35,accel=tcg,kernel-irqchip=off -cpu max,-pcid,-x2a
  -netdev user,id=n0 -object filter-dump,id=f0,netdev=n0,file=RUN/net.pcap \
  -device virtio-net-pci,netdev=n0,disable-legacy=on,iommu_platform=on,romfile= \
  -vga std -display none \
- -serial file:RUN/com1.log -serial unix:RUN/agent0.sock,server=on,wait=off -serial unix:RUN/agent1.sock,server=on,wait=off \
+ -serial file:RUN/com1.log -serial null -serial unix:RUN/agent0.sock,server=on,wait=off -serial unix:RUN/agent1.sock,server=on,wait=off \
  -qmp unix:RUN/qmp.sock,server=on,wait=off -no-reboot
 """
 

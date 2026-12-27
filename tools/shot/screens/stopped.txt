@@ -1,15 +1,15 @@
 PILOT   STOPPED   start 1     no door yet                                      no door yet
 no door yet                                                                     F12 stops everything
 
-  This is the first slice of Pilot OS. It is a test build, not the whole system.
+  Waiting for the door. If this PC has worlds, they are first put from the disk into memory, and the door reads
+  its record. That takes a few seconds. Then the steps of the world stand here.
 
-  Built so far:    the boot program, the kernel for programs and worlds, this screen, and history, which keeps
-                   worlds on the disk. Other images hold a world with BusyBox. In one of them an agent can connect.
+  If nothing changes, this image has no door that speaks. It is a build for the tests of the kernel and the gate.
 
   Not built yet:   the rules of the door for what may leave, the senders and the network program;
                    on this screen: the views Waiting, Places and Record, the cards, typing of keys.
 
-  So no agent can connect to this image, and nothing can be sent out yet.
+  So nothing can be sent out yet.
 
   You can try the gate. G opens it: the strip turns blue, and what stands behind the gate runs. The first
   serial port shows what it says. F12 closes it: the strip turns red, and all of that stands still.

@@ -1,15 +1,18 @@
 //! Floor program 8, the agent's port (contract, section 12): the thin half.
 //!
-//! COM2 is the agent of world 0. This program moves bytes between the serial
+//! COM3 is the agent of world 0. This program moves bytes between the serial
 //! chip and the library `port::mcp`, and messages between the library and the
 //! door. Every decision is in the library, which is tested on an ordinary
 //! computer.
+//!
+//! Not COM2: the firmware of the PC reads and writes that one before the boot
+//! program runs. An agent that speaks early would type into its menus.
 //!
 //! The port is a program behind the gate (7.2). While the PC is stopped it
 //! does not run, so nothing is read and nothing is answered. The bytes of the
 //! agent wait in the chip and in front of it.
 //!
-//! NOT BUILT: COM3, the agent of world 1, because no image has a world 1 yet.
+//! NOT BUILT: COM4, the agent of world 1, because no image has a world 1 yet.
 #![cfg_attr(target_os = "none", no_std, no_main)]
 
 #[cfg(target_os = "none")]
@@ -30,9 +33,9 @@ mod program {
     use core::arch::asm;
     use port::mcp::{Do, Mcp};
 
-    /// The world whose agent sits on COM2, and the first I/O port of COM2.
+    /// The world whose agent sits on COM3, and the first I/O port of COM3.
     const WORLD: u8 = 0;
-    const COM2: u16 = 0x2F8;
+    const COM3: u16 = 0x3E8;
 
     // The registers of the serial chip (16550), counted from its first port.
     const DATA: u16 = 0; // read and write a byte
@@ -59,9 +62,14 @@ mod program {
     /// a WAIT can last 10 ms, so in the middle of a line this program looks a
     /// little longer first: this long after the last byte.
     const PATIENCE: u64 = 300_000;
+    /// At the start: when nothing has come for so long, nothing waits any
+    /// more. In the middle of a line there is more, however long it takes the
+    /// other side; unless that agent has gone.
+    const QUIET: u64 = 20_000_000;
+    const QUIET_IN_A_LINE: u64 = 1_000_000_000;
 
     fn write(port: u16, value: u8) {
-        // SAFETY: the kernel lets this program, and only this one, use COM2 (section 6).
+        // SAFETY: the kernel lets this program, and only this one, use COM3 (section 6).
         unsafe { asm!("out dx, al", in("dx") port, in("al") value, options(nomem, nostack)) };
     }
 
@@ -93,11 +101,20 @@ mod program {
             write(base + ASKS, 0);
             write(base + LINE, 0x03); // 8 bits, no parity, 1 stop
             write(base + MODEM, 0x0B); // ready lines on, and the interrupt line connected
-            // An agent can have sent its first line while the PC was stopped.
-            // Switching the buffers on empties them, so first take what is
-            // there. If the firmware has switched them on already, nothing is lost.
-            while read(base + STATE) & HAS_BYTE != 0 {
-                before.push(read(base + DATA));
+            // An agent can have sent its first line long before this. Until
+            // the buffers are on, the chip holds one byte, and the next one
+            // comes a little after it is taken. Switching the buffers on
+            // throws away what the chip holds, so first take everything. An
+            // agent waits for the answer to its first line, so after a whole
+            // line nothing is on its way.
+            let mut until = rt::now().0 + QUIET;
+            while rt::now().0 < until && before.len() < IN_MOST {
+                if read(base + STATE) & HAS_BYTE != 0 {
+                    let byte = read(base + DATA);
+                    before.push(byte);
+                    let whole = byte == b'\n';
+                    until = rt::now().0 + if whole { QUIET } else { QUIET_IN_A_LINE };
+                }
             }
             write(base + WHY, 0xC1); // buffers on; "bytes came" at 14 of 16
             let serial = Serial {
@@ -162,14 +179,14 @@ mod program {
     }
 
     pub fn main() -> ! {
-        let (mut com, before) = Serial::start(COM2);
+        let (mut com, before) = Serial::start(COM3);
         let mut mcp = Mcp::new(WORLD);
         let (mut got, mut todo) = (before, Vec::new());
         let mut to_door: VecDeque<Vec<u8>> = VecDeque::new();
         let mut message = Vec::new();
         // In the middle of a line: until when to look for the rest of it.
         let mut patient = 0;
-        rt::say("COM2 is the agent of world 0");
+        rt::say("COM3 is the agent of world 0");
         loop {
             // From the agent.
             let all = com.serve(&mut got);

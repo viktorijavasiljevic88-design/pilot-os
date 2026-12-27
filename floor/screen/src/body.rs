@@ -4,9 +4,10 @@
 //! The door fills it with PAGE. NOT BUILT: the views Waiting, Places and
 //! Record, moving in a list, putting the world back from it, and the cards.
 //!
-//! An image without a door that speaks (first-light, world-slice) shows
-//! `TEXT` instead: in plain words what is there and what is missing. Whoever
-//! builds one of the parts that it names changes this text in the same step.
+//! Until the door speaks, `TEXT` stands there: at every start for the seconds
+//! in which history loads the worlds, and for good in an image without such a
+//! door (first-light, world-slice). It says in plain words what comes and what
+//! is missing. Whoever builds one of the parts that it names changes it.
 //! The bottom row counts the seconds, so that anyone can see that the screen
 //! program is alive.
 
@@ -17,17 +18,17 @@ use alloc::format;
 use alloc::vec::Vec;
 use rt::Get;
 
-/// What the first slice is, from row 3 on. The lines start at column 2.
+/// What stands here until the door speaks, from row 3 on. The lines start at column 2.
 const TEXT: &str = "\
-This is the first slice of Pilot OS. It is a test build, not the whole system.
+Waiting for the door. If this PC has worlds, they are first put from the disk into memory, and the door reads
+its record. That takes a few seconds. Then the steps of the world stand here.
 
-Built so far:    the boot program, the kernel for programs and worlds, this screen, and history, which keeps
-                 worlds on the disk. Other images hold a world with BusyBox. In one of them an agent can connect.
+If nothing changes, this image has no door that speaks. It is a build for the tests of the kernel and the gate.
 
 Not built yet:   the rules of the door for what may leave, the senders and the network program;
                  on this screen: the views Waiting, Places and Record, the cards, typing of keys.
 
-So no agent can connect to this image, and nothing can be sent out yet.
+So nothing can be sent out yet.
 
 You can try the gate. G opens it: the strip turns blue, and what stands behind the gate runs. The first
 serial port shows what it says. F12 closes it: the strip turns red, and all of that stands still.";
@@ -70,7 +71,7 @@ pub fn draw_steps(to: &mut Grid, steps: Option<&Steps>) {
         let hint = [
             "Steps: none yet. Nothing was done in the world of this PC.",
             "",
-            "An agent can connect through the second serial port, for example with bench/bridge.py. It is heard after G.",
+            "An agent can connect through the third serial port, for example with bench/bridge.py. It is heard after G.",
         ];
         for (row, line) in to[VIEW].iter_mut().zip(hint) {
             text::put(&mut row[2..], line.as_bytes());

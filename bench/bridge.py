@@ -6,11 +6,12 @@
 
 An MCP client (Claude Code, Codex and others) starts this program and speaks
 to it on standard input and output. It carries the bytes to the serial port
-COM2 of the PC and back, and changes nothing in them. QEMU gives COM2 either
-as a unix socket or as a TCP port:
+COM3 of the PC and back, and changes nothing in them. COM3 is the third
+"-serial" of QEMU, either as a unix socket or as a TCP port:
 
-    -serial unix:agent0.sock,server=on,wait=off
-    -serial tcp:127.0.0.1:4555,server=on,wait=off     (the only way on Windows)
+    -serial file:com1.log -serial null -serial unix:agent0.sock,server=on,wait=off
+    -serial file:com1.log -serial null -serial tcp:127.0.0.1:4555,server=on,wait=off
+                                                      (the only way on Windows)
 
 The TCP port has no password: whoever reaches it is root in the world. So use
 127.0.0.1 and nothing else. Only one client at a time gets an answer: a second

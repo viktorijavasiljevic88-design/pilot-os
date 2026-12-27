@@ -17,7 +17,7 @@ import re
 from pc import Pc, build, run_test
 
 # How many attempts each program has. A list that got shorter by mistake must not pass.
-ATTEMPTS = {"priv": 39, "kaddr": 23}
+ATTEMPTS = {"priv": 40, "kaddr": 23}
 
 
 def attack(c, options, program):

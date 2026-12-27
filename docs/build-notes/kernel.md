@@ -139,10 +139,10 @@ The test programs, each in a place of `BootInfo.programs`:
 | `crash` | leaves marks in its memory and registers, then faults. At its start it looks for the marks |
 | `calls` | every call with wrong pointers, lengths and numbers; 196 checks |
 | `echo` | sends every message back; the partner of `calls` |
-| `priv` | 39 attempts at privileged instructions and ports, one in each life |
+| `priv` | 40 attempts at privileged instructions and ports, one in each life |
 | `kaddr` | 23 attempts to read, write or run memory that is not its own |
 | `referee` | counts the lives of `priv` and `kaddr`, and checks that RESET empties the wire |
-| `com` | uses COM2 and COM3 with interrupts (a question of 17.2) |
+| `com` | uses COM3 and COM4 with interrupts (a question of 17.2; until 27 December COM2 and COM3) |
 
 ## 3. Commands and results
 
@@ -178,7 +178,7 @@ stops it by process id. Run folders are under `out/devtests/`.
 | `stop.py` | an exception in program 0 stops the PC: reason on COM1, red bar over the strip (read from a screenshot), processor halted |
 | `reset.py` | a faulting gated program is restarted again and again; data, heap, stack and floating-point registers are wiped each time |
 | `idle.py` | a waiting PC: QEMU used 0.02 s of processor time in 10 s |
-| `com.py` | COM2 and COM3 raise interrupts; a line of 60,000 bytes arrives whole on each |
+| `com.py` | COM3 and COM4 raise interrupts; a line of 60,000 bytes arrives whole on each |
 
 **Every protection has a test that fails without it**, as far as that is
 possible now. Two kinds of proof:
@@ -329,9 +329,11 @@ with `CONTRACT?`.
 - **Does the kernel run with SMAP on?** Yes. CR4 is `0x300E60` while programs
   run (read from QEMU in `hello.py`). The kernel never needs `stac`: it
   reaches program memory only through the direct map. A program that sets
-  the AC flag changes nothing (`priv`, attempt 37).
-- **Do COM2 and COM3 raise interrupts, although COM3 shares line 4 with
-  COM1?** Yes, both, through I/O APIC pins 3 and 4, set as edge-triggered.
+  the AC flag changes nothing (`priv`, attempt 38).
+- **Do COM3 and COM4 raise interrupts, although COM3 shares line 4 with
+  COM1?** Yes, both, through I/O APIC pins 4 and 3, set as edge-triggered.
+  (First asked and tested for COM2 and COM3. Since 27 December the agents are
+  on COM3 and COM4, because the firmware uses COM2: section 12 of the contract.)
   The kernel keeps COM1's own interrupt off. **Do lines of 60,000 bytes
   arrive whole?** Yes, on both ports, and they came back whole. It took
   about 3 s for each and almost one interrupt for every byte. Two things for
