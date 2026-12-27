@@ -153,7 +153,7 @@ python3 tools/package/play.py out/package-mirror/pilot-os-try --mirror
 
 With `--fast` it starts the PC with the other start file of the folder, so that the processor of your computer runs the programs itself (it needs `/dev/kvm`, or the Windows Hypervisor Platform).
 
-The two files in `.github/workflows/` do the same on clean machines of GitHub: `tests.yml` runs all tests and all broken builds on a real processor, and `package.yml` builds the package and plays it on Windows and Linux. A branch whose name begins with `try-tests` or `try-package` starts them.
+The files in `.github/workflows/` do the same on clean machines of GitHub: `tests.yml` runs all tests and all broken builds on a real processor, `package.yml` builds the package and plays it on Windows and Linux, and `speed.yml` does the same work in Linux and in Pilot OS. A branch whose name begins with `try-tests`, `try-package` or `try-speed` starts them.
 
 In the test bench, without QEMU (after `bench/mirror.py --record` and `world/build.py` above):
 

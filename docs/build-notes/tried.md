@@ -62,7 +62,7 @@ Until now a program had imitated every instruction. With KVM on Linux, and with 
 
 Before the change that is described below, `npm install` from npm's store took 1 to 2 s on a real processor under Linux, and 2 to 7 s under Windows.
 
-**Against Linux.** `bench/speed/look.py` does the same work in Linux and in Pilot OS, one after the other, in the same virtual PC: one processor, 2 GB of memory, the same programs and files, all in memory. Linux is the kernel 6.8 of Ubuntu 24.04. It ran on three of GitHub's machines (AMD EPYC 9V45 and 9V74, KVM). They are virtual machines themselves ("nested"), and Linux had one processor, not all of them. So this is a hint for us and no claim for the public ([claims.md](../next/claims.md), F2). Medians of five runs:
+**Against Linux.** `bench/speed/look.py` (on GitHub: `speed.yml`) does the same work in Linux and in Pilot OS, one after the other, in the same virtual PC: one processor, 2 GB of memory, the same programs and files, all in memory. Linux is the kernel 6.8 of Ubuntu 24.04. It ran on three of GitHub's machines (AMD EPYC 9V45 and 9V74, KVM). They are virtual machines themselves ("nested"), and Linux had one processor, not all of them. So this is a hint for us and no claim for the public ([claims.md](../next/claims.md), F2). Medians of five runs:
 
 | Work | Linux | Pilot OS at first | Pilot OS now |
 |---|---|---|---|
