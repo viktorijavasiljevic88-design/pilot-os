@@ -43,13 +43,6 @@ pub fn inb(port: u16) -> u8 {
     value
 }
 
-pub fn outw(port: u16, value: u16) {
-    // SAFETY: as in `outb`.
-    unsafe {
-        asm!("out dx, ax", in("dx") port, in("ax") value, options(nomem, nostack, preserves_flags))
-    }
-}
-
 pub fn outl(port: u16, value: u32) {
     // SAFETY: as in `outb`.
     unsafe {
@@ -120,6 +113,13 @@ pub fn cr3() -> u64 {
 pub unsafe fn set_cr3(top: u64) {
     // SAFETY: the caller's.
     unsafe { asm!("mov cr3, {}", in(reg) top, options(nostack, preserves_flags)) }
+}
+
+/// Writes everything that is only in the processor's cache to memory. It is
+/// slow, so only the start uses it.
+pub fn write_back_cache() {
+    // SAFETY: changes nothing that a program can see. Not `nomem`: what was written before must be out of the compiler's hands.
+    unsafe { asm!("wbinvd", options(nostack, preserves_flags)) }
 }
 
 pub fn tsc() -> u64 {

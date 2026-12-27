@@ -39,7 +39,7 @@ const AT_CODE: u64 = 0x40_0000;
 
 global_asm!(
     ".section .rodata.world, \"a\"",
-    ".global world_code, job_plain, job_linux, job_random, job_count, job_inside, job_break, world_code_end",
+    ".global world_code, job_plain, job_linux, job_random, job_count, job_inside, job_break, job_sleep, world_code_end",
     "world_code:",
     // rdi = where: write one byte in the flat view.
     "job_plain: mov byte ptr [rdi], 1",
@@ -99,6 +99,15 @@ global_asm!(
     "    mov r13, rax",
     "    jmp 4b",
     "job_break: ud2",
+    // rdi and rsi = what the second WAIT waits for, r8 = where: writes 1 when
+    // the first WAIT is over (it gives PUTBACK), and 2 when it woke up again.
+    "job_sleep: mov eax, 3",
+    "    syscall",
+    "    mov qword ptr [r8], 1",
+    "    mov eax, 3",
+    "    syscall",
+    "    mov r13, rax",
+    "    mov qword ptr [r8], 2",
     "9:  mov eax, 3", // WAIT for nothing, for ever
     "    xor edi, edi",
     "    mov rsi, -1",
@@ -116,6 +125,7 @@ unsafe extern "C" {
     static job_count: u8;
     static job_inside: u8;
     static job_break: u8;
+    static job_sleep: u8;
     static world_code_end: u8;
 }
 
@@ -452,6 +462,107 @@ impl Keeper {
         self.check("PAUSE ends an ENTER in progress with TIMEUP", found, seen);
     }
 
+    /// A world that waits in WAIT(mask, until), then PAUSE and TAKE. Gives
+    /// what TAKE gave: the registers from before the WAIT.
+    fn asleep(&mut self, mask: u64, until: u64) -> Box<WorldRegs> {
+        let (taken, _) = self.job(unsafe { &job_sleep }, |r| {
+            (r.gpr[5], r.gpr[4], r.gpr[8]) = (mask, until, flat(PLAIN));
+        });
+        self.is("it sleeps in its second WAIT", self.number(PLAIN) as i64, 1);
+        let page = self.page((taken.rip - WBASE) as usize / 4096);
+        let next = &page[taken.rip as usize % 4096..][..2];
+        self.check(
+            "TAKE of a sleeping world gives the registers from before the `syscall`",
+            next == [0x0F, 0x05]
+                && taken.gpr[0] == WAIT
+                && (taken.gpr[5], taken.gpr[4]) == (mask, until),
+            alloc::format!(
+                "rip {:#x}, there {next:x?}, rax {}",
+                taken.rip,
+                taken.gpr[0]
+            ),
+        );
+        taken
+    }
+
+    /// The world runs for a moment: it must have woken up with `events` (r13).
+    fn wakes_up_with(&mut self, events: u64) {
+        run_for(1000 * MS);
+        sleep(30 * MS);
+        self.is("it has run", call(PAUSE, 0, 0, 0).0, 1);
+        let (taken, _) = self.take();
+        self.is("it woke up once", self.number(PLAIN) as i64, 2);
+        self.is(
+            "and with the right events",
+            taken.gpr[13] as i64,
+            events as i64,
+        );
+    }
+
+    /// history saves a world every 10 seconds, but not one that slept since
+    /// the last time (9.3). So PAUSE, TAKE and RUN must not wake it. What it
+    /// waits for wakes it, also while it is paused.
+    fn sleepers(&mut self) {
+        // The message comes from the door, whenever this program asks for one.
+        let message = msg(W_WORLD);
+        let ask = || rt::send(W_HISTORY, b"a message for world 0, please").is_ok();
+        let sleeps_on = "PAUSE says that a sleeping world has not run";
+
+        self.asleep(message, NO_LIMIT);
+        self.is("RUN with a full lease", run_for(LEASE), 0);
+        sleep(1000 * MS);
+        self.is(sleeps_on, call(PAUSE, 0, 0, 0).0, 0);
+        self.is("it still sleeps", self.number(PLAIN) as i64, 1);
+
+        // `want` comes when it is awake and only the lease is missing, not before.
+        let wait = |ns: u64| rt::wait(want(0), rt::now().0 + ns) as i64;
+        self.is("RUN without a lease", call(RUN, 0, 0, 0).0, 0);
+        self.is("no want for a sleeping world", wait(300 * MS), 0);
+        self.check("the door gets the question", ask(), String::new());
+        self.is(
+            "want when a message is there",
+            wait(2000 * MS),
+            want(0) as i64,
+        );
+        self.is(sleeps_on, call(PAUSE, 0, 0, 0).0, 0);
+        self.wakes_up_with(message);
+
+        // The message comes while the world is paused.
+        self.asleep(message, NO_LIMIT);
+        ask();
+        sleep(100 * MS);
+        self.is("RUN without a lease", call(RUN, 0, 0, 0).0, 0);
+        self.is("want at once", wait(2 * MS), want(0) as i64);
+        self.is(sleeps_on, call(PAUSE, 0, 0, 0).0, 0);
+        self.wakes_up_with(message);
+
+        // The time: while it is paused, and while only the lease is missing.
+        self.asleep(message, rt::now().0 + 150 * MS);
+        sleep(200 * MS);
+        self.wakes_up_with(0);
+        let until = rt::now().0 + 200 * MS;
+        self.asleep(message | UNTIL, until);
+        self.is("RUN without a lease", call(RUN, 0, 0, 0).0, 0);
+        self.is(
+            "want when its time has come",
+            wait(2000 * MS),
+            want(0) as i64,
+        );
+        let late = rt::now().0.wrapping_sub(until);
+        self.check(
+            "... and not before, nor much later",
+            late < 100 * MS,
+            alloc::format!("{} us after its time", late as i64 / 1000),
+        );
+        self.is("PAUSE", call(PAUSE, 0, 0, 0).0, 0);
+        self.wakes_up_with(UNTIL);
+
+        // PUT is a new start: PUTBACK, whatever it waited for.
+        let taken = self.asleep(message, NO_LIMIT);
+        self.is("PUT of a sleeping moment", put(&taken), 0);
+        self.wakes_up_with(PUTBACK);
+    }
+
     fn a_break(&mut self) {
         let (taken, _) = self.job(unsafe { &job_break }, |_| {});
         self.is(
@@ -501,6 +612,7 @@ fn main() -> ! {
     }
     keeper.written_pages();
     keeper.time_and_back();
+    keeper.sleepers();
     keeper.a_break();
     say!("{} checks passed, {} failed", keeper.good, keeper.bad);
     rest()

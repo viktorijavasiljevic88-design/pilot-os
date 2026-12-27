@@ -13,7 +13,7 @@
 # target x86_64-unknown-none, with the compile settings of the floor.
 [workspace]
 resolver = "3"
-members = ["hello", "ticker", "crash", "hog", "echo", "calls", "referee", "priv", "kaddr", "com", "keeper", "slowdoor"]
+members = ["hello", "ticker", "crash", "hog", "echo", "calls", "referee", "priv", "kaddr", "com", "keeper", "slowdoor", "disk", "card", "watch"]
 
 [workspace.package]
 version = "0.1.0"

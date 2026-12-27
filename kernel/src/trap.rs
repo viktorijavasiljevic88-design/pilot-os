@@ -8,13 +8,15 @@
 //! stack. The `syscall` or a fault of a Linux program inside a world is no
 //! matter of the kernel: it ends the ENTER of its world kernel.
 
-use crate::chips::{COM2, COM3, KEYBOARD, SPURIOUS, TIMER};
+use crate::chips::{CARD, COM2, COM3, DISK, IOMMU_FAULT, KEYBOARD, SPURIOUS, TIMER};
 use crate::cpu::{self, Global, KERNEL_STACK_TOP, inb};
 use crate::kernel::{Kernel, kernel, run};
 use crate::program::RSP;
 use crate::wire::Who;
-use crate::{calls, println, stop};
-use abi::{DEV0, DEV1, DOOR, EXC, FAULT, GATE, KEYS, PORT, SCREEN, SYSCALL, WorldRegs};
+use crate::{calls, stop};
+use abi::{
+    DEV0, DEV1, DOOR, EXC, FAULT, GATE, HISTORY, KEYS, NET, PORT, SCREEN, SYSCALL, WorldRegs,
+};
 use core::arch::{global_asm, naked_asm};
 
 /// The registers as the code below pushes them, lowest address first.
@@ -225,14 +227,11 @@ fn interrupt(k: &mut Kernel, vector: u64, now: u64) {
         }
         COM2 => k.raise(PORT, DEV0),
         COM3 => k.raise(PORT, DEV1),
+        IOMMU_FAULT => k.refused(),
+        DISK => k.raise(HISTORY, DEV0),
+        CARD => k.raise(NET, DEV0),
         SPURIOUS => return, // not a real interrupt: nothing to answer
-        _ => {
-            // Nothing is set up to send it. Say so, but not for ever.
-            k.odd_interrupts += 1;
-            if k.odd_interrupts <= 3 {
-                println!("unexpected interrupt {vector}");
-            }
-        }
+        _ => k.odd(format_args!("unexpected interrupt {vector}")),
     }
     k.chips.end_of_interrupt();
 }

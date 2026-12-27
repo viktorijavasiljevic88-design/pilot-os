@@ -21,7 +21,8 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 
-TESTS = ["hello", "nine", "boot_refuses", "gate", "sched", "calls", "attacks", "stress", "stop", "reset", "idle", "com", "worlds"]
+TESTS = ["hello", "nine", "boot_refuses", "gate", "sched", "calls", "attacks", "stress", "stop", "reset", "idle", "com", "worlds",
+         "disk", "card", "fence", "kernel_refuses", "left_on"]
 
 BROKEN = [
     ("bad_nofence_ok", "boot_refuses", "without an IOMMU: the boot program refuses"),
@@ -31,6 +32,8 @@ BROKEN = [
     ("bad_copy", "calls", "the PC did not stop"),
     ("bad_compat", "attacks", "priv: every attempt ends as it must"),
     ("bad_tick", "idle", "a waiting PC uses little processor time"),
+    ("bad_fence", "fence", "the memory there is unchanged, and its bytes are not on the wire"),
+    ("bad_nofence_ok", "kernel_refuses", "a card that goes around the IOMMU: the PC stops and says why"),
 ]
 
 

@@ -37,12 +37,13 @@ def test(c, options):
     pc = Pc(build("keeper", ["screen=hello", "history=keeper", "door=slowdoor"], options.bad, options.target_dir), options.runs / "keeper").start()
     try:
         c.wait("keeper is ready", pc, r"^history: ready for the gate$", 90)
+        pc.wait_for(r"^door: LOOK\(4\) = ", 5)  # the door runs after it, and this is its last line
         text = pc.text()
         c.check("the kernel names the memory of world 0, and no world 1",
                 re.search(r"^MEM world 0 0x[0-9a-f]+ 0x4000000$", text, re.M) and "no world 1 in this build" in text)
         # keeper has run before the door did, and world 0 is Running by now. The gate is closed.
-        c.check("LOOK at world 0, at the missing world 1, at the card that is not there, at the gate, and at nothing",
-                all(line in text for line in ("LOOK(0) = 0: state 2", "LOOK(1) = 0: state 0", "LOOK(2) = -2", "LOOK(3) = 0: state 0", "LOOK(4) = -1")))
+        c.check("LOOK at world 0, at the missing world 1, at the card that no program has, at the gate, and at nothing",
+                all(line in text for line in ("LOOK(0) = 0: state 2", "LOOK(1) = 0: state 0", "LOOK(2) = 0: state 0", "LOOK(3) = 0: state 0", "LOOK(4) = -1")))
         pc.key("g")
         findings(c, pc, "history", "keeper")
         c.check("the door hears of the break, and LOOK says why",

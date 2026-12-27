@@ -47,8 +47,8 @@ def test(c, options):
         c.check("floor_sum is the SHA-256 of the kernel file and the program files", said is not None and said.group(1) == floor_sum(image),
                 f"the kernel says {said and said.group(1)}, the files give {floor_sum(image)}")
         memory = dict((name, (int(at, 16), int(size, 16))) for name, at, size in re.findall(r"^MEM (.+) (0x[0-9a-f]+) (0x[0-9a-f]+)$", kernel, re.M))
-        wanted = ["kernel", "screen"] + [f"wire{n}" for n in range(13)]
-        c.check("a MEM line for the kernel, each wire and the program", sorted(memory) == sorted(wanted), str(sorted(memory)))
+        wanted = ["kernel", "screen", "pool history", "pool net"] + [f"wire{n}" for n in range(13)]
+        c.check("a MEM line for the kernel, each wire, the program and the two pools", sorted(memory) == sorted(wanted), str(sorted(memory)))
         pieces = sorted(memory.values())
         apart = all(a + a_len <= b for (a, a_len), (b, _) in zip(pieces, pieces[1:]))
         c.check("the pieces of memory do not overlap and are whole pages", apart and all(at % 4096 == 0 and size % 4096 == 0 for at, size in pieces))
@@ -56,7 +56,6 @@ def test(c, options):
         c.check("the screen has its 4 MB heap and 64 KB stack", memory.get("screen", (0, 0))[1] >= (4 << 20) + (64 << 10) + 2 * 4096)
         absent = re.findall(r"^no program (.+) in this build$", kernel, re.M)
         c.check("one line for each program that is not in the image", absent == PROGRAMS[1:], str(absent))
-        c.check("the missing parts are named", "not in this build: the disk, the network card" in kernel)
 
         c.wait("the program says its line", pc, r"^screen: hello from program 0, start 1$", 10)
         # WAIT with a time, and TIME: one line a second.
@@ -77,23 +76,20 @@ def test(c, options):
         # The MEM lines are for looking into memory (15.3). Look: the last
         # page of the program's memory is its StartInfo.
         at, size = memory.get("screen", (0, 4096))
-        dump = options.runs / "startinfo.bin"
-        pc.qmp("pmemsave", val=at + size - 4096, size=16, filename=str(dump))
-        c.check("the MEM line of the program leads to its memory", dump.read_bytes() == b"PILOTSTA" + bytes([1, 0, 0, 0, 0, 0, 0, 0]), str(dump.read_bytes()))
+        info = pc.memory(at + size - 4096, 16)
+        c.check("the MEM line of the program leads to its memory", info == b"PILOTSTA" + bytes([1, 0, 0, 0, 0, 0, 0, 0]), str(info))
 
-        # Kernel step 4: bus mastering is off for every device on PCI bus 0.
-        # The firmware had it on for the disk it started from.
-        on = []
-        for device in range(32):
-            # QEMU's q35 PC shows the settings of bus 0 from 0xB0000000 or 0xE0000000 on, 4 KB for each function.
-            for base in (0xB000_0000, 0xE000_0000):
-                words = pc.qmp("human-monitor-command", **{"command-line": f"xp /2xw {base + (device << 15):#x}"})
-                found = re.findall(r"0x([0-9a-f]{8})", words)
-                if len(found) == 2 and found[0] not in ("ffffffff", "00000000") and int(found[1], 16) & 4:
-                    on.append(f"device {device}: {found[0]}")
-        seen = pc.qmp("human-monitor-command", **{"command-line": "xp /1xw 0xb0010000"}) + pc.qmp("human-monitor-command", **{"command-line": "xp /1xw 0xe0010000"})
-        c.check("the test can see the devices (the disk is device 2)", "10421af4" in seen, seen)
-        c.check("bus mastering is off for every device on PCI bus 0", not on, str(on))
+        # Kernel steps 4 and 5: bus mastering is on for the disk and the card
+        # and for nothing else on PCI bus 0. Bits of the command register: 1 =
+        # it answers in memory, 2 = bus mastering, 10 = no old interrupt line.
+        settings = {device: (pc.settings(device), pc.settings(device, 4) & 0xFFFF) for device in range(32)}
+        on = [hex(which) for which, command in settings.values() if which != 0xFFFF_FFFF and command >> 2 & 1]
+        c.check("bus mastering is on for the disk and the network card only", on == ["0x10421af4", "0x10411af4"], str(settings))
+        c.check("both answer in memory only, and their old interrupt lines are off", [settings[device][1] for device in (2, 3)] == [0x406, 0x406], str(settings))
+        # Kernel step 5, read from the IOMMU itself. Bits of its status
+        # register: 31 = it translates, 30 = it has the kernel's tables.
+        status, fault_message = (int(pc.monitor(f"xp /1xw {0xFED9_0000 + at:#x}").split()[-1], 16) for at in (0x1C, 0x38))
+        c.check("the IOMMU translates, with the kernel's tables, and its faults ring", status == 0xC000_0000 and fault_message == 0, f"{status:#x} {fault_message:#x}")
 
         idle = pc.cpu_seconds()
         time.sleep(3)

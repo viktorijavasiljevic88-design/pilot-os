@@ -60,16 +60,20 @@ def floor_sum(image):
 
 
 class Pc:
-    def __init__(self, image, run, iommu=True, cpu="max,-pcid,-x2apic", keep_vars=False):
+    def __init__(self, image, run, iommu=True, cpu="max,-pcid,-x2apic", keep_vars=False, card=True, around=(), mac=None, extra=()):
         """`image` is a folder with disk.img (out/NAME); `run` is the folder of this PC.
 
         The run folder is emptied and gets a fresh copy of disk.img and a
         fresh vars.fd (the PC's own small memory). With `keep_vars` the
         vars.fd of an earlier start in the same folder is kept: this is the
         same PC, started again.
+
+        `card` = False leaves the network card out. `around` names devices
+        ("disk", "card") that go around the IOMMU. `mac` is the network
+        address of the card, `extra` more options for QEMU.
         """
         self.image, self.run = Path(image), Path(run)
-        self.iommu, self.cpu = iommu, cpu
+        self.iommu, self.cpu, self.card, self.around, self.mac, self.extra = iommu, cpu, card, around, mac, list(extra)
         self.process = None
         self.qmp_file = None
         if self.run.exists() and not keep_vars:
@@ -87,16 +91,18 @@ class Pc:
         if self.iommu:
             c += ["-device", "intel-iommu,intremap=off"]
         # A PC without an IOMMU (test of the refusal): the devices cannot ask for one either.
-        platform = "on" if self.iommu else "off"
+        disk, card = ("on" if self.iommu and name not in self.around else "off" for name in ("disk", "card"))
+        mac = f",mac={self.mac}" if self.mac else ""
         c += ["-drive", f"id=d0,if=none,format=raw,file={r}/disk.img,cache=writeback",
-              "-device", f"virtio-blk-pci,drive=d0,disable-legacy=on,iommu_platform={platform},bootindex=0",
-              "-netdev", "user,id=n0", "-object", f"filter-dump,id=f0,netdev=n0,file={r}/net.pcap",
-              "-device", f"virtio-net-pci,netdev=n0,disable-legacy=on,iommu_platform={platform},romfile=",
-              "-vga", "std", "-display", "none",
+              "-device", f"virtio-blk-pci,drive=d0,disable-legacy=on,iommu_platform={disk},bootindex=0"]
+        if self.card:
+            c += ["-netdev", "user,id=n0", "-object", f"filter-dump,id=f0,netdev=n0,file={r}/net.pcap",
+                  "-device", f"virtio-net-pci,netdev=n0,disable-legacy=on,iommu_platform={card},romfile={mac}"]
+        c += ["-vga", "std", "-display", "none",
               "-serial", f"file:{r}/com1.log", "-serial", f"unix:{r}/agent0.sock,server=on,wait=off",
               "-serial", f"unix:{r}/agent1.sock,server=on,wait=off",
               "-qmp", f"unix:{r}/qmp.sock,server=on,wait=off", "-no-reboot"]
-        return c
+        return c + self.extra
 
     def start(self):
         for name in ("com1.log", "qmp.sock", "agent0.sock", "agent1.sock"):
@@ -133,10 +139,14 @@ class Pc:
             raise Failed(f"QEMU has ended (at the QMP command {command})") from None
 
     def text(self):
-        """Everything on the first serial port so far, without the firmware's screen control codes."""
+        """All whole lines on the first serial port so far, without the firmware's screen control codes.
+
+        The last line may still be on its way. Then it is left out: a check
+        must not see half of it.
+        """
         path = self.run / "com1.log"
         raw = path.read_bytes().decode("latin-1") if path.exists() else ""
-        return CONTROL.sub("", raw).replace("\r", "")
+        return CONTROL.sub("", raw[:raw.rfind("\n") + 1]).replace("\r", "")
 
     def lines(self, start=0):
         return self.text()[start:].split("\n")
@@ -186,9 +196,33 @@ class Pc:
             ppm.unlink()
         return path
 
+    def monitor(self, line):
+        """One command of QEMU's own monitor, and what it prints."""
+        return self.qmp("human-monitor-command", **{"command-line": line}).replace("\r", "")
+
+    def memory(self, at, size):
+        """`size` bytes of the PC's memory from the physical address `at` on."""
+        dump = self.run / "memory.bin"
+        self.qmp("pmemsave", val=at, size=size, filename=str(dump))
+        return dump.read_bytes()
+
+    def memory_lines(self):
+        """The kernel's MEM lines (15.3): {name: (address, length)}."""
+        found = re.findall(r"^MEM (.+) (0x[0-9a-f]+) (0x[0-9a-f]+)$", self.text(), re.M)
+        return {name: (int(at, 16), int(size, 16)) for name, at, size in found}
+
+    def settings(self, device, offset=0):
+        """4 bytes of the settings of a device on PCI bus 0, as the PC sees them. The disk is device 2, the card device 3."""
+        # QEMU's q35 PC shows them from 0xB0000000 or 0xE0000000 on, 4 KB for each function.
+        for base in (0xB000_0000, 0xE000_0000):
+            words = re.findall(r": 0x([0-9a-f]{8})", self.monitor(f"xp /1xw {base:#x}") + self.monitor(f"xp /1xw {base + (device << 15) + offset:#x}"))
+            if len(words) == 2 and words[0] == "29c08086":  # device 0 of this PC
+                return int(words[1], 16)
+        raise Failed("the settings of the devices cannot be seen")
+
     def registers(self):
         """The processor's control registers, as QEMU shows them: {"CR0": ..., "CR4": ..., "EFER": ...}."""
-        text = self.qmp("human-monitor-command", **{"command-line": "info registers"})
+        text = self.monitor("info registers")
         return {name: int(value, 16) for name, value in re.findall(r"\b(CR0|CR3|CR4|EFER)=([0-9a-fA-F]+)", text)}
 
     def agent(self, number):

@@ -2,6 +2,7 @@
 //!
 //! It answers HELLO of world 0 with an empty PLACES, sends one CALL, and says
 //! the text of DONE line by line. When a world breaks it says what LOOK shows.
+//! A message from history goes on to world 0 as it is.
 //!
 //! It looks at the wire only every 20 ms. The real door is woken by every
 //! message and runs before the world goes on (7.2), so with that one a world
@@ -15,7 +16,7 @@ extern crate alloc;
 mod common;
 
 use abi::kinds::{tool, world};
-use abi::{BROKE, LOOK, W_WORLD, WorldLook};
+use abi::{BROKE, LOOK, W_HISTORY, W_WORLD, WorldLook};
 use alloc::vec::Vec;
 use common::{MS, call};
 use rt::{Get, Put};
@@ -49,6 +50,9 @@ fn main() -> ! {
     loop {
         if rt::wait(BROKE, rt::now().0 + 20 * MS) & BROKE != 0 {
             look_at(0);
+        }
+        if rt::recv(W_HISTORY, &mut message).is_ok() {
+            let _ = rt::send(W_WORLD, &message);
         }
         while rt::recv(W_WORLD, &mut message).is_ok() {
             let Some((kind, id, mut get)) = Get::open(&message) else {

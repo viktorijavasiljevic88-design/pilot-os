@@ -1,11 +1,12 @@
 //! Floor programs (sections 3, 5.2 and 6): their memory, their start, and
 //! what RESET does to them.
 
+use crate::device::Device;
 use crate::elf::Elf;
 use crate::mem::{self, Frames, NO_RUN, NOT_RAM, RING3, UNCACHED, WRITE};
 use crate::stop;
 use crate::world::World;
-use abi::layout::{FLOOR_BASE, FRAMEBUFFER, HEAP, STACK_TOP, START_INFO, WORLD_VIEW};
+use abi::layout::{DEVICE, FLOOR_BASE, FRAMEBUFFER, HEAP, POOL, STACK_TOP, START_INFO, WORLD_VIEW};
 use abi::{
     ABI, BootInfo, FCW_START, HISTORY, MXCSR_START, PAGE, Range, SCREEN, SENDER, START_MAGIC,
     StartInfo, WORLDS, WorldRegs,
@@ -61,8 +62,9 @@ pub struct Program {
     pub events: u64,
     /// Processor time since its last WAIT (7.2, rule 1).
     pub used: u64,
-    /// All its memory, in one piece: file, heap, stack and the `StartInfo`
-    /// page, in this order. This is what RESET wipes and loads again.
+    /// All its memory but the device pool, in one piece: file, heap, stack
+    /// and the `StartInfo` page, in this order. This is what RESET wipes and
+    /// loads again; and the pool with it.
     // Section 6 lists `file`, `entry`, `writable: [Range; 4]` and `ports`,
     // and lets a kernel keep the same facts in another form. Here RESET
     // wipes the whole piece and reads the file again from `BootInfo`, and
@@ -107,13 +109,14 @@ impl Program {
     }
 
     /// Makes the address space of program `id` as in section 5.2 and loads
-    /// it. Returns false if this build has no file for it.
+    /// it. `device` is the one that it drives. Returns false if this build
+    /// has no file for it.
     pub fn build(
         &mut self,
         id: usize,
         boot: &BootInfo,
+        mut device: Option<&mut Device>,
         frames: &mut Frames,
-        kernel_top: u64,
     ) -> bool {
         let Some((elf, file_len)) = Program::file(id, boot) else {
             return false;
@@ -125,7 +128,7 @@ impl Program {
             len,
         };
         self.cr3 = frames.take(1);
-        mem::copy_kernel_half(kernel_top, self.cr3);
+        mem::copy_kernel_half(frames.top, self.cr3);
 
         let mut map = |virt: u64, phys: u64, len: u64, rights: u64| {
             for offset in (0..len).step_by(PAGE as usize) {
@@ -169,7 +172,17 @@ impl Program {
                 WRITE | NO_RUN | UNCACHED | NOT_RAM,
             );
         }
-        self.load(id, boot, false);
+        if let Some(device) = &mut device {
+            map(POOL, device.pool.base, device.pool.len, WRITE | NO_RUN);
+            // Only whole pages can be shown. The page with the MSI-X table is
+            // never one of them, see `pci::virtio`.
+            let mut next = DEVICE;
+            for (place, at) in device.parts.into_iter().zip(&mut device.seen_at) {
+                let rights = RING3 | NOT_RAM;
+                (*at, next) = mem::map_device(frames, self.cr3, next, place, rights);
+            }
+        }
+        self.load(id, boot, device.as_deref(), false);
         true
     }
 
@@ -187,8 +200,12 @@ impl Program {
     }
 
     /// Puts the program at its beginning: file, `StartInfo` and registers.
-    /// With `wipe`, all its memory is emptied first (RESET).
-    pub fn load(&mut self, id: usize, boot: &BootInfo, wipe: bool) {
+    /// With `wipe`, all its memory is emptied first (RESET). The device must
+    /// not use its pool then.
+    // CONTRACT? "RESET wipes all writable memory of the program." The pool is
+    // that too (5.2). So a new start finds it as empty as the first one did,
+    // and nothing that a program left there reaches the one after it.
+    pub fn load(&mut self, id: usize, boot: &BootInfo, device: Option<&Device>, wipe: bool) {
         let Some((elf, _)) = Program::file(id, boot) else {
             return;
         };
@@ -198,6 +215,10 @@ impl Program {
         };
         if wipe {
             memory.fill(0);
+            if let Some(Device { pool, .. }) = device {
+                // SAFETY: the pool belongs to this program and its device, and neither of them uses it now.
+                unsafe { mem::at(pool.base).write_bytes(0, pool.len as usize) };
+            }
         }
         for part in elf.parts() {
             let bytes = elf.bytes(&part);
@@ -213,25 +234,25 @@ impl Program {
                 }
             }
         }
+        let [dev_common, dev_notify, dev_isr, dev_cfg] = device.map_or([0; 4], |d| d.seen_at);
         let info = StartInfo {
             magic: START_MAGIC,
             abi: ABI,
             me: id as u32,
             heap: HEAP,
             heap_len: SIZES[id].0 << 20,
-            // The device pools and registers come with the device fence.
-            dma: 0,
-            dma_len: 0,
+            dma: if device.is_some() { POOL } else { 0 },
+            dma_len: device.map_or(0, |device| device.pool.len),
             fb: if is_screen { FRAMEBUFFER } else { 0 },
             fb_width: if is_screen { boot.fb_width } else { 0 },
             fb_height: if is_screen { boot.fb_height } else { 0 },
             fb_stride: if is_screen { boot.fb_stride } else { 0 },
             fb_format: if is_screen { boot.fb_format } else { 0 },
-            dev_common: 0,
-            dev_notify: 0,
-            dev_isr: 0,
-            dev_cfg: 0,
-            dev_notify_mul: 0,
+            dev_common,
+            dev_notify,
+            dev_isr,
+            dev_cfg,
+            dev_notify_mul: device.map_or(0, |device| device.notify_mul),
             zero: 0,
             world_base,
             world_pages: boot.world_pages,

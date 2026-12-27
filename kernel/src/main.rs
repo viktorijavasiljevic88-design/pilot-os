@@ -14,17 +14,18 @@
 //! | `world.rs`   | worlds: their memory, spaces and context (5.3, 5.4, 6, 7)    |
 //! | `wire.rs`    | wires, queues, the gate, the keys (6)                        |
 //! | `mem.rs`     | free memory, page tables, checked access to program memory   |
-//! | `chips.rs`   | interrupt controllers, timer, clock, keyboard, PCI           |
+//! | `chips.rs`   | interrupt controllers, timer, clock, keyboard                |
+//! | `device.rs`  | the disk and the network card: find, reset, interrupt        |
+//! | `pci.rs`     | what a PCI device says about itself, checked                 |
+//! | `iommu.rs`   | the IOMMU: on, and what it has refused                       |
+//! | `fence.rs`   | the tables that the IOMMU reads (5.5), and its fault records |
 //! | `console.rs` | COM1                                                         |
 //! | `time.rs`    | the date                                                     |
 //!
-//! Not here yet, and absent rather than faked: the IOMMU and the two devices
-//! (kernel steps 4 and 5), the MSI-X interrupts, LOOK at the network card.
-//!
-//! The parts without hardware in them (`sched`, `wire`, `time`, and the file
-//! reader shared with the boot program) are tested on an ordinary computer
-//! with `cargo test -p kernel`. Everything else is tested in QEMU by the
-//! scripts in `kernel/devtests`.
+//! The parts without hardware in them (`sched`, `wire`, `time`, `pci`,
+//! `fence`, and the file reader shared with the boot program) are tested on an
+//! ordinary computer with `cargo test -p kernel`. Everything else is tested
+//! in QEMU by the scripts in `kernel/devtests`.
 //!
 //! The kernel uses no library from outside (7.3): only `abi` and `checks`.
 #![cfg_attr(target_os = "none", no_std, no_main)]
@@ -36,6 +37,8 @@
 #[cfg(target_os = "none")]
 #[path = "../../boot/src/elf.rs"]
 mod elf;
+mod fence;
+mod pci;
 mod sched;
 mod time;
 mod wire;
@@ -49,6 +52,10 @@ mod console;
 #[cfg(target_os = "none")]
 mod cpu;
 #[cfg(target_os = "none")]
+mod device;
+#[cfg(target_os = "none")]
+mod iommu;
+#[cfg(target_os = "none")]
 mod kernel;
 #[cfg(target_os = "none")]
 mod mem;
@@ -61,11 +68,13 @@ mod world;
 
 #[cfg(target_os = "none")]
 mod start {
+    use crate::device::{self, CARD, DISK, Device, WANTED};
+    use crate::iommu::Iommu;
     use crate::kernel::kernel;
-    use crate::program::NAMES;
+    use crate::program::{NAMES, State};
     use crate::wire::{QUEUE_BYTES, Queue};
-    use crate::{chips, console, cpu, mem, println, stop, trap};
-    use abi::{ABI, BOOT_MAGIC, BootInfo, HISTORY, PAGE};
+    use crate::{console, cpu, mem, println, stop, trap};
+    use abi::{ABI, BOOT_MAGIC, BootInfo, HISTORY, LOOK_RUNNING, NET, PAGE, Range};
 
     /// The names of the broken builds that are inside this image (15.8).
     /// tools/build.py gives the name it was asked for; a kernel that was
@@ -79,6 +88,8 @@ mod start {
             (cfg!(feature = "bad_stop_forget"), "bad_stop_forget"),
             (cfg!(feature = "bad_late_go"), "bad_late_go"),
             (cfg!(feature = "bad_tick"), "bad_tick"),
+            (cfg!(feature = "bad_fence"), "bad_fence"),
+            (cfg!(feature = "bad_nofence_ok"), "bad_nofence_ok"),
             (cfg!(feature = "bad_nothing"), "bad_nothing"),
         ];
         let own = own
@@ -115,8 +126,8 @@ mod start {
 
         // 1. Own GDT, TSS, IDT and stacks. Remove the 1:1 map.
         cpu::tables();
-        k.top = cpu::cr3();
-        mem::remove_low_half(k.top);
+        k.frames.top = cpu::cr3();
+        mem::remove_low_half(k.frames.top);
 
         // 2. Control registers.
         if !cpu::registers() {
@@ -129,21 +140,33 @@ mod start {
 
         // The free memory, and the screen for the red bar of "the PC stops".
         k.frames.fill(&boot.ram[..(boot.n_ram as usize).min(64)]);
-        let screen_len = boot.fb_stride as u64 * boot.fb_height as u64 * 4;
-        k.screen = (
-            mem::map_device(&mut k.frames, k.top, &mut k.io_next, boot.fb, screen_len),
-            boot.fb_stride,
-            boot.fb_format,
-        );
+        let (base, len) = (boot.fb, boot.fb_stride as u64 * boot.fb_height as u64 * 4);
+        let screen = k.frames.show_kernel(Range { base, len });
+        k.screen = (screen, boot.fb_stride, boot.fb_format);
 
         // 3. Interrupt controllers, timer, clock; and the keyboard's way in.
-        k.chips.start(boot, &mut k.frames, k.top, &mut k.io_next);
+        k.chips.start(boot, &mut k.frames);
 
-        // 4. Bus mastering off for every device on PCI bus 0.
-        chips::bus_mastering_off();
-        // The rest of step 4 and all of step 5 are not in this build. Say so
-        // (a missing part is absent and says so).
-        println!("not in this build: the disk, the network card, the IOMMU as a fence for devices");
+        // 4. Bus mastering off for every device on PCI bus 0. Where are the two that we use?
+        device::bus_mastering_off();
+        let functions = WANTED.map(device::find);
+
+        // 5. The IOMMU on with empty tables: now every device is refused. Then
+        // a pool for each of the two (5.5). They get their bus mastering last,
+        // when both are found to be good.
+        if boot.iommu == 0 && !cfg!(feature = "bad_nofence_ok") {
+            stop!("this PC has no usable IOMMU");
+        }
+        let (at, frames) = (boot.iommu, &mut k.frames);
+        k.iommu = (at != 0).then(|| Iommu::start(at, &k.chips, frames));
+        let open = |n: usize| Device::open(WANTED[n], functions[n], &k.chips, frames);
+        for (number, device) in [DISK, CARD].map(open).into_iter().enumerate() {
+            if let Some(iommu) = &k.iommu {
+                iommu.let_in(&device, number as u8 + 1, &k.chips, &mut k.frames);
+            }
+            device.function.bus_mastering(true);
+            k.devices[number] = Some(device);
+        }
 
         // 6. Wires, programs and worlds. The gate is closed.
         // `MEM name phys len` (section 4): the numbers are hex with 0x. One
@@ -164,12 +187,24 @@ mod start {
             println!("MEM wire{number} {at:#x} {:#x}", pages * PAGE);
         }
         for (id, name) in NAMES.iter().enumerate() {
-            if k.programs[id].build(id, boot, &mut k.frames, k.top) {
+            let device = match id as u8 {
+                HISTORY => k.devices[DISK].as_mut(),
+                NET => k.devices[CARD].as_mut(),
+                _ => None,
+            };
+            if k.programs[id].build(id, boot, device, &mut k.frames) {
                 let memory = k.programs[id].memory;
                 println!("MEM {name} {:#x} {:#x}", memory.base, memory.len);
             } else {
                 println!("no program {name} in this build");
             }
+        }
+        for (device, name) in k.devices.iter().flatten().zip(["history", "net"]) {
+            let pool = device.pool;
+            println!("MEM pool {name} {:#x} {:#x}", pool.base, pool.len);
+        }
+        if k.programs[NET as usize].state != State::Frozen {
+            k.card.state = LOOK_RUNNING;
         }
         for (number, world) in k.worlds.iter_mut().enumerate() {
             let count = boot.world_pages[number];
@@ -177,7 +212,7 @@ mod start {
                 println!("no world {number} in this build");
                 continue;
             }
-            world.build(count, &mut k.frames, k.top);
+            world.build(count, &mut k.frames);
             let at = world.pages.for_reading(0).unwrap_or(0);
             println!("MEM world {number} {at:#x} {:#x}", count as u64 * PAGE);
             k.programs[HISTORY as usize].show_world(number, world, &mut k.frames);

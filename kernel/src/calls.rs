@@ -13,8 +13,9 @@ use crate::world::TIME_IS_UP;
 use crate::{cpu, println, stop};
 use abi::{
     BAD, BIG, DOOR, EMPTY, FULL, GATE, GATE_CLOSED, GATE_OPEN, HISTORY, LOOK_BROKEN, LOOK_EMPTY,
-    LOOK_GATE, LOOK_PAUSED, LOOK_RUNNING, MAP_MAX, MAX_SPACES, MSG_MAX, MapEntry, NO, PAGE, PORT,
-    PUTBACK, RANDOM_MAX, SAY_MAX, SCREEN, SENDER, STATE, UNTIL, USER_TOP, WorldLook, WorldRegs,
+    LOOK_GATE, LOOK_NET, LOOK_PAUSED, LOOK_RUNNING, MAP_MAX, MAX_SPACES, MSG_MAX, MapEntry, NO,
+    PAGE, PORT, PUTBACK, RANDOM_MAX, SAY_MAX, SCREEN, SENDER, STATE, UNTIL, USER_TOP, WorldLook,
+    WorldRegs,
 };
 
 /// What a call answers: rax, and rdx if the call has a second result.
@@ -149,7 +150,7 @@ fn map(k: &mut Kernel, w: usize, space: usize, from: u64, count: u64) -> Answer 
                 fine(done as u64)
             };
         }
-        if !k.worlds[w].map(space, &entry, k.top) {
+        if !k.worlds[w].map(space, &entry, k.frames.top) {
             return fine(done as u64); // the page tables are used up
         }
     }
@@ -378,10 +379,11 @@ fn go(k: &mut Kernel, stops: u64) -> Answer {
 }
 
 /// LOOK at the gate (state 1 open, 0 closed; `vector` = `stops`), or, for the
-/// door only, at a world.
+/// door only, at a world or the network card.
 fn look(k: &mut Kernel, id: u8, what: u64, to: u64) -> Answer {
     let found = match k.worlds.get(what as usize) {
         Some(world) if id == DOOR => world.look(),
+        None if what == LOOK_NET && id == DOOR => WorldLook { ..k.card },
         None if what == LOOK_GATE => WorldLook {
             state: if k.gate.open { GATE_OPEN } else { GATE_CLOSED },
             vector: k.gate.stops,
@@ -389,8 +391,7 @@ fn look(k: &mut Kernel, id: u8, what: u64, to: u64) -> Answer {
             addr: 0,
             rip: 0,
         },
-        // LOOK at the network card (2) comes with it. Until then it is a call
-        // that nobody has: NO. So is LOOK at a world for the screen.
+        // The screen has only the gate.
         _ => return error(if what < LOOK_GATE { NO } else { BAD }),
     };
     let Some(space) = check(k, Who::Program(id), to, size_of::<WorldLook>() as u64, true) else {

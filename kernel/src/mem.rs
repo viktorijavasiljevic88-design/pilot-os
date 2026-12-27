@@ -1,8 +1,8 @@
 //! Memory: free frames, page tables, and the only way the kernel reads or
 //! writes the memory of a program or a world (sections 5, 6 and 7.3).
 
-use crate::stop;
 use crate::world::Pages;
+use crate::{fence, pci, stop};
 use abi::layout::{DIRECT_MAP, KERNEL_IO};
 use abi::{PAGE, Range};
 
@@ -14,6 +14,8 @@ pub const RING3: u64 = 1 << 2;
 pub const UNCACHED: u64 = 1 << 3 | 1 << 4;
 /// The processor sets this bit when something is written through the entry.
 pub const DIRTY: u64 = 1 << 6;
+/// In a table above the last level: a big page, and no further table.
+const BIG: u64 = 1 << 7;
 /// A bit the processor ignores. The kernel marks pages that are not RAM with
 /// it (the framebuffer, device registers): they are not in the direct map,
 /// so the kernel must never follow a program's pointer into them.
@@ -29,16 +31,23 @@ pub fn at(phys: u64) -> *mut u8 {
     (DIRECT_MAP + phys) as *mut u8
 }
 
-/// The free memory. Everything is made at start and nothing is ever given
-/// back, so this is all the "allocator" the kernel has (section 6).
+/// The free memory, and the kernel's own part of every address space.
+/// Everything is made at start and nothing is ever given back, so this is
+/// all the "allocator" the kernel has (section 6).
 pub struct Frames {
     free: [Range; 64],
+    /// The kernel's own top page table. Every address space copies its upper half.
+    pub top: u64,
+    /// The next free address in the room for registers (5.1).
+    io_next: u64,
 }
 
 impl Frames {
     pub const fn new() -> Frames {
         Frames {
             free: [Range { base: 0, len: 0 }; 64],
+            top: 0,
+            io_next: KERNEL_IO,
         }
     }
 
@@ -67,6 +76,31 @@ impl Frames {
 
     pub fn left(&self) -> u64 {
         self.free.iter().map(|piece| piece.len).sum()
+    }
+
+    /// Where the highest piece of RAM ends. Taking memory does not change it.
+    pub fn end(&self) -> u64 {
+        let ends = self.free.iter().map(|piece| piece.base + piece.len);
+        ends.max().unwrap_or(0)
+    }
+
+    /// Shows the kernel registers or the screen memory, for good (5.1).
+    pub fn show_kernel(&mut self, place: Range) -> u64 {
+        let at;
+        (at, self.io_next) = map_device(self, self.top, self.io_next, place, 0);
+        at
+    }
+}
+
+/// The tables of the IOMMU are ordinary memory too.
+impl fence::Tables for Frames {
+    fn new_table(&mut self) -> u64 {
+        self.take(1)
+    }
+
+    fn entry(&mut self, table: u64, index: u64) -> &mut u64 {
+        // SAFETY: `table` came from `new_table`. The IOMMU only reads it.
+        unsafe { &mut *entry(table, index) }
     }
 }
 
@@ -126,22 +160,66 @@ pub fn each_page(table: u64, shift: u32, from: u64, to: u64, each: &mut dyn FnMu
     }
 }
 
-/// Maps `len` bytes of registers or screen memory at `phys` into the kernel
-/// half at `KERNEL_IO` and returns where: readable, writable, uncached (5.1).
-pub fn map_device(frames: &mut Frames, top: u64, next: &mut u64, phys: u64, len: u64) -> u64 {
-    let (first, within) = (phys / PAGE * PAGE, phys % PAGE);
-    let virt = KERNEL_IO + *next;
-    for offset in (0..within + len).step_by(PAGE as usize) {
-        map(
-            frames,
-            top,
-            virt + offset,
-            first + offset,
-            WRITE | NO_RUN | UNCACHED,
-        );
+/// Maps the registers or the screen memory at `place`: readable, writable,
+/// uncached. They get whole pages, from the address `at` on; `rights` are those
+/// of ring 3, if it may use them. Gives where they are, and the next free address.
+pub fn map_device(frames: &mut Frames, top: u64, at: u64, place: Range, rights: u64) -> (u64, u64) {
+    let within = place.base % PAGE;
+    let len = (within + place.len).next_multiple_of(PAGE);
+    for offset in (0..len).step_by(PAGE as usize) {
+        let phys = place.base - within + offset;
+        let rights = rights | WRITE | NO_RUN | UNCACHED;
+        map(frames, top, at + offset, phys, rights);
     }
-    *next += (within + len).next_multiple_of(PAGE);
-    virt + within
+    (at + within, at + len)
+}
+
+/// The registers of a chip or a device in the kernel half, mapped for good.
+/// Each access is one volatile read or write of a plain number.
+pub struct Registers {
+    at: u64,
+    len: u64,
+}
+
+impl Registers {
+    pub fn map(frames: &mut Frames, place: Range) -> Registers {
+        let at = frames.show_kernel(place);
+        Registers { at, len: place.len }
+    }
+
+    fn at<T>(&self, offset: u64) -> *mut T {
+        assert!(offset + size_of::<T>() as u64 <= self.len);
+        (self.at + offset) as *mut T
+    }
+
+    pub fn read<T: Copy>(&self, offset: u64) -> T {
+        // SAFETY: inside the registers (see `at`); the callers read plain numbers.
+        unsafe { self.at::<T>(offset).read_volatile() }
+    }
+
+    pub fn write<T: Copy>(&self, offset: u64, value: T) {
+        // SAFETY: as in `read`.
+        unsafe { self.at::<T>(offset).write_volatile(value) }
+    }
+}
+
+/// Whether the kernel half already shows some of the memory at `place`: RAM,
+/// or registers of something else. `table` is one of its page tables, and
+/// `shift` its level, 39 for the top one.
+pub fn is_known(table: u64, shift: u32, place: Range) -> bool {
+    let size = 1 << shift; // of what one entry of this table stands for
+    (if shift == 39 { 256 } else { 0 }..512).any(|index| {
+        // SAFETY: `table` is a page table in RAM.
+        let found = unsafe { *entry(table, index) };
+        if found & PRESENT == 0 {
+            false
+        } else if shift == 12 || found & BIG != 0 {
+            let base = (found & ADDRESS) / size * size;
+            pci::overlap(Range { base, len: size }, place)
+        } else {
+            is_known(found & ADDRESS, shift - 9, place)
+        }
+    })
 }
 
 /// The frame behind a page of ring 3, if the page is there with these rights

@@ -259,10 +259,10 @@ impl World {
 
     /// Makes the memory of the world, all zero, its flat view and its pool.
     /// The world stays Empty until history puts a moment in.
-    pub fn build(&mut self, count: u32, frames: &mut Frames, kernel_top: u64) {
+    pub fn build(&mut self, count: u32, frames: &mut Frames) {
         self.pages = Pages::new(count as u64, frames);
         self.flat = frames.take(1);
-        mem::copy_kernel_half(kernel_top, self.flat);
+        mem::copy_kernel_half(frames.top, self.flat);
         for page in 0..count as u64 {
             let at = self.pages.for_reading(page).unwrap_or(0);
             // Present, readable, writable and runnable (5.3).
@@ -384,11 +384,14 @@ impl World {
 
     /// PAUSE. The caller has ended an ENTER in progress, and a WAIT runs again
     /// later, so `regs` is the whole context. A Broken world stays Broken.
+    ///
+    /// A world that sleeps goes on sleeping, also after RUN, until something
+    /// that it waits for has happened. If it woke up only because it was
+    /// saved, history would have to save it again and again (9.3).
     pub fn pause(&mut self) {
         if self.state == LOOK_RUNNING {
             self.state = LOOK_PAUSED;
         }
-        self.waiting = false;
     }
 
     /// TAKE, first half: every page that was written since the last TAKE has

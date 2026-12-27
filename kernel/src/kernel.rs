@@ -4,8 +4,10 @@
 //! (section 6). The kernel runs with interrupts off and never sleeps while
 //! it holds something (7.3), so one plain structure is enough.
 
-use crate::chips::Chips;
+use crate::chips::{self, Chips};
 use crate::cpu::{self, Global};
+use crate::device::{CARD, DISK, Device, Function};
+use crate::iommu::Iommu;
 use crate::mem::{Frames, Memory};
 use crate::program::{COUNT, NAMES, Program, State};
 use crate::sched::{FIRST, FIRST_WORLD, Runner, Sched};
@@ -13,8 +15,8 @@ use crate::wire::{ENDS, Gate, Keys, Queue, Who, Wire};
 use crate::world::{TIME_IS_UP, Why, World};
 use crate::{println, trap};
 use abi::{
-    BROKE, BootInfo, DOOR, HISTORY, LOOK_RUNNING, MSG_MAX, NO_LIMIT, PORT, PUTBACK, WIRES, WORLDS,
-    WorldRegs, fresh, msg, room, want,
+    BROKE, BootInfo, DOOR, HISTORY, LOOK_BROKEN, LOOK_EMPTY, LOOK_RUNNING, MSG_MAX, NET, NO_LIMIT,
+    PORT, PUTBACK, WIRES, WORLDS, WorldLook, WorldRegs, fresh, msg, room, want,
 };
 use checks::may_run;
 use core::arch::asm;
@@ -24,11 +26,16 @@ use core::ptr::write_volatile;
 pub struct Kernel {
     pub boot: Option<&'static BootInfo>,
     pub frames: Frames,
-    /// The kernel's own top page table. Every address space copies its upper half.
-    pub top: u64,
-    /// How much of the room for device registers (5.1) is used.
-    pub io_next: u64,
     pub chips: Chips,
+    /// The fence for devices. Only the broken build `bad_nofence_ok` has none.
+    pub iommu: Option<Iommu>,
+    /// The disk and the network card, once they are open.
+    pub devices: [Option<Device>; 2],
+    /// What LOOK shows of the network card.
+    // CONTRACT? Section 7 only gives the state 3, "fenced off". Reading: 2 =
+    // net has the card, 0 = there is no net in this build. With 3 come the
+    // vector 0x24, the reason of the IOMMU as `error`, and the page as `addr`.
+    pub card: WorldLook,
     pub programs: [Program; COUNT],
     pub worlds: [World; WORLDS as usize],
     pub wires: [Wire; WIRES as usize],
@@ -50,9 +57,16 @@ pub struct Kernel {
 static KERNEL: Global<Kernel> = Global::new(Kernel {
     boot: None,
     frames: Frames::new(),
-    top: 0,
-    io_next: 0,
     chips: Chips::none(),
+    iommu: None,
+    devices: [None, None],
+    card: WorldLook {
+        state: LOOK_EMPTY,
+        vector: 0,
+        error: 0,
+        addr: 0,
+        rip: 0,
+    },
     programs: [const { Program::none() }; COUNT],
     worlds: [const { World::none() }; WORLDS as usize],
     wires: [const {
@@ -169,7 +183,22 @@ impl Kernel {
         if self.programs[who].state == State::Frozen {
             return;
         }
-        self.programs[who].load(who, self.boot(), true);
+        // The card stops before the wipe, so nothing that is on its way lands
+        // in memory that is already empty. It also forgets its queues, or it
+        // would go on with them in an empty pool.
+        // CONTRACT? Section 7 only says "bus mastering off, and on again".
+        let card = self.devices[CARD].as_ref();
+        let card = card.filter(|_| who == NET as usize);
+        if let Some(card) = card {
+            card.function.bus_mastering(false);
+            if !card.reset(&self.chips) {
+                return self.shut_out(0, 0, format_args!("does not answer"));
+            }
+        }
+        self.programs[who].load(who, self.boot(), card, true);
+        if let Some(card) = card {
+            card.function.bus_mastering(true);
+        }
         for (wire, ends) in ENDS.iter().enumerate() {
             if let Some(mine) = ends.iter().position(|end| *end == Who::Program(who as u8)) {
                 self.wires[wire].queue.iter_mut().for_each(Queue::clear);
@@ -181,6 +210,55 @@ impl Kernel {
         // Its old floating-point registers must not come back.
         if self.floating == Some(Who::Program(who as u8)) {
             self.floating = None;
+        }
+    }
+
+    /// The IOMMU has refused something (7.1, vector 0x24).
+    pub fn refused(&mut self) {
+        // Whoever shows up here cannot reach memory from then on, so its
+        // flood of faults ends with the first one. A device that does not
+        // obey must not keep the kernel here. After so many rounds its faults
+        // stay where they are, and while they do nothing rings again.
+        for _ in 0..64 {
+            let Some(fault) = self.iommu.as_ref().and_then(Iommu::take_fault) else {
+                return;
+            };
+            let function = Function(fault.function);
+            function.bus_mastering(false);
+            let (page, reason) = (fault.page, fault.reason);
+            let what = if fault.read { "read from" } else { "write to" };
+            let why = format_args!(
+                "wanted to {what} page {page:#x}, and the IOMMU refused it (reason {reason})"
+            );
+            let mut devices = self.devices.iter().flatten();
+            match devices.position(|device| device.function == function) {
+                Some(DISK) => stop_pc(format_args!("the disk {why}")),
+                Some(_) => self.shut_out(reason, page, why),
+                // CONTRACT? 7.1 names only the two. Bus mastering was off for all others.
+                None => self.odd(format_args!("PCI function {:#06x} {why}", function.0)),
+            }
+        }
+    }
+
+    /// The network card has lost its way to memory, and net stands still
+    /// until the next start (7.1). The door hears of it.
+    // CONTRACT? Section 4 lists the kernel's lines on COM1. This one is new.
+    fn shut_out(&mut self, reason: u8, page: u64, why: fmt::Arguments) {
+        if self.card.state == LOOK_BROKEN {
+            return; // the first reason counts
+        }
+        println!("SHUT OUT net: the network card {why}");
+        (self.card.state, self.card.vector) = (LOOK_BROKEN, chips::IOMMU_FAULT as u32);
+        (self.card.error, self.card.addr) = (reason as u64, page);
+        self.programs[NET as usize].state = State::Frozen;
+        self.raise(DOOR, BROKE);
+    }
+
+    /// Something came that nobody here has asked for. Say so, but not for ever.
+    pub fn odd(&mut self, what: fmt::Arguments) {
+        self.odd_interrupts += 1;
+        if self.odd_interrupts <= 3 {
+            println!("{what}");
         }
     }
 

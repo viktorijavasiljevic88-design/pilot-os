@@ -1,11 +1,11 @@
-//! The chips around the processor (section 4, kernel steps 3 and 4): the old
-//! interrupt controller, the local APIC and its timer, the clock, the I/O
-//! APIC with the keyboard, and bus mastering on PCI bus 0.
+//! The chips around the processor (section 4, kernel step 3): the old
+//! interrupt controller, the local APIC and its timer, the clock, and the
+//! I/O APIC with the keyboard.
 
-use crate::cpu::{self, inb, inl, outb, outl, outw};
-use crate::mem::{self, Frames};
+use crate::cpu::{self, inb, outb};
+use crate::mem::{ADDRESS, Frames};
 use crate::{stop, time};
-use abi::{BootInfo, NO_LIMIT};
+use abi::{BootInfo, NO_LIMIT, PAGE, Range};
 use core::ptr::{read_volatile, write_volatile};
 
 // Interrupt vectors (7.1).
@@ -13,6 +13,9 @@ pub const TIMER: u64 = 0x20;
 pub const KEYBOARD: u64 = 0x21;
 pub const COM2: u64 = 0x22;
 pub const COM3: u64 = 0x23;
+pub const IOMMU_FAULT: u64 = 0x24;
+pub const DISK: u64 = 0x30;
+pub const CARD: u64 = 0x31;
 pub const SPURIOUS: u64 = 0xFF;
 
 // Registers of the local APIC.
@@ -65,6 +68,30 @@ impl Chips {
         ((counts as u128 * self.ns_per_count as u128) >> 32) as u64
     }
 
+    /// Waits until `done` says yes, but at most `most` nanoseconds. False =
+    /// the time is over. This is how the kernel waits for a device.
+    pub fn within(&self, most: u64, done: impl Fn() -> bool) -> bool {
+        let end = self.now() + most;
+        while !done() {
+            if self.now() > end {
+                return done();
+            }
+        }
+        true
+    }
+
+    /// The number of this processor's local APIC.
+    fn processor(&self) -> u32 {
+        // SAFETY: a register of the local APIC, mapped at start.
+        unsafe { read_volatile(self.apic(ID)) >> 24 }
+    }
+
+    /// Where a device writes the number of a vector to ring it at this
+    /// processor (MSI, MSI-X and the IOMMU).
+    pub fn message_address(&self) -> u32 {
+        0xFEE0_0000 | self.processor() << 12
+    }
+
     /// Sets the one-shot timer to ring at the time `at`, or switches it off
     /// when `at` is "no limit". An idle PC then gets no interrupt at all.
     pub fn timer(&self, now: u64, at: u64) {
@@ -91,7 +118,7 @@ impl Chips {
     }
 
     /// Kernel step 3, and the keyboard part of step 6.
-    pub fn start(&mut self, boot: &BootInfo, frames: &mut Frames, top: u64, io_next: &mut u64) {
+    pub fn start(&mut self, boot: &BootInfo, frames: &mut Frames) {
         // The old interrupt controller: move it to vectors 0x20 to 0x2F, then mask it fully.
         for (port, value) in [
             (0x20, 0x11),
@@ -112,7 +139,9 @@ impl Chips {
         let base = cpu::rdmsr(cpu::APIC_BASE);
         // SAFETY: bit 11 switches the local APIC on; every 64-bit processor has one.
         unsafe { cpu::wrmsr(cpu::APIC_BASE, base | 1 << 11) };
-        self.apic = mem::map_device(frames, top, io_next, base & 0x000F_FFFF_FFFF_F000, 0x1000);
+        let mut map = |base| frames.show_kernel(Range { base, len: PAGE });
+        self.apic = map(base & ADDRESS);
+        let io_apic = map(boot.ioapic);
         // SAFETY: registers of the local APIC, just mapped.
         unsafe {
             write_volatile(self.apic(SPURIOUS_VECTOR), 0x100 | SPURIOUS as u32);
@@ -131,13 +160,7 @@ impl Chips {
 
         start_keyboard();
         // SAFETY: the address of the I/O APIC comes from the PC's own table (boot program).
-        unsafe {
-            start_io_apic(
-                mem::map_device(frames, top, io_next, boot.ioapic, 0x1000),
-                self.apic(ID).read_volatile() >> 24,
-                boot,
-            )
-        };
+        unsafe { start_io_apic(io_apic, self.processor(), boot) };
     }
 
     /// Measures the processor's counter and the local timer against timer 2
@@ -260,23 +283,5 @@ unsafe fn start_io_apic(at: u64, processor: u32, boot: &BootInfo) {
         }
         set(3, COM2 as u32);
         set(4, COM3 as u32);
-    }
-}
-
-/// Kernel step 4, first half: bus mastering off for every device on PCI bus
-/// 0. A device, or anything behind a bridge, can then not reach memory by itself.
-pub fn bus_mastering_off() {
-    for device in 0..32u32 {
-        for function in 0..8u32 {
-            let settings = 0x8000_0000 | device << 11 | function << 8;
-            outl(0xCF8, settings);
-            if inl(0xCFC) & 0xFFFF == 0xFFFF {
-                continue; // nothing there
-            }
-            // The command register: 16 bits at offset 4. Bit 2 is bus mastering.
-            outl(0xCF8, settings | 4);
-            let command = inl(0xCFC) as u16;
-            outw(0xCFC, command & !4);
-        }
     }
 }
