@@ -393,8 +393,8 @@ With one processor, copies do not run side by side. A hundred copies that each r
 
 | Part | Limit | CP2 | CP3 and CP4 | Later, each only if measured |
 |---|---|---|---|---|
-| kernel | 4,300 | 450 to 650 (pool, counts, copy on write, six calls) | 150 to 250 (slots, events) | repair in the kernel 120; changes 2 and 4 to 7 of 5.4: 130 to 250 |
-| history with histfmt | 1,800 | 200 to 300 | 150 to 200 | SHA instructions 100 to 150 |
+| kernel | 4,100 | 450 to 650 (pool, counts, copy on write, six calls) | 150 to 250 (slots, events) | repair in the kernel 120; changes 2 and 4 to 7 of 5.4: 130 to 250 |
+| history with histfmt | 2,000 (1,983 used on 27 December 2026: docs/build-notes/record.md) | 200 to 300 | 150 to 200 | SHA instructions 100 to 150 |
 | door | 1,800 | 0 | 250 to 350 | |
 | abi, checks, rt, seal | 1,200 (809 used on 24 December 2026: docs/build-notes/foundation.md) | 30 | 20 | |
 | all | 12,000 | 680 to 980 | 570 to 820 | 350 to 520 |

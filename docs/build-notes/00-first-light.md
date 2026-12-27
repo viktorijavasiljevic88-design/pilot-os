@@ -21,7 +21,8 @@ Section 12 says where they are out of date.
    three steps: the screen sends WANTGO, the door writes the GO record and
    answers GOOK, and only then the screen calls GO. This slice has no door and
    no record. So G calls GO at once, and T00 needs that. Whoever joins the
-   screen to a door must build the three steps (section 5.2).
+   screen to a door must build the three steps (section 5.2). **Later:** they
+   are built (`record.md`).
 3. **The contract changed twice while this step ran,** at 19:49 and at 19:59.
    I had read all of the version of 19:23 (`bb6dbb51...`). Then I read what
    was new: one sentence in each of sections 4, 8.2, 8.4 and 13.1. Only 13.1

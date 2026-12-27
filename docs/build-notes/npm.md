@@ -161,7 +161,8 @@ Each has a `CONTRACT?` comment where the code took a side.
 
 ## 6. What our own kernel needs for a world of 1 GB
 
-Read from the code of the kernel; nothing of it was tried.
+Read from the code of the kernel; nothing of it was tried. **Later:** it runs on
+our own kernel, with the real history: W03 in `record.md`.
 
 - 1 GB of RAM **in one piece** (`Frames::take`), so 2,048 MB for the PC (5.6).
   On top: 18 MB for the pool of page tables (4,608 frames; an install used

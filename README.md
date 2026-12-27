@@ -2,18 +2,21 @@
 
 An operating system for AI agents, with its own small kernel. It is not based on Linux.
 
-**Status on 26 December 2026: version 1 is being built. No acceptance test of version 1 has passed yet, and nothing has been measured on it.**
+**Status on 27 December 2026: version 1 is being built. No acceptance test of version 1 has passed yet, and nothing has been measured on it.**
 
 What works today:
 
 - The system starts in the emulator QEMU, a free program that imitates a PC, with its own boot program, its own kernel and the owner's screen with the stop button.
 - An unchanged BusyBox shell (the usual Linux commands) runs on our own kernel, in a computer of its own inside the system. The stop button freezes it, and it goes on where it was.
 - An MCP client on your PC, for example Claude Code, can connect and work in that inner computer as root: run commands, read and write files. No AI model has been tried in it yet, only the official MCP test client.
-- After each step the whole inner computer is saved, running programs included, and the agent can go back to an earlier step. If it wrecks its own system, the last good moment comes back by itself. The moments are kept in memory only.
-- In the test bench only: unchanged Node 22 and npm 10 run in an inner computer. `npm install` and `npm test` of a small project give the same files as on Linux. The test bench runs our Linux layer as a normal program on Linux, not on our own kernel.
-- In a simulation only: the disk. More than 30,000 simulated power cuts at random moments, and nothing that was confirmed got lost. A changed bit or an old copy is noticed. The running system does not use this disk yet.
+- After each step the whole inner computer is saved on the disk, running programs included, and the agent can go back to an earlier step. If it wrecks its own system, the last good moment comes back by itself.
+- If the power goes, the system starts again where it was. In our test a Node program counts, the PC is switched off in the middle, and after the next start the program goes on and ends well, with no number lost and none twice.
+- Everything the agent does is written into a record that only grows. A changed bit in it, or an older copy of the whole disk, is noticed at the next start.
+- Unchanged Node 22 and npm 10 run on our own kernel. There is no network yet, so npm can only install what is already inside.
+- In the test bench, where our Linux layer runs as a normal program on Linux: `npm install` over a network and `npm test` of a small project give the same files as on Linux.
+- In a simulation: more than 30,000 power cuts at random moments, and nothing that was confirmed got lost.
 
-Not there yet: the disk and the record in the running system, the rules for what may leave, and the network. Two parts are stand-ins that say so. Nothing can leave this computer. Node and npm do not run on our own kernel yet; git and Python are not finished in the test bench either.
+Not there yet: the rules for what may leave, the network, git and Python. The door, the part that will decide what may leave, has no rules yet, and nothing can leave this computer.
 
 ## The idea
 
@@ -62,15 +65,23 @@ With the connection for an AI agent (the test needs the Python package `mcp`):
 ```
 python3 tools/build.py agent-slice     builds the image
 python3 bench/run.py W01               an MCP client works in it as root, goes back, wrecks it, and it comes back
+python3 bench/run.py W02               switches the PC off in the middle of the work, and it goes on after the next start
 ```
 
 How to connect your own client: `docs/build-notes/agent-slice.md`, section 2.
 
-Node and npm, in the test bench (needs root, about 300 MB of downloads and disk):
+With Node and npm inside (needs root for the first two commands, and about 300 MB of downloads and disk; the PC in the emulator gets 2 GB of memory):
 
 ```
 python3 seed/fetch.py
 python3 seed/fetch_npm.py              fetches Node and npm and checks them
+python3 tools/build.py node-slice      builds the image
+python3 bench/run.py W03               Node and npm at work, a power cut, and back to the moment before npm install
+```
+
+`npm install` over a network, in the test bench:
+
+```
 python3 bench/mirror.py --record       once: saves the answers of the npm registry
 python3 world/build.py
 python3 world/test.py N20              runs npm install and npm test inside, and compares every file with Linux

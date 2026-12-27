@@ -19,6 +19,8 @@ python3 bench/run.py --broken T00         each broken build of T00 must fail at 
 python3 tools/build.py world-slice        build the image with a world: out/world-slice/
 python3 bench/run.py W00                  test W00 on out/world-slice/: BusyBox runs in world 0
 python3 bench/run.py W01                  test W01 on out/agent-slice/: an MCP client works in world 0
+python3 bench/run.py W02                  test W02 on out/agent-slice/: the power fails, and the work goes on
+python3 bench/run.py W03                  test W03 on out/node-slice/: Node and npm in world 0
 python3 bench/run.py --broken             every broken build of every test of Pilot OS
 python3 bench/run.py selftest             the harness tests itself; needs no kernel
 python3 bench/run.py --broken selftest    the test of the test: every check of T00 must be able to fail
@@ -36,7 +38,8 @@ of a test, never the test.
 The exit code is 0 if every run ended as expected, else 1.
 
 Times on the machine where this was written (no hardware help for QEMU):
-`T00` 11 s, `--broken T00` 25 to 35 s with the build, `W00` 17 s, `selftest` 25 s,
+`T00` 11 s, `--broken T00` 25 to 35 s with the build, `W00` 16 s, `W01` 21 s,
+`W02` 30 s, `W03` 64 s, `selftest` 25 s,
 `--broken selftest` under 3 minutes. These are not promises.
 
 ## What a run leaves behind
@@ -58,12 +61,13 @@ on our own kernel. It is `tests/w00_world_runs.py`; its first lines say what
 each of its six checks looks at. It is built like T00 and takes the strip, the
 clock and the start from it.
 
-The image has two stand-ins, for history and for the door. The door plays an
-agent with a fixed list of commands and says the results on COM1.
-`floor/doorlist/src/main.rs` lists its lines. So W00 cannot send a command of
-its own: test W01 does that. The test presses G and F12, reads
-what the door says, and at check 5 compares all 64 MB of world memory at two
-moments while the gate is closed.
+The image has a stand-in for the door. It plays an agent with a fixed list of
+commands and says the results on COM1. `floor/doorlist/src/main.rs` lists its
+lines. So W00 cannot send a command of its own: test W01 does that. The test
+presses G and F12, reads what the door says, and at check 5 looks at all 64 MB
+of world memory every half second while the gate is closed. Nothing may change
+but one thing: once, up to two pages, when history saves the world and the
+kernel puts the registers of the interrupted program into world memory.
 
 Its broken build is `bad_stop_world`: worlds run while the gate is closed. It
 must fail at check 5 and cannot fail earlier, because the stand-in for the
@@ -82,6 +86,29 @@ one that does: `PILOT_MCP_PYTHON=/path/to/python python3 bench/run.py W01`.
 
 Its broken builds are `bad_mcp` (answers without their id: check 1) and
 `bad_noreturn` (nobody puts a broken world back: check 6).
+
+## Test W02, "the power fails"
+
+W02 uses the image of W01 and the same client. It is
+`tests/w02_power_fails.py`. The agent works, and QEMU is killed in the middle of
+a command. The next start must have everything: the steps, the files, the job
+that ran, the record code. Then the test goes back to a moment from before the
+power cut. Last it starts the PC with an older copy of the disk, and the screen
+must say so. Killing QEMU does not lose what was not flushed: only the
+simulation `tools/floorsim` tests that.
+
+Its broken build is `bad_starts` (history does not compare its count of starts
+with the PC's: check 5).
+
+## Test W03, "Node works"
+
+W03 uses the image `out/node-slice/`: a world of 1 GB with Node and npm, in a PC
+with 2,048 MB. It is `tests/w03_node_works.py`. There is no network, so the test
+makes a small package itself and installs it. The power fails while a Node
+program counts, and the program must go on and lose no number.
+
+Its broken build is `bad_wx` (memory that is writable and runnable at once is
+refused, and Node needs it: check 1).
 
 ## bridge.py
 

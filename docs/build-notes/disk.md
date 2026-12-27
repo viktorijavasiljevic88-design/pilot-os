@@ -5,6 +5,9 @@ makes a disk. Written on 26 December 2026 against `docs/first-version.md`
 (SHA-256 `6b621ded...`). Since then the plan has answered all questions of
 section 5, and `full` has a third number, for the floor's part of the record.
 
+**Later:** the system runs with these disks, `tools/build.py` calls the image
+tool, and what section 6 asks for is done but the keys: `record.md`.
+
 ## 0. Read this first
 
 1. **The library works in the simulation.** 37,601 power cuts in 4,900 random

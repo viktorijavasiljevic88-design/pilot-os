@@ -422,8 +422,8 @@ Test A6 decides, whichever way is built. Do: the test model tells the agent to i
 
 | Floor part | Limit, version 1 inside | N1 | N3, model door (any-ai.md) | N4, copies (speed.md) | Call path, SHA, repair (speed.md) | Processors | AVX | Files from disk | Guest, Intel (linux-programs.md) | Other later steps | All asked |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| kernel | 4,300 | 0 to 100 | 0 | 600 to 900 | 250 to 370 | 500 to 900 | 100 to 200 | 400 to 600 | 1,000 to 1,600 | graphics card 400 to 700; CLOCK and PROTECT 80 | 2,850 to 4,670 without the last column |
-| history, histfmt | 1,800 | | 310 | 350 to 500 | 100 to 150 | | | 300 to 500 | | | 1,060 to 1,460 |
+| kernel | 4,100 | 0 to 100 | 0 | 600 to 900 | 250 to 370 | 500 to 900 | 100 to 200 | 400 to 600 | 1,000 to 1,600 | graphics card 400 to 700; CLOCK and PROTECT 80 | 2,850 to 4,670 without the last column |
+| history, histfmt | 2,000 (1,983 used) | | 310 | 350 to 500 | 100 to 150 | | | 300 to 500 | | | 1,060 to 1,460 |
 | door | 1,800 | | 425 | 250 to 350 | | | | | | tool call from a world 30; version B 330; cards 90; bridge 40 | 675 to 775, later about 490 more |
 | screen | 1,200 | | 150 | | | | | | | cards 110 | 150 to 260 |
 | sender | 1,000 | | 50 | | | | | | | version B 645 | 50, later 645 more |
@@ -431,7 +431,7 @@ Test A6 decides, whichever way is built. Do: the test model tells the agent to i
 | boot | 700 | | | | | | | | | | 0 |
 
 - **The first public release** (N1, N3, N4) asks for about 2,300 to 2,900 trusted lines. Whether that fits depends on how far each part of version 1 ends below its limit; N0b counts.
-- **Everything named** asks for about 6,000 to 9,000 trusted lines in all, and the first real PC (N13) is not even estimated. The kernel alone is asked for 2,850 to 4,670 lines against a limit of 4,300 that already holds version 1's kernel. So the wishes do not all fit, whatever N0b finds.
+- **Everything named** asks for about 6,000 to 9,000 trusted lines in all, and the first real PC (N13) is not even estimated. The kernel alone is asked for 2,850 to 4,670 lines against a limit of 4,100 that already holds version 1's kernel. So the wishes do not all fit, whatever N0b finds.
 - **The order in which wishes get room,** unless the owner decides otherwise (decision 15): (1) N1; (2) the model door, because without it no agent runs inside and there is no release; (3) held moments and `back` from memory, then copies; (4) AVX, because programs stop without it; (5) the call path; (6) several processors; (7) files from disk; (8) the Linux guest; (9) a graphics card for the guest. What costs few lines and makes programs run comes before what saves memory, and the guest, which costs most, comes last. That order means: by today's numbers there is no Linux guest, and so no Docker with all features, unless something earlier gives way.
 - After N0b: a part with fewer than 100 free lines gets nothing new until work has moved out of it.
 

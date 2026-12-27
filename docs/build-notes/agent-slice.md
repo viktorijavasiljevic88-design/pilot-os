@@ -3,6 +3,9 @@
 The third slice of the system: an MCP client on the PC works as root in world
 0. Written on 26 December 2026 against `docs/first-version.md`.
 
+**Later:** history is the real one now, with a disk. The door reads the record
+and says so, and it is smaller. The rest of section 8 is still open: `record.md`.
+
 ## 0. Read this first
 
 1. **It works.** `python3 tools/build.py agent-slice` builds the image. Any MCP

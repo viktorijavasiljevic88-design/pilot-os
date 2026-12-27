@@ -3,6 +3,9 @@
 The second slice of the system: a world runs on our own kernel. Written on
 26 December 2026 against `docs/first-version.md`.
 
+**Later:** history is the real one now, with a disk, the key G goes through the
+door, and `tools/image` took the place of `tools/firstmoment`: `record.md`.
+
 ## 0. Read this first
 
 1. **It works.** `python3 tools/build.py world-slice` builds an image. In it

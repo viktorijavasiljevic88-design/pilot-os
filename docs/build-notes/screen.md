@@ -13,7 +13,8 @@ the screen.
    program and harness are the work of other agents and were still changing.
    The join agent must run T00 again on the final tree.
 2. **The key G opens the gate without a record.** There is no door in this
-   slice. The contract wants WANTGO and GOOK first (10.4, 11). Whoever joins
+   slice (since 27 December it does not: `record.md`). The contract wants
+   WANTGO and GOOK first (10.4, 11). Whoever joins
    the screen to the door must change `View::key`. See question 1.
 3. **The harness already uses my numbers.** `bench/tests/t00_first_light.py`
    has the colours and the clock text of section 2 below in its table. If
