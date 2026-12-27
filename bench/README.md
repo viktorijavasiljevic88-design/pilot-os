@@ -12,7 +12,9 @@ program) and mtools, T09 and T10 need cargo for the simulation
 project. Nothing else is built by a test itself. The tests with servers (T06 to
 T08, T12 to T18, T20, T24) need `openssl` once, for the keys of the servers. T18
 and W01 need the package `mcp`. T20 needs root and `out/mirror`, the saved
-answers of the npm registry.
+answers of the npm registry. Its check 4 also needs a computer on which Linux
+can hide AVX from a program (`cpuid_fault` in `/proc/cpuinfo`): an Intel
+processor, and not in most virtual machines. Elsewhere it says "not tested".
 
 ## How to run
 

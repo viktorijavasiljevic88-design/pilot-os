@@ -1851,6 +1851,7 @@ Say these openly to anyone who tries it.
 - A world stands still while it is saved: about 30 to 50 ms per changed megabyte in the emulator. Meanwhile requests of the other world wait too. If a save takes longer than 30 s, the other world's lease runs out and it stands still as well. On a real processor the page sums alone cost about 3 to 5 ms per changed megabyte with the settings of 14.4 (12 to 18.5 microseconds per page, measured on the build machine with an ordinary Linux build of the same library).
 - Starting takes longer as the record grows, because the door reads all of it.
 - No 32-bit programs, no AVX, TLS 1.3 only.
+- A program chooses its code by what the processor can do when it starts. If its moment goes on under a processor that can do less, it may stop with an illegal instruction. That can also happen between an emulated and a real processor. Files and the record are not touched by this.
 - A program must speak plain `http://` to the places. One that insists on `https://` does not work yet.
 - A send counts as unclear, although it was answered, if the server neither says how long its answer is nor closes the connection with `close_notify` (13.3).
 - Requests up to 60,000 bytes. The answer to a held request is kept up to 60,000 bytes too, so allow free reading where big files are needed.

@@ -144,6 +144,8 @@ def other_wire(t):
     if not (ROOT / "out/world/worldhost").is_file():
         raise NotTested("the workbench is not built: python3 world/build.py")
     done = subprocess.run([sys.executable, str(ROOT / "world/test.py"), "W19", "e"], stdin=subprocess.DEVNULL, capture_output=True, text=True)
+    if done.returncode == 3:
+        raise NotTested(done.stdout.splitlines()[-1])
     if done.returncode != 0:
         raise Failed(f"world/test.py W19 e ends with exit code {done.returncode}: {(done.stdout + done.stderr)[-600:]}")
     t.say(done.stdout.splitlines()[0])
