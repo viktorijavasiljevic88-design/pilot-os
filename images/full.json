@@ -1,4 +1,6 @@
 { "disk_mb": 1024, "record_mb": 2,
   "worlds": [ {"name": "world 0", "mb": 64, "files": "seed/busybox"},
               {"name": "world 1", "mb": 64, "files": "seed/busybox"} ],
-  "places": [] }
+  "places": [
+    {"place": 1, "name": "notes", "host": "notes.test", "addr": "10.0.2.2:9443", "pin": "bank",
+     "read": "free", "send": "free"} ] }

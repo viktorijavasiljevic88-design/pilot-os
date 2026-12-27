@@ -158,15 +158,16 @@ impl List {
             true if self.known => draw_text(to, empty),
             true => draw_text(to, "The door is asked."),
             false => {
-                let nth = self.first as usize + self.at + 1;
-                put(
-                    &mut to[2][64..],
-                    format!("line {nth} of {}", self.total).as_bytes(),
-                );
                 for (row, line) in to[LIST..].iter_mut().zip(&self.lines) {
                     put(&mut row[2..], &line.shown());
                 }
-                to[LIST + self.at][0] = b'>';
+                // Until another page comes, the lines of the last one stay, and none is chosen.
+                if self.known {
+                    let nth = self.first as usize + self.at + 1;
+                    let place = format!("line {nth} of {}", self.total);
+                    put(&mut to[2][64..], place.as_bytes());
+                    to[LIST + self.at][0] = b'>';
+                }
             }
         }
         keys

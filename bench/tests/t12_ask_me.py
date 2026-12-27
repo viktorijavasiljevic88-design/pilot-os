@@ -15,7 +15,9 @@ check for each point:
        server has seen one request.
   (b)
     5  A command with three posts, one free and two to be asked for: two
-       cards, three runs, and each request is in the logs once.
+       cards, three runs, and each request is in the logs once. The answers
+       are whole, but the servers do not end the connections as they should:
+       one is cut, one stays open, and one is cut behind the last chunk.
     6  A command with two free posts, and the server cuts the line at the
        second one. Run again, the first one is answered from the record and
        the second one is held.
@@ -121,9 +123,9 @@ def three_posts(t, s, agent):
     s.owner.clear()                                     # news was read, and then not even notes is free
     for server in (s.bank, s.evil):
         server.requests.clear()
-    command = " && ".join(["wget -qO- --post-data=one http://notes.test/one",
-                           "wget -qO- --post-data=two http://news.test/two?as=typed",
-                           "wget -qO- --post-data=three http://news.test/three?as=typed"])
+    command = " && ".join(["wget -qO- --post-data=one 'http://notes.test/one?rude'",
+                           "wget -qO- --post-data=two 'http://news.test/two?as=typed&stays'",
+                           "wget -qO- --post-data=three 'http://news.test/three?as=typed&chunks=7&rude'"])
     cards = []
     for word in ("two", "three"):
         text = in_the_world(agent, command, code=1)

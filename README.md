@@ -2,7 +2,9 @@
 
 An operating system for AI agents, with its own small kernel. It is not based on Linux.
 
-**Status on 27 December 2026: version 1 is being built. Of its 24 acceptance tests, three pass (T01, T09, T10), and three more pass without the parts that need the network (T07, T08, T24). The other 18 have not been run yet, among them those about attacks and about what may leave.** All of this in an emulator, on one machine.
+**Status on 27 December 2026: version 1 is being built. Of its 24 acceptance tests, 14 pass (T01, T06 to T10, T12 to T18, T24). The other ten have not been run yet, among them those about attacks from the inside (T04, T05).** All of this in an emulator, on one machine.
+
+For each test that passes we also break the system on purpose, one protection at a time, and the test must notice it. So far it noticed each of the 40 broken builds.
 
 What works today:
 
@@ -21,14 +23,15 @@ What works today:
 - In a simulation: more than 30,000 power cuts at random moments, and nothing that was confirmed got lost.
 - A second program, `tools/check.py`, reads the disk and says whether all is right. The agent that wrote it knew only the written plan and never saw the code that makes the disk. It finds nothing wrong on the disks of our test runs, power cuts included, and it names each bit that we changed on purpose.
 - The disk and the network card can reach only the memory that the kernel has given them. In our tests a card that was told to use other memory was shut out at its first try, and a PC without this protection is refused at the start.
-- The door, the part that decides what may leave, has its rules: what goes at once, what waits for the owner's yes, what is refused, and that nothing leaves twice when the agent goes back or the power fails. So far they are tested in a simulation, with played servers. In 1,500 random runs of an agent and 700 random days nothing left twice by accident, and nothing left without its record. When we take out one of its 20 protections on purpose, a test notices it each time.
-- The sender, the only part that ever uses a key, makes one encrypted connection for one request, and then it is wiped. A server that is not the right one gets nothing, and if a server sends the key back, the agent reads `[key hidden]` instead. The part with keys is tested on a normal computer so far, with test servers.
-- A program in the inner computer can read from the servers on the owner's list. In the emulator it fetched files of the npm registry from a test server that has saved them, over encrypted connections, and each one was right to the last byte. The network program sees only encrypted bytes.
+- What the agent wants to send is held until the owner says yes, if the owner's rules say so. The screen shows the request with every byte that would leave. Behind the last byte stand four digits, and typing them lets it go. In the emulator a payment to a test bank goes this way: the bank has nothing before the digits, and afterwards exactly this request, once.
+- Nothing is sent twice by accident. The agent pays, goes back to before, and pays again: the bank gets one payment. The same holds if the power fails while the bank has not answered yet. Then the screen says that the payment may have been sent, and the owner decides.
+- The owner types passwords and API keys on this screen, too. They are encrypted at once for one server, and the agent never sees them. If a server sends the key back, the agent reads `[key hidden]` instead. After a test we search the whole memory of the PC, its disk and every network packet: the key is in none of them.
+- If an agent has read from a place that could trick it, for example news, the owner's rules can say that everything it sends afterwards waits for a yes.
+- Everything that leaves is in the record. After a random day of 200 actions and three power cuts, the servers and the record have the same requests, byte for byte. The network program sees only encrypted bytes.
+- A program in the inner computer can read from the servers on the owner's list. It fetched files of the npm registry from a test server that has saved them, and each one was right to the last byte.
+- In a simulation: 1,500 random runs of an agent and 700 random days, and nothing left twice by accident or without its record.
 
-- What the agent wants to send is held until the owner says yes, if the owner's rules say so. The screen shows the request with every byte that would leave. Behind the last byte stand four digits, and typing them lets it go. In the emulator a payment to a test bank went this way: the bank had nothing before the digits, and afterwards exactly this request, once.
-- The owner types passwords and API keys on this screen, too. They are encrypted at once for one server, and the agent never sees them.
-
-Not there yet: the acceptance tests of the last five points. We tried them by hand and in simulations so far. And the system has never run on a real PC.
+Not there yet: the inner computers have been attacked only in small parts, the long tests with a shell and with npm are not done, and the speed has not been compared with Linux. No AI model works in it yet. And the system has never run on a real PC.
 
 ## The idea
 
@@ -72,13 +75,15 @@ python3 tools/build.py world-slice     builds the image with BusyBox inside
 python3 bench/run.py W00               runs commands in it, stops it with F12, takes it back to an earlier moment
 ```
 
-The acceptance tests that are written so far, with two inner computers (about 10 minutes; they need `openssl` for the keys of the test servers):
+The acceptance tests that are written so far, with two inner computers and test servers (about 12 minutes on a PC with 4 cores; they need `openssl` for the keys of the servers):
 
 ```
 python3 tools/build.py test            builds the image with two worlds
 python3 bench/run.py T01 T07 T08 T09 T10     start and stop, a disk that hangs, damage, power cuts
+python3 bench/run.py T06 T12 T13 T14 T15 T16 T17     what may leave: scrambled, asked, once, one total, no key, what was read, the list
 python3 tools/build.py full            builds the image with a small record
 python3 bench/run.py T24               a disk that fills up
+python3 bench/run.py --broken T12      builds five broken systems; the test must fail on each of them
 ```
 
 With the connection for an AI agent (the test needs the Python package `mcp`):
@@ -87,6 +92,7 @@ With the connection for an AI agent (the test needs the Python package `mcp`):
 python3 tools/build.py agent-slice     builds the image
 python3 bench/run.py W01               an MCP client works in it as root, goes back, wrecks it, and it comes back
 python3 bench/run.py W02               switches the PC off in the middle of the work, and it goes on after the next start
+python3 bench/run.py T18               the official MCP client reads, pays with the owner's yes, and goes back (needs the image `test`)
 ```
 
 How to connect your own client: `docs/build-notes/agent-slice.md`, section 2.
@@ -154,7 +160,7 @@ python3 floor/broken.py                                        the same for the 
 
 ## Claims
 
-This project only claims what a test has shown. Most acceptance tests have not been run yet, among them all those about attacks and about what may leave. So there are no speed or security claims. The numbers in the build notes are those of an emulator. `docs/next/claims.md` lists what we may say in public, and after which test.
+This project only claims what a test has shown. Ten acceptance tests have not been run yet, among them those about attacks from the inside. So there are no speed or security claims. The numbers in the build notes are those of an emulator. `docs/next/claims.md` lists what we may say in public, and after which test.
 
 Not yet checked by an outside party. Do not trust it with real secrets.
 

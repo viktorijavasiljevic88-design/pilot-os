@@ -193,5 +193,5 @@ class Owner:
         self.type("b")
         self.sees_row(NOTE, rf"^  World {world} back to moment {moment}\?")
         self.press("ret")
-        self.sees_row(LIST[0], rf"^. {'' if world == 0 else f'world {world}: '}- +moment {moment} +by the owner ")
+        self.sees_row(LIST[0], rf"^. {'' if world == 0 else f'world {world}: '}- +moment {moment} +by the owner\b")
         return line

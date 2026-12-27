@@ -113,7 +113,7 @@ class Handler(socketserver.BaseRequestHandler):
             if answer:
                 self.request.sendall(answer)
                 if isinstance(self.request, ssl.SSLSocket):
-                    # Says that this was all. Without that an answer counts as cut off (contract, 13.3).
+                    # Says that this was all.
                     self.request.unwrap()
         except (OSError, ssl.SSLError):
             pass  # the other side has gone; nobody is left to be told
@@ -179,7 +179,7 @@ class Mirror(socketserver.ThreadingTCPServer):
         if method != "GET":
             return None
         asked = {name: headers[name] for name in PASSED if name in headers}
-        request = urllib.request.Request(REGISTRY + path, headers=dict(asked, **{"user-agent": "pilot"}))
+        request = urllib.request.Request(REGISTRY + path, headers=dict(asked, **{"user-agent": "test"}))
         try:
             with urllib.request.urlopen(request, timeout=60) as answer:
                 status, got, body = answer.status, answer.headers, answer.read()

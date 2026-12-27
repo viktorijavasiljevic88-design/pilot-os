@@ -44,9 +44,8 @@
     python3 tools/build.py test [--bad NAME]
         The image out/test/ of the acceptance tests (contract, section 16):
         two worlds with BusyBox, each with an agent port of its own, and the
-        places of images/test.json. There are no senders and no network yet,
-        so whatever the door lets go gets no answer. Makes the keys of the
-        test servers (bench/keys.py) if they are missing.
+        places of images/test.json, behind which the test servers stand. Makes
+        their keys (bench/keys.py) if they are missing.
 
     python3 tools/build.py full [--bad NAME]
         The image out/full/ of the acceptance test T24: two worlds, and a
@@ -617,7 +616,7 @@ def main():
         ("node-slice", command_world_slice, "build out/node-slice/: the same, with Node and npm"),
         ("dev-slice", command_world_slice, "build out/dev-slice/: the same, with bash, git, Python, curl, jq and make, too"),
         ("test", command_test, "build out/test/: two worlds and the places of the acceptance tests"),
-        ("full", command_world_slice, "build out/full/: two worlds and a small record area, for the test T24"),
+        ("full", command_test, "build out/full/: two worlds and a small record area, for the test T24"),
         ("package", command_world_slice, "build out/package/: the disk of the folder that tools/package/make.py makes"),
         ("devtest", command_devtest, "build out/devtest-NAME/ with test programs from kernel/testprogs"),
     ):

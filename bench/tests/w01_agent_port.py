@@ -265,12 +265,8 @@ def works(t, agent):
     t.say(f"id -u: 0; a file came back whole; {head!r}; moments {one}, {two}, {three}, {four}")
 
 
-def errors(t, pc, agent, python):
-    """Check 3. Gives the client that connected after it."""
-    text, error, _ = agent.call("read", path="/root/not-there")
-    if not error or "there is no such file" not in text or "changed: nothing" not in text:
-        raise Failed(f"reading a missing file must be an error that says so and that nothing was changed, but it gave {text!r}")
-    agent.close()                                       # the port has one connection at a time
+def by_hand(pc):
+    """Four broken requests over the socket. Each gets its number, and the next request works. Gives what the port says: number -> text."""
     hand = Hand(pc)
     try:
         said = {
@@ -283,8 +279,18 @@ def errors(t, pc, agent, python):
         line = b'{"jsonrpc":"2.0","id":3,"method":"ping","params":{"x":"%s"}}' % (b"y" * (64_000 - 58))
         if len(line) != 64_000 or hand.ask(line).get("id") != 3:
             raise Failed("a request in a line of 64,000 bytes did not work")
+        return said
     finally:
         hand.close()
+
+
+def errors(t, pc, agent, python):
+    """Check 3. Gives the client that connected after it."""
+    text, error, _ = agent.call("read", path="/root/not-there")
+    if not error or "there is no such file" not in text or "changed: nothing" not in text:
+        raise Failed(f"reading a missing file must be an error that says so and that nothing was changed, but it gave {text!r}")
+    agent.close()                                       # the port has one connection at a time
+    said = by_hand(pc)
     again = Agent(pc, python)
     if not again.answer(CONNECT, "a second client").get("connected"):
         raise Failed("a second client could not connect after the first one had gone")

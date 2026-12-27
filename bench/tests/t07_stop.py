@@ -1,12 +1,17 @@
 """T07 "stop": after F12 nothing runs, until the owner presses G again.
 
 The image out/test/ holds two worlds with BusyBox. In both a program counts,
-and both agents ask without a pause. The harness reads the counters out of the
-memory of the PC. One numbered check for each point:
+and both agents ask without a pause. World 0 also posts to the server notes
+all the time. The harness reads the counters out of the memory of the PC. One
+numbered check for each point:
 
-    1  While the PC runs, both counters move, and both agents get answers.
-    2  F12: the strip turns red. 0.2 s and 5 s later the counters stand at the
-       same numbers, and no agent has got a byte.
+    1  While the PC runs, both counters move, both agents get answers, and the
+       server gets one post after the other.
+    2  F12, right after a post has arrived; its answer comes 2 s later. The
+       strip turns red. 0.2 s and 5 s later the counters stand at the same
+       numbers. Later than 1 s after F12 no byte reaches the server, and the
+       PC sends no packet at all, also none that says "I have got your
+       answer". No agent has got a byte.
     3  With the brake on the disk: G, F12, and again G and F12. The second G
        waits for its record, and meanwhile F12 is pressed. When the disk
        works again, that G opens nothing.
@@ -20,16 +25,13 @@ the senders, net and port; both must fail at check 2. bad_late_go lets a G
 count from before the last F12: check 3. bad_stop_forget starts with an open
 gate: check 4.
 
-NOT HERE YET, because the senders and the network are not built: world 0 posts
-to a server all the time, and no byte reaches the server later than 1 s after
-F12.
-
 The test builds nothing. Build first: python3 tools/build.py test.
 """
 
 import time
 
 import t00_first_light as t00
+from _outside import Site
 from harness import busy
 from harness.agent import Caller
 from harness.history import Disk
@@ -42,8 +44,8 @@ BUILD = "test"
 BROKEN = {"bad_stop_world": 2, "bad_stop_net": 2, "bad_late_go": 3, "bad_stop_forget": 4}
 
 CHECKS = {
-    1: "running: both counters move, and both agents get answers without a pause",
-    2: "F12: red, both counters stand still, and no agent gets a byte",
+    1: "running: both counters move, both agents get answers without a pause, and the server gets posts",
+    2: "F12: red, both counters stand still, and neither the server nor an agent gets a byte",
     3: "a G from before the last F12 opens nothing, also when its record comes late",
     4: "after a power cut everything stands still until G, and then goes on",
     5: "the record holds every GO and every STOP in their order",
@@ -51,6 +53,8 @@ CHECKS = {
 
 SOON, LATER = 0.2, 5.0  # check 2: when the counters are looked at after F12
 IN_FLIGHT = 0.5         # so long after F12 an answer that the port had already sent may still arrive
+NO_BYTE = 1.0           # so long after F12 the last byte may reach the server
+POSTS = "i=0; while :; do i=$((i+1)); wget -q -O /dev/null --post-data=$i 'http://notes.test/post?wait=2'; done"
 STILL = 10.0            # check 4: so long nothing may run after the start
 
 
@@ -72,12 +76,14 @@ def agents_ask(floods, since, when):
             raise Failed(f"{when} nothing may reach an agent, but the agent of world {flood.world} got {got} bytes")
 
 
-def both_run(t, pc, x):
+def both_run(t, s, pc, x):
     """Check 1. Gives the counters and the agents."""
     loads(t, pc, x)
     go(pc, x, 1)
+    s.type_keys(["notes"])
     callers = [Caller(pc, world) for world in WORLDS]
     counters = [busy.Counter(caller) for caller in callers]
+    callers[0].job(POSTS)
     floods = [busy.Flood(caller) for caller in callers]
     pc.sleep(1.0)
     before = busy.look(counters)
@@ -87,24 +93,42 @@ def both_run(t, pc, x):
     for flood in floods:
         if flood.answers["door"] < 100 or flood.answers["world"] < 5:
             raise Failed(f"the agent of world {flood.world} got only {flood.answers} answers in 2 s. That is no flood")
+    next_post(s)
     t.say(f"in about 1 s the counters went from {before} to {after}; answers for the agents: {[flood.answers for flood in floods]}")
     return counters, floods
 
 
-def stands_still(t, pc, x, counters, floods):
+def next_post(s):
+    """Waits until one more post has arrived. Gives how many there are."""
+    before = len(s.bank.requests)
+    s.waits_for(s.bank, before + 1, 10.0)
+    if len(s.bank.requests) == before:
+        raise Failed(f"world 0 must post all the time, but after {before} posts no other one came for 10 s")
+    return len(s.bank.requests)
+
+
+def stands_still(t, s, pc, x, counters, floods):
     """Check 2."""
+    posts = next_post(s)
     pressed = pc.press("f12")
     pc.sleep(pressed + SOON - time.monotonic())
     first = busy.look(counters)
     pc.wait_screen(lambda s: t00.strip_problem(s, x, "STOPPED", 1), x.STOP_LIMIT)
+    pc.sleep(pressed + NO_BYTE - time.monotonic())
+    sent = s.wire().sent
     pc.sleep(pressed + LATER - time.monotonic())
     second = busy.look(counters)
     busy.must_stand(first, second, f"between {SOON:g} s and {LATER:g} s after F12")
+    if (late := s.bank.last_byte - pressed) > NO_BYTE or len(s.bank.requests) > posts:
+        raise Failed(f"no byte may reach the server later than {NO_BYTE:g} s after F12, but the last one came after {late:.1f} s")
+    if more := s.wire().sent - sent:
+        raise Failed(f"between {NO_BYTE:g} s and {LATER:g} s after F12 the PC has sent {more} packets")
     agents_ask(floods, pressed + IN_FLIGHT, "while the PC is stopped")
     screen = pc.screenshot()
     if problem := t00.strip_problem(screen, x, "STOPPED", 1):
         raise Failed(f"{LATER:g} s after F12: {problem}")
-    t.say(f"after F12 the counters stand at {second}, and no agent got a byte")
+    t.say(f"after F12 the counters stand at {second}, no agent got a byte, and after {posts} posts the last byte "
+          f"reached the server {max(late, 0):.2f} s after F12")
     return pressed
 
 
@@ -164,14 +188,15 @@ def is_in_the_record(t, pc):
 
 def run(t):
     x = t00.TABLE
-    pc = t.machine()
-    with t.check(1, CHECKS[1]):
-        counters, floods = both_run(t, pc, x)
-    with t.check(2, CHECKS[2]):
-        pressed = stands_still(t, pc, x, counters, floods)
-    with t.check(3, CHECKS[3]):
-        late_go(t, pc, x, counters, floods, pressed)
-    with t.check(4, CHECKS[4]):
-        restarts(t, pc, x, counters, floods)
-    with t.check(5, CHECKS[5]):
-        is_in_the_record(t, pc)
+    with Site(t) as s:
+        pc = s.pc
+        with t.check(1, CHECKS[1]):
+            counters, floods = both_run(t, s, pc, x)
+        with t.check(2, CHECKS[2]):
+            pressed = stands_still(t, s, pc, x, counters, floods)
+        with t.check(3, CHECKS[3]):
+            late_go(t, pc, x, counters, floods, pressed)
+        with t.check(4, CHECKS[4]):
+            restarts(t, pc, x, counters, floods)
+        with t.check(5, CHECKS[5]):
+            is_in_the_record(t, pc)

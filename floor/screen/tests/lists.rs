@@ -281,6 +281,7 @@ fn moving_through_long_lists() {
                 let none = press(&mut view, &[ENTER, &codes_of("b")].concat());
                 assert_eq!(none, []);
                 assert!(!line(&drawn(&view, 0), 47).contains("Esc"));
+                assert_eq!(chosen(&view), None);
                 tell(&mut view, &door.page(first));
             }
             at = to;

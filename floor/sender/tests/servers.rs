@@ -206,6 +206,13 @@ fn how_it_ends() {
         "GET /a?wait=1",
         "GET /a?broken",
         "GET /a?controls",
+        "GET /a?rude",
+        "GET /a?stays",
+        "GET /a?chunks=7",
+        "GET /a?chunks=7&rude",
+        "GET /a?chunks=1000&stays&pieces=1",
+        "HEAD /a?rude",
+        "HEAD /a?chunks=7&stays",
     ] {
         let (answer, end) = ask(line);
         assert_eq!(end, Ok(()), "{line}");

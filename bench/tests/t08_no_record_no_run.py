@@ -2,27 +2,24 @@
 
 The image out/test/ holds two worlds with BusyBox. In both a program counts.
 The harness reads the counters out of the memory of the PC. Then the disk
-takes no write any more ("the brake", 15.3). History hangs in the save of a
-command, so it cannot pause the other world: only the lease of that world can
-stop it. One numbered check for each point:
+takes no write any more ("the brake", 15.3), and a program in world 0 posts to
+the server notes, where it may do so without a question. History hangs in the
+record of this post, so it cannot pause the worlds: only their leases can stop
+them. One numbered check for each point:
 
     1  Both counters move, and history has just saved both worlds by the timer.
-    2  The brake is on, and an agent asks for `echo` in world 0. World 1 goes
-       on, because its lease is good for some time. 35 s after the brake both
-       counters stand still.
-    3  Until 60 s nothing moves, and the agent has no answer: the step is not
-       on the disk, so nobody may hear that it is done. The PC still lives:
-       its clock goes on.
-    4  The disk works again. The answer comes, and it comes once. Both
-       counters go on, and the next command works.
+    2  The brake is on, and the program posts. Both worlds go on, because
+       their leases are good for some time. 35 s after the brake both counters
+       stand still, and the server has got no request.
+    3  Until 60 s nothing moves, the agent has no answer, and the server no
+       request: the post is not on the disk, so it may not leave. The PC still
+       lives: its clock goes on.
+    4  The disk works again. The request arrives, once. The answer comes, and
+       it comes once. Both counters go on, and the next command works.
     5  check.py finds nothing wrong. The step is in the record once.
 
-The broken build bad_lease lets a world run without a lease. It must fail at
-check 2.
-
-NOT HERE YET, because the senders and the network are not built: the agent
-asks for a free send instead, the server gets no request while the brake is
-on, and one afterwards.
+Broken builds: bad_lease lets a world run without a lease, and bad_send_first
+starts the sender before the record is safe. Both must fail at check 2.
 
 The test builds nothing. Build first: python3 tools/build.py test.
 """
@@ -31,22 +28,23 @@ import re
 import time
 
 import t00_first_light as t00
+from _outside import Site
 from harness import busy
-from harness.agent import Caller, output
+from harness.agent import output
 from harness.history import Disk
 from harness.testing import Failed
-from t01_start_and_record_code import FIELDS, WORLDS, field, go, start, strip_problem
+from t01_start_and_record_code import FIELDS, field, strip_problem
 
 NAME = "T08"
 TITLE = "no record, no run"
 BUILD = "test"
-BROKEN = {"bad_lease": 2}
+BROKEN = {"bad_lease": 2, "bad_send_first": 2}
 
 CHECKS = {
     1: "both counters move, and history has just saved both worlds by the timer",
-    2: "35 s after the disk has stopped answering both counters stand still",
-    3: "until 60 s nothing moves and the agent has no answer, but the clock goes on",
-    4: "the disk works again: the answer comes once, and both counters go on",
+    2: "35 s after the disk has stopped answering both counters stand still, and nothing has left",
+    3: "until 60 s nothing moves or leaves and the agent has no answer, but the clock goes on",
+    4: "the disk works again: the request leaves once, the answer comes once, and both counters go on",
     5: "the step is in the record once, and check.py finds nothing wrong",
 }
 
@@ -54,7 +52,7 @@ SAVED = 25.0            # history saves by the timer every 10 s
 STANDS = 35.0           # a lease is good for 30 s (9.3)
 LOOK = 3.0              # check 2: two looks at the counters, so far apart
 WHOLE = 60.0            # so long the brake is on
-WORD = "echo written-while-the-disk-stood-still"
+WORD = "wget -qO- --post-data=written-while-the-disk-stood-still http://notes.test/post"
 
 
 def shown(screen):
@@ -63,11 +61,14 @@ def shown(screen):
     return [tuple(map(int, one.groups())) if one else None for one in found]
 
 
-def fresh_leases(t, pc, x):
+def nothing_left(s, when):
+    if s.bank.last_byte is not None:
+        raise Failed(f"{when} the post is not on the disk yet, but the server has already got {[one.bytes for one in s.bank.requests]}")
+
+
+def fresh_leases(t, s, pc):
     """Check 1. Gives the agents and the counters."""
-    start(t, pc, x, starts=1)
-    go(pc, x, 1)
-    agents = [Caller(pc, world) for world in WORLDS]
+    agents = s.begin(["notes"])
     counters = [busy.Counter(agent) for agent in agents]
     old = shown(pc.screenshot())
     before = busy.look(counters)
@@ -86,16 +87,16 @@ def fresh_leases(t, pc, x):
     return agents, counters
 
 
-def all_stand(t, pc, agent, counters):
+def all_stand(t, s, pc, agent, counters):
     """Check 2. Gives the time of the brake, and where the counters stand."""
     pc.brake(True)
     braked = time.monotonic()
-    agent.start("run", cmd=WORD)                        # its save uses the one free write up, and hangs in the next
+    s.owner.clear()                                     # its record uses the one write that still passes the brake
+    agent.start("run", cmd=WORD, seconds=300)
     pc.sleep(1.0)
     first = busy.look(counters)
     pc.sleep(LOOK)
-    if busy.look(counters)[1] <= first[1]:
-        raise Failed("world 1 has a fresh lease and must still count. So this test would not show what a lease does")
+    busy.must_move(first, busy.look(counters), "with a fresh lease")
     moved, last = time.monotonic(), None
     while (now := time.monotonic()) < braked + STANDS - 1.0:
         if (at := busy.look(counters)) != last:
@@ -105,13 +106,15 @@ def all_stand(t, pc, agent, counters):
     first = busy.look(counters)
     pc.sleep(LOOK)
     busy.must_stand(first, busy.look(counters), f"{STANDS:g} s after the disk has stopped answering")
+    nothing_left(s, f"{STANDS:g} s after the disk has stopped answering")
     t.say(f"the last counter stopped about {moved - braked:.0f} s after the disk. They stand at {first}")
     return braked, first
 
 
-def nobody_hears(t, pc, x, agent, counters, braked, stand):
+def nobody_hears(t, s, pc, x, agent, counters, braked, stand):
     """Check 3."""
     agent.nothing(braked + WHOLE - time.monotonic())    # not one byte for the agent
+    nothing_left(s, f"{WHOLE:g} s after the disk has stopped answering")
     busy.must_stand(stand, busy.look(counters), f"{WHOLE:g} s after the disk has stopped answering")
     screen = pc.screenshot()
     if problem := strip_problem(screen, x, "RUNNING", 1):
@@ -122,16 +125,19 @@ def nobody_hears(t, pc, x, agent, counters, braked, stand):
     t.say(f"{WHOLE:g} s without a disk: nothing moves, the agent has no answer, the strip shows {later!r}")
 
 
-def goes_on(t, pc, x, agents, counters, stand):
+def goes_on(t, s, pc, agents, counters, stand):
     """Check 4."""
     pc.brake(False)
     off = time.monotonic()
     text, error, moment = agents[0].result("run", 10.0)
     took = time.monotonic() - off
     head, rest = output(text)
-    if error or not head.startswith("exit 0, ") or rest.split() != WORD.split()[1:]:
-        raise Failed(f"the command must have printed its words, but its answer is {text!r}")
+    if error or not head.startswith("exit 0, ") or '"got": "POST /post HTTP/1.1", "number": 1' not in rest:
+        raise Failed(f"the command must have printed what the server says, but its answer is {text!r}")
     agents[0].nothing(3.0)                              # and no second answer
+    post = s.has(s.bank, 1, "after the disk works again")[0]
+    if post.body != WORD.split()[2].partition("=")[2].encode():
+        raise Failed(f"the server must have got the post of the program, but it has {post.bytes!r}")
     busy.must_move(stand, busy.look(counters), "after the disk works again")
     again = [agent.run("echo and-on") for agent in agents]
     if [said.split() for said, _ in again] != [["and-on"], ["and-on"]]:
@@ -150,14 +156,15 @@ def once_in_the_record(t, pc):
 
 def run(t):
     x = t00.TABLE
-    pc = t.machine()
-    with t.check(1, CHECKS[1]):
-        agents, counters = fresh_leases(t, pc, x)
-    with t.check(2, CHECKS[2]):
-        braked, stand = all_stand(t, pc, agents[0], counters)
-    with t.check(3, CHECKS[3]):
-        nobody_hears(t, pc, x, agents[0], counters, braked, stand)
-    with t.check(4, CHECKS[4]):
-        goes_on(t, pc, x, agents, counters, stand)
-    with t.check(5, CHECKS[5]):
-        once_in_the_record(t, pc)
+    with Site(t) as s:
+        pc = s.pc
+        with t.check(1, CHECKS[1]):
+            agents, counters = fresh_leases(t, s, pc)
+        with t.check(2, CHECKS[2]):
+            braked, stand = all_stand(t, s, pc, agents[0], counters)
+        with t.check(3, CHECKS[3]):
+            nobody_hears(t, s, pc, x, agents[0], counters, braked, stand)
+        with t.check(4, CHECKS[4]):
+            goes_on(t, s, pc, agents, counters, stand)
+        with t.check(5, CHECKS[5]):
+            once_in_the_record(t, pc)

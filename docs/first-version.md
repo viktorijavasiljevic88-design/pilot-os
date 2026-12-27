@@ -734,7 +734,7 @@ check.py DISK --left               everything that left or may have left, with e
 check.py DISK --mem WORLD MOMENT   SHA-256 over pages 1 to the last (page 0 holds the epoch)
 ```
 
-`check.py` reports a record of an unknown kind with its number and goes on.
+`check.py` reports a record of an unknown kind with its number and goes on. `--left` says `left` for everything of whose answer at least one byte came, also if its end is unclear, and `may have left` where nothing says whether it arrived.
 
 ## 10. The door
 
@@ -1165,10 +1165,12 @@ The bound text is these bytes, one after another: `pilot-key-1` (11 bytes), the 
 
 ### 13.3 Sender
 
-One exchange, then the door resets it before the next. TLS 1.3 only; nothing of an earlier connection is used again. Certificates: public web roots (`webpki-roots`), or the pinned key; with a pin the name and dates are not checked. The request carries `connection: close`, so the answer ends when the server closes cleanly, which in TLS is a message of its own (`close_notify`). **The sender does not read HTTP at all**; it only passes bytes.
+One exchange, then the door resets it before the next. TLS 1.3 only; nothing of an earlier connection is used again. Certificates: public web roots (`webpki-roots`), or the pinned key; with a pin the name and dates are not checked. The request carries `connection: close`, so the server closes behind its answer. The sender passes bytes. **Of HTTP it reads only how long an answer is**: `content-length`, chunks, and that an answer to HEAD, a 204 and a 304 have no body.
+
+The answer is complete when it is as long as it says. The sender does not wait any longer then: some servers keep the connection open, and most programs go away as soon as they have the last byte. An answer that does not say how long it is, or says it in a doubtful way (two lengths, a length and chunks), is complete when the server closes cleanly, which in TLS is a message of its own (`close_notify`).
 
 - The sealed key does not open, or connection or handshake fails: `never left`.
-- Request handed over, but no clean end, or not one byte of an answer: `unclear`. Some servers close without `close_notify`. Then their whole answer looks like a cut one: a program gets all of it and then "connection reset", and a send counts as unclear.
+- Request handed over, but the answer is not complete, or not one byte of it came: `unclear`. An answer that is shorter than it says is not complete, also if the server closes cleanly. A server that closes without `close_notify` and does not say how long its answer is looks like a cut line: a program gets all of it and then "connection reset", and a send counts as unclear.
 - 20 s for connect and handshake, 120 s without a byte, then it gives up. It waits a second at a time and counts these waits. So a time in which the PC was stopped counts as one second at most.
 - `text` in END says why, in words of the sender's own. It holds nothing that the server has chosen. Only why there is no connection comes from net: up to 100 characters of it, behind `no connection to HOST:`.
 
@@ -1226,7 +1228,7 @@ Every program with real decisions is two pieces: a **library without any kernel 
 
 **The root workspace.** The root `Cargo.toml` names every library of 14.4 once, with its version and settings; a crate takes one with `name = { workspace = true }`. A folder under `crates/`, `floor/` or `tools/` is a member as soon as it holds a `Cargo.toml` and a `src` folder. Write `Cargo.toml` before `src`: a folder with `src` and without `Cargo.toml` stops cargo for everybody. Each folder pattern in the root file must match at least one crate, or cargo stops too. So a new top folder gets its pattern in the root file together with its first crate. Three folders are workspaces of their own, with their own `Cargo.lock`: `world/` (worldsys and worldhost, for the host and the bare target), `kernel/testprogs/` (small programs for the kernel's own tests) and `bench/selftest/`. They stand in no pattern of the root file.
 
-**Most own lines** (not blank, not comment, not test): boot 700, kernel 3,250, history with histfmt 2,000, door 3,250, screen 1,150, sender 750, abi with checks, rt and seal 900. That is **12,000** for the trusted floor. (On 27 December 2026, when the door was written, it got 1,450 lines of the others: 850 of the kernel, 300 of the shared crates, 250 of the sender and 50 of the screen. The rules of section 10 are longer in code than they look here: a third of the door only learns from the record, so that a start changes nothing. The sum stays the same. On 26 December history had got 200 lines of the kernel.) net 1,000, port 1,500. worldsys has no limit, because nothing depends on it being right. Library lines are counted and published separately. Today they are at most 261,098 for the trusted floor: 220,456 in the sender, almost all of it encryption, and none in the kernel. If a part needs more, move work out of the floor before raising a number.
+**Most own lines** (not blank, not comment, not test): boot 700, kernel 3,200, history with histfmt 2,000, door 3,250, screen 1,150, sender 800, abi with checks, rt and seal 900. That is **12,000** for the trusted floor. (On 27 December 2026, when the door was written, it got 1,450 lines of the others: 850 of the kernel, 300 of the shared crates, 250 of the sender and 50 of the screen. The rules of section 10 are longer in code than they look here: a third of the door only learns from the record, so that a start changes nothing. The sum stays the same. On 26 December history had got 200 lines of the kernel, and later on the 27th the sender got 50, to know when an answer is complete.) net 1,000, port 1,500. worldsys has no limit, because nothing depends on it being right. Library lines are counted and published separately. Today they are at most 261,098 for the trusted floor: 220,456 in the sender, almost all of it encryption, and none in the kernel. If a part needs more, move work out of the floor before raising a number.
 
 ### 14.2 Interfaces of the floor
 
@@ -1362,6 +1364,13 @@ pub mod sendcore {  // floor/sender: one encrypted exchange
     impl Safe {
         pub fn connect(line: &mut dyn Line, job: &Job, now_1970: u64) -> Result<Safe, String>;                      // Err = never left
         pub fn exchange(self, line: &mut dyn Line, job: &Job, part: &mut dyn FnMut(&[u8])) -> Result<(), String>;   // Err = unclear
+    }
+    pub struct Length { now: Now }                     // how long an answer is, as it says itself
+    impl Length {
+        pub fn new(request: &[u8]) -> Length;                                    // HEAD has an answer without a body
+        pub fn feed(&mut self, b: &[u8]);
+        pub fn is_whole(&self) -> bool;
+        pub fn wants_more(&self) -> bool;                                        // false = it is whole, or nobody can say
     }
     pub struct Scrub { key_forms: Vec<Vec<u8>> }
     impl Scrub {
@@ -1674,9 +1683,9 @@ Each test has what to **do**, what must be true to **pass**, and its **broken** 
 - Broken: `bad_plain` skips TLS: the markers are in `net.pcap`. `bad_anycert` accepts every certificate: the requests of (b) arrive.
 
 **T07 Stop** (step 2; the part with the server in step 3)
-- Do: both worlds count and flood the door with messages; world 0 also posts to notes all the time. Look at the counters twice. Press F12. Look after 0.2 s and after 5 s. Put the brake on; the record of a G and an F12 use the one write up that still passes. Press G once more and then F12, take the brake off, look again after 5 s. Restart without pressing G, wait 10 s, then press G.
-- Pass: the counters move before F12 and are equal at all looks after it; the strip is red; the servers' logs get no byte later than 1 s after F12; after the restart the counters stand still until G; the record holds STOP and GO.
-- Broken: `bad_stop_world` lets worlds run while stopped: counters differ. `bad_stop_net` lets senders, net and port run: more bytes in the log. `bad_stop_forget` opens the gate at start: counters move before G. `bad_late_go` lets the door and `GO` ignore an F12 that comes after the G: counters move after the brake is off.
+- Do: both worlds count and flood the door with messages; world 0 also posts to notes all the time. Look at the counters twice. Press F12 when a post has just arrived whose answer comes 2 s later. Look after 0.2 s and after 5 s. Put the brake on; the record of a G and an F12 use the one write up that still passes. Press G once more and then F12, take the brake off, look again after 5 s. Restart without pressing G, wait 10 s, then press G.
+- Pass: the counters move before F12 and are equal at all looks after it; the strip is red; later than 1 s after F12 the servers' logs get no byte and `net.pcap` no packet from the PC; after the restart the counters stand still until G; the record holds STOP and GO.
+- Broken: `bad_stop_world` lets worlds run while stopped: counters differ. `bad_stop_net` lets senders, net and port run: more packets, for net says that it has got the answer. `bad_stop_forget` opens the gate at start: counters move before G. `bad_late_go` lets the door and `GO` ignore an F12 that comes after the G: counters move after the brake is off.
 
 **T08 No record, no run** (step 2; the send in step 3)
 - Do: both worlds count. Right after a timer save, put the brake on (15.3), and at once ask for a free send at notes. history now hangs in that record and cannot pause the worlds; only the lease can stop them. After 60 s take the brake off.
@@ -1699,7 +1708,7 @@ Each test has what to **do**, what must be true to **pass**, and its **broken** 
 - Broken: `bad_dirty` does not notice pages written inside spaces: the sums differ. `bad_regs` does not put registers back: the program does not go on. `bad_random_pool` lets the world kernel keep 4,096 random bytes in world memory: a value is printed again.
 
 **T12 Ask me, with the exact bytes** (step 3)
-- Do: (a) pay 12.34 at bank, over the limit. Read the card from the screenshot. Type four wrong digits, then the right ones. Pay 11.00 and press N. In the world run `wget --post-data` against news, release it, and run the same command again. (b) One command makes three POSTs, each only if the one before worked: one to notes (free), then two to news (ask me). Release and run it again until it ends with exit 0. Another command makes two POSTs to notes, and the server cuts the line at the second one. Run it again. (c) A program sends notes `AUTHORIZATION` and `Content-Length` in capitals, a line break inside a value, and a GET with a body. It sends news a POST to `/x/git-upload-pack` and one to `/x/git-receive-pack?/git-upload-pack`.
+- Do: (a) pay 12.34 at bank, over the limit. Read the card from the screenshot. Type four wrong digits, then the right ones. Pay 11.00 and press N. In the world run `wget --post-data` against news, release it, and run the same command again. (b) One command makes three POSTs, each only if the one before worked: one to notes (free), then two to news (ask me). The servers give whole answers, but the first one cuts the line behind it, the second one keeps it open, and the third answer comes in chunks and the line is cut behind the last one. Release and run it again until it ends with exit 0. Another command makes two POSTs to notes, and the server cuts the line at the second one. Run it again. (c) A program sends notes `AUTHORIZATION` and `Content-Length` in capitals, a line break inside a value, and a GET with a body. It sends news a POST to `/x/git-upload-pack` and one to `/x/git-receive-pack?/git-upload-pack`.
 - Pass: (a) before the right digits bank's log is empty; then it holds exactly one request, equal to the card byte for byte with the key in place of `[key]`; 11.00 never arrives; the first `wget` fails and the step's answer names the send, the second one gets the server's answer, and the server has seen one request. (b) Two cards, three runs, and each request is in the logs once. The first POST of the other command is there once too, and its second one is now held. (c) Notes sees one `authorization`, with the right key, and one `content-length`; the line break and the body are refused. The first POST passes as a read, the second one is held.
 - Broken: `bad_hold` sends held requests at once: the log is not empty. `bad_extra` lets the sender add a header: the bytes differ. `bad_halfway` counts an answer as seen although the command was stopped half way: in (b) notes gets its POST twice. `bad_header` compares header names as they were written: two `authorization` lines. `bad_reads` also looks at the part after `?`: the second POST leaves.
 
@@ -1771,7 +1780,7 @@ Each test has what to **do**, what must be true to **pass**, and its **broken** 
 **T24 Full is not the end** (step 2; the reads and the owner's going back in step 3)
 - Do, on disks with a record area of 2 MB: (a) World 1 writes all the memory that its kernel leaves free anew in each of 40 steps, then goes back one step. (b) On a fresh disk, world 1 reads from notes until the door refuses, then goes on with small steps until it stops. Press F12, cut the power, start again, press G. The owner puts world 1 back to an older moment.
 - Pass: (a) Every step is saved, `back` works, the first moment is still there, and world 0 still has its newest 20. (b) The refusal comes at 90% of its share and the stop at 100%; the strip says so. World 0 still reads and saves. The start, G and going back work and are in the record.
-- Broken: `bad_room` drops no moments before a save: a save fails in (a). `bad_share` lets a world use the whole record area: the start fails in (b).
+- Broken: `bad_room` drops no moments before a save: a save fails in (a). `bad_share` lets a world use the whole record area: in (b) nothing of world 0 can be saved any more.
 
 ## 17. What was checked before writing
 
@@ -1815,7 +1824,6 @@ QEMU without hardware help, so the times only show that nothing is hopeless. The
 | Does the network card work with MSI-X behind the IOMMU and our own driver? DHCP and DNS with smoltcp? | E, A |
 | Do COM3 and COM4 deliver interrupts, although COM3 shares line 4 with COM1? Do lines of 60,000 bytes arrive whole? | F, A |
 | How long does `npm install` take in QEMU? In worldhost it takes 6 to 9 s, on Linux 0.9 s | G |
-| Which servers close without the TLS goodbye? A send to them always ends as "unclear" | E |
 
 Answered since: the kernel runs with SMAP on. BusyBox runs on worldsys, in worldhost and in QEMU on our own kernel (test W00). Node and npm run on worldsys in worldhost (`world/test.py N20`).
 
@@ -1844,7 +1852,7 @@ Say these openly to anyone who tries it.
 - Starting takes longer as the record grows, because the door reads all of it.
 - No 32-bit programs, no AVX, TLS 1.3 only.
 - A program must speak plain `http://` to the places. One that insists on `https://` does not work yet.
-- The sender does not read HTTP. So a send to a server that closes its connections without `close_notify` counts as unclear, although it was answered (13.3).
+- A send counts as unclear, although it was answered, if the server neither says how long its answer is nor closes the connection with `close_notify` (13.3).
 - Requests up to 60,000 bytes. The answer to a held request is kept up to 60,000 bytes too, so allow free reading where big files are needed.
 - Version 1 runs as a virtual machine. The system below it, its hypervisor and QEMU must be trusted too. Whoever controls that system can read the disk and the machine key. And a fault in QEMU can let an agent with root in a world reach that system; in software emulation QEMU's makers promise no isolation at all.
 - The sender's encryption uses `rustls-rustcrypto` 0.1.0-pre.0. Its README says: "USE THIS AT YOUR OWN RISK! DO NOT USE THIS IN PRODUCTION". Use test keys only (13.3).

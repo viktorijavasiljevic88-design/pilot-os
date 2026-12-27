@@ -686,11 +686,12 @@ class Count:
 
 
 # What became of a read or a send (10.5).
-WAITS, MAY_GO, OUT, DONE, NEVER, UNCLEAR, DROPPED, WITHDRAWN, LATE, OVER = range(1, 11)
+WAITS, MAY_GO, OUT, DONE, NEVER, UNCLEAR, DROPPED, WITHDRAWN, LATE, OVER, PARTLY = range(1, 12)
 STATES = ("not there", "waiting for the owner", "allowed to go", "sent without an answer yet", "answered",
           "closed as never left", "closed as unclear", "dropped", "withdrawn",
-          "without an answer since before the last start", "stopped by going back")
-GONE = (OUT, DONE, UNCLEAR, LATE)              # it left, or may have left
+          "without an answer since before the last start", "stopped by going back", "closed after a part of the answer")
+LEFT = (DONE, PARTLY)                          # something came back, so it surely left. PARTLY is unclear, too
+GONE = (OUT, *LEFT, UNCLEAR, LATE)             # it left, or may have left
 
 
 class Items:
@@ -1089,7 +1090,7 @@ class Story:
             self.order("record %d (ASK) waits together with send %d, but that one is %s", r.no, r.other, STATES[now])
         if r.verdict == 3 and not r.other:
             self.rep.wrong("record %d (ASK) is answered from no send", r.no)
-        elif r.verdict == 3 and now in (WAITS, NEVER, UNCLEAR, DROPPED, WITHDRAWN):
+        elif r.verdict == 3 and now in (WAITS, NEVER, UNCLEAR, PARTLY, DROPPED, WITHDRAWN):
             self.order("record %d (ASK) is answered from send %d, but that one is %s", r.no, r.other, STATES[now])
         if r.verdict == 4 and now in (NEVER, DROPPED, WITHDRAWN):
             self.order("record %d (ASK) is refused because it looks like send %d, but that one is %s", r.no, r.other, STATES[now])
@@ -1151,7 +1152,8 @@ class Story:
         items, name = (self.reads, "read") if r.of == 1 else (self.sends, "send")
         # After a start the end of an open one can only be unclear. What got no SENDING has never left (10.5).
         allowed = ((OUT,), (OUT, MAY_GO, OVER), (OUT, LATE))[r.result]
-        self.move(items, name, r.number, allowed, DONE + r.result, r, "ANSWER with result %d" % r.result)
+        state = PARTLY if r.result == 2 and r.bytes else DONE + r.result
+        self.move(items, name, r.number, allowed, state, r, "ANSWER with result %d" % r.result)
         if len(r.kept) > MOST_BODY or r.of == 1 and r.kept:
             self.rep.wrong("record %d (ANSWER) keeps %d bytes of the answer to a %s", r.no, len(r.kept), name)
         elif len(r.kept) > r.bytes:
@@ -1545,7 +1547,7 @@ def ask_code(story, record):
 def list_left(disk, sb, story):
     """Reads the record once more. Now it is known what became of everything."""
     def word(state):
-        return "left" if state == DONE else "may have left" if state in GONE else None
+        return "left" if state in LEFT else "may have left" if state in GONE else None
 
     places, counts = {}, {"left": 0, "may have left": 0}
     rest = {"read": bytearray(story.reads.cells), "send": bytearray(story.sends.cells)}      # those without a line yet

@@ -7,14 +7,17 @@ the contract, `docs/first-version.md`, sections 15.3 and 15.8.
 
 It needs Python 3 with Pillow, and QEMU 8.2.2 with OVMF at
 `/usr/share/OVMF/`. The self-test also needs cargo (for its small stand-in
-program) and mtools, and T09 and T10 need cargo for the simulation
-`tools/floorsim`. Nothing else is built by a test itself.
+program) and mtools, T09 and T10 need cargo for the simulation
+`tools/floorsim`, and T15 for the tests of the sender. Nothing else is built by
+a test itself. The tests with servers (T06 to T08, T12 to T18, T24) need
+`openssl` once, for the keys of the servers. T18 and W01 need the package `mcp`.
 
 ## How to run
 
 ```
 python3 tools/build.py test               build the image with two worlds: out/test/
-python3 bench/run.py T01 T07 T08 T09 T10  the acceptance tests on out/test/ that are written so far
+python3 bench/run.py T01 T07 T08 T09 T10  acceptance tests on out/test/: start, stop, the disk, the power
+python3 bench/run.py T06 T12 T13 T14 T15 T16 T17 T18    acceptance tests on out/test/: what may leave
 python3 tools/build.py full               build the image with a small record area: out/full/
 python3 bench/run.py T24                  the acceptance test on out/full/
 python3 tools/build.py first-light        build the smallest image: out/first-light/
@@ -48,10 +51,12 @@ written without a look at the code that writes the disk. It must find nothing
 wrong on the disk that the run leaves behind.
 
 Times on the machine where this was written (no hardware help for QEMU):
-`T00` 11 s, `--broken T00` 25 to 35 s with the build, `W00` 16 s, `W01` 21 s,
-`W02` 30 s, `W03` 64 s, `W04` about 90 s, `T01` 20 s, `T07` 50 s, `T08` 80 s,
-`T09` 40 s, `T10` 80 s, `T24` 3 minutes, `selftest` 25 s, `--broken selftest`
-under 3 minutes. These are not promises.
+`T00` 10 s, `--broken T00` 25 to 35 s with the build, `W00` 16 s, `W01` 24 s,
+`W02` 30 s, `W03` 65 s, `W04` 90 s, `T01` 20 s, `T06` 7 s, `T07` 1 minute, `T08`
+2 minutes, `T09` 40 s, `T10` 90 s, `T12` 25 s, `T13` 2 minutes, `T14` 30 s, `T15`
+40 s, `T16` and `T17` 1 minute, `T18` 20 s, `T24` 3 minutes, `selftest` 25 s,
+`--broken selftest` under 3 minutes. All 20 tests together take 12 minutes.
+These are not promises.
 
 ## What a run leaves behind
 
@@ -67,31 +72,41 @@ of the first start. The log of the first start is then `com1.start1.log`.
 
 ## The acceptance tests
 
-The contract names 24 tests, T01 to T24 (section 16), in five steps. Six are
-written, those of step 2. The first lines of each file in `tests/` say what
-every check looks at.
+The contract names 24 tests, T01 to T24 (section 16), in five steps. Fourteen
+are written, those of the steps 2 and 3. The first lines of each file in
+`tests/` say what every check looks at.
 
 | Test | What it does | Its broken builds must fail at check |
 |---|---|---|
 | T01, start and record code | Both worlds stand still until G: 5 s long not one byte of their memory changes. The code on the strip is the one that `check.py` finds on the disk | `bad_code` 3 |
-| T07, stop | In both worlds a program counts, and both agents ask without a pause. After F12 the counters stand still, and no agent gets a byte. With a disk that hangs, a G that waited does not count after the next F12. After a power cut nothing runs before G | `bad_stop_world` 2, `bad_stop_net` 2, `bad_late_go` 3, `bad_stop_forget` 4 |
-| T08, no record, no run | The disk stops answering. Both worlds stand still 35 s later, although nobody can pause them. The agent hears nothing until the disk works again, and then gets its answer once | `bad_lease` 2 |
+| T06, only scrambled data | A read and a post with a key. Then the harness looks through all memory of the network program and every packet: no text, no answer, no key. A server with the wrong certificate gets nothing | `bad_plain` 1, `bad_anycert` 3 |
+| T07, stop | In both worlds a program counts, both agents ask without a pause, and one program posts. After F12 the counters stand still, no agent gets a byte, and the PC sends no packet. With a disk that hangs, a G that waited does not count after the next F12. After a power cut nothing runs before G | `bad_stop_world` 2, `bad_stop_net` 2, `bad_late_go` 3, `bad_stop_forget` 4 |
+| T08, no record, no run | The disk stops answering while a program posts. Both worlds stand still 35 s later, although nobody can pause them. The server gets nothing and the agent hears nothing until the disk works again, and then each comes once | `bad_lease` 2, `bad_send_first` 2 |
 | T09, a damaged history is noticed | One bit is changed at a time, in every kind of block; or the disk is an older copy; or its end is gone; or it comes from a newer version | `bad_sum` 2, `bad_middle` 5, `bad_starts` 6, `bad_newer` 8 |
 | T10, power cuts | At least 2,000 in the simulation, and QEMU is killed 20 times in the middle of the work. Everything that an agent has got an answer for is in the record | `bad_flush1`, `bad_flush2` and `bad_early_free` 1 |
-| T24, full is not the end | A world writes far more than the disk can keep. Another one fills its part of the record. Neither stops the PC, and neither harms the other world | `bad_room` 1, `bad_share` 5 |
-
-T01, T09 and T10 are complete. T07, T08 and T24 have parts that need the network
-or the keys of the screen, which are not built yet. Their first lines name them.
+| T12, ask me | A payment over the limit waits. Four wrong digits let nothing go, the right ones exactly the bytes of the card, once. A program that was held runs again and gets its answer | `bad_hold` 1, `bad_extra` 2, `bad_halfway` 5, `bad_header` 7, `bad_reads` 8 |
+| T13, not twice | Going back, a power cut and a program that tries again: each request is at the server once, or the owner is asked | `bad_repeat` 1, `bad_like` 3, `bad_again` 4, `bad_retry` 5, `bad_drop` 6, `bad_news` 7 |
+| T14, one total | Two agents share one limit, also at the same moment, after going back and after a power cut | `bad_total` 1, `bad_total_late` 2 |
+| T15, keys stay hidden | A server repeats the key in 14 forms, in pieces of one byte. The agent never sees it. Afterwards it is nowhere in the memory of the PC, on the disk or in a packet | `bad_scrub` 1, `bad_encoding` 2, `bad_seal` 3, `bad_keyhost` 4 |
+| T16, what was read | After reading from a place that is not trusted a payment waits, also after going back and in the other world | `bad_label` 1, `bad_label_world` 3, `bad_label_old` 4 |
+| T17, the list of what left | 200 random things and three power cuts. The record and the servers have the same requests, and the screen shows each line of the record | `bad_unlogged` 2 |
+| T18, an MCP client | The official client uses every tool, also with mistakes. By hand: broken lines. The program behind the port breaks, and the next request works | `bad_mcp` 1 |
+| T24, full is not the end | A world writes far more than the disk can keep. Another one fills its part of the record, mostly by reading. Neither stops the PC, and neither harms the other world | `bad_room` 1, `bad_share` 4 |
 
 Two agents work in these tests, one in each world. They are played by
 `harness/agent.py`, a small MCP client of our own. That the official one works is
-the business of W01.
+the business of T18 and W01. The owner is `harness/owner.py`: it presses keys and
+reads the picture, as a person does.
 
-T09 and T10 choose at random. They print their seed. `--seed N` makes the same
+T09, T10 and T17 choose at random. They print their seed. `--seed N` makes the same
 choices again, but the clock of this computer still has a part in what happens.
 
 `tools/build.py test` also makes the keys of three test servers, with
-`bench/keys.py`. The servers themselves are not written yet.
+`bench/keys.py`. Two of them are in `bench/servers.py`: `bank` answers honestly, and
+`evil` repeats what it got in 14 forms. What a server does with a request stands
+behind the `?` of its path; the first lines of the file list it. The third one is
+`bench/mirror.py`, the registry of npm. Their ports are fixed, so tests with
+servers wait for each other.
 
 ## Test W00, "a world runs"
 
@@ -313,6 +328,10 @@ nothing; use it only where no kernel line can come, as in T05 (b) and (c).
 | the screen | `pc.screenshot()`, `pc.wait_screen(problem_of, limit)`; `screen.text`, `screen.cells`, `screen.find`, `screen.dump()`; `field_problem` in `harness/screen.py` |
 | a power cut | `pc.stop()`; then `t.switch_on(pc, limit)` again for the next start with the same files |
 | an agent | `Caller(pc, world)` in `harness/agent.py`: `good`, `bad`, `run` and `job` call a tool and fail if the answer is not of that kind. The first command after each start of the PC is refused on purpose, with the news: `hears_of_the_start()` takes it |
+| the owner, in front of the screen | `Owner(pc)` in `harness/owner.py`: types keys, opens the views, reads a card, lets it go or says no |
+| a PC with servers outside | `with Site(t) as s:` in `tests/_outside.py`: a fresh PC, the owner, both agents and the servers `s.bank` and `s.evil`; `s.has(server, count, what)` waits for requests |
+| what went over the network | `Wire(pc)` in `harness/wire.py` reads `net.pcap`: connections, packets, and what else there was |
+| a program of the floor that breaks | `crash(pc, name)` in `harness/debugger.py`, then `must_start_again(pc, name)` |
 | to see whether a world runs | `Counter` in `harness/busy.py`: a program that counts, and its number read out of the memory of the PC. `Flood`: an agent that asks without a pause |
 | the disk of a PC that is off | `t.disk_is_right(pc)` asks `check.py`. `Disk(path)` in `harness/history.py` finds records, moments and the blocks that a moment uses, and can change a bit |
 | power cuts and damage by the thousand | `finds_nothing` in `harness/floorsim.py` |

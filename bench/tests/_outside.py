@@ -54,14 +54,22 @@ class Site:
 
     def begin(self, places=WITH_KEY):
         """The first start and G. The owner types a new key for each of these places. Gives the agents of both worlds."""
+        self.switch_on(places)
+        self.agents = [Caller(self.pc, world) for world in WORLDS]
+        return self.agents
+
+    def switch_on(self, places):
+        """The same, but nobody is connected to the agents' ports."""
         start(self.t, self.pc, self.x, starts=1)
         go(self.pc, self.x, 1)
+        self.type_keys(places)
+
+    def type_keys(self, places):
+        """The PC runs, and its owner types a new key for each of these places."""
         self.owner = Owner(self.pc)
         for place in places:
             self.keys[place] = random_text(24)
             self.owner.set_key(place, self.keys[place])
-        self.agents = [Caller(self.pc, world) for world in WORLDS]
-        return self.agents
 
     def start_again(self, go_too=True):
         """A power cut, and the next start. Gives new agents: the old connections are gone."""
@@ -77,12 +85,15 @@ class Site:
 
     # --- what the servers have got ---------------------------------------------
 
-    def has(self, server, count, what, wait=3.0):
-        """Waits until this server has so many whole requests, and looks once more that no other one comes. Gives them."""
-        for _ in range(int(wait / 0.05)):
+    def waits_for(self, server, count, wait):
+        for _ in range(int(wait / 0.02)):
             if len(server.requests) >= count:
                 break
-            self.pc.sleep(0.05)
+            self.pc.sleep(0.02)
+
+    def has(self, server, count, what, wait=3.0):
+        """Waits until this server has so many whole requests, and looks once more that no other one comes. Gives them."""
+        self.waits_for(server, count, wait)
         self.pc.sleep(0.5)
         if len(server.requests) != count:
             raise Failed(f"{what}: {server.name} must have {count} requests, but it has {len(server.requests)}: "

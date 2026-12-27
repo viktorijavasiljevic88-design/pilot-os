@@ -21,10 +21,15 @@ What a server does with a request stands in the request, behind the "?" of its p
     empty         closes the connection cleanly, but does not answer
     cut=40        cuts the connection after 40 bytes of the answer
     split=40      sends the answer in two parts, cut at byte 40
+    pieces=1      sends the answer in pieces of 1 byte
+    chunks=7      does not say how long the answer is, but sends its body in chunks of 7 bytes
+    rude          gives the whole answer and closes without the goodbye of TLS
+    stays         gives the whole answer and does not close at all
     bytes=N       an answer with a body of N bytes (`pattern`)
     endless       an answer that never ends
     broken        an answer that is no HTTP
     controls      an answer with control characters for a screen
+    say=TEXT      an answer with this text
     as=FORM       evil only: the request in one of FORMS; without it, in all of them
 
 A test that runs in the same Python can also say what the next request gets,
@@ -155,11 +160,13 @@ class Handler(socketserver.BaseRequestHandler):
         if "cut" in orders:
             line.sendall(answer[:int(orders["cut"])])
             return False
-        first = int(orders.get("split", 0))
-        for part in (answer[:first], answer[first:]):
+        first, size = int(orders.get("split", 0)), int(orders.get("pieces", 0)) or len(answer)
+        for part in (answer[:first], *(answer[at:at + size] for at in range(first, len(answer), size))):
             if part:
                 line.sendall(part)
-        return True
+        if "stays" in orders:
+            server.stopped.wait()
+        return "rude" not in orders
 
     def build(self, request, orders, number):
         kind, status = "application/json", "200 OK"
@@ -167,6 +174,8 @@ class Handler(socketserver.BaseRequestHandler):
             kind, body = "text/plain", pattern(int(orders["bytes"]))
         elif "controls" in orders:
             kind, body = "text/plain", b"\x1b[2J\x1b[31mred\x07\x00\x9b" + bytes(range(256))
+        elif "say" in orders:
+            kind, body = "text/plain", orders["say"].encode()
         elif self.server.name == "evil":
             kind, body = "text/plain", b"\n".join(FORMS[form](request.bytes) for form in orders.get("as", ",".join(FORMS)).split(","))
         elif request.path == "/pay":
@@ -183,7 +192,11 @@ class Handler(socketserver.BaseRequestHandler):
             last = min(int(wanted[1] or whole), whole - 1)
             status, body = "206 Partial Content", body[first:last + 1]
             more.append(f"content-range: bytes {first}-{last}/{whole}")
-        head = [f"HTTP/1.1 {status}", f"content-type: {kind}", f"content-length: {len(body)}", *more, "connection: close", "", ""]
+        length = f"content-length: {len(body)}"
+        if size := int(orders.get("chunks", 0)):
+            length, pieces = "transfer-encoding: chunked", [body[at:at + size] for at in range(0, len(body), size)] + [b""]
+            body = b"".join(b"%x\r\n%s\r\n" % (len(piece), piece) for piece in pieces)
+        head = [f"HTTP/1.1 {status}", f"content-type: {kind}", length, *more, "connection: close", "", ""]
         return "\r\n".join(head).encode() + (b"" if request.method == "HEAD" else body)
 
 

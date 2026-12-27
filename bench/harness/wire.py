@@ -4,6 +4,7 @@
     wire.holds(b"...")          whether these bytes went over it, in one packet or in several
     wire.connections            (address, port) of each connection that the PC has begun
     wire.streams                {(start, from, port, to, port): the bytes that went this way}
+    wire.sent                   how many packets of any kind the PC has sent
 """
 
 import re
@@ -11,6 +12,7 @@ import struct
 from pathlib import Path
 
 PC = "10.0.2.15"                # the address that QEMU's network gives to the PC
+CARD = bytes.fromhex("525400123456")    # the number that QEMU gives to the first network card
 
 
 def _packets(path):
@@ -27,11 +29,12 @@ def _packets(path):
 class Wire:
     def __init__(self, pc):
         files = sorted(pc.run.glob("net.start*.pcap"), key=lambda path: int(re.search(r"\d+", path.name).group()))
-        self.raw, self.streams, self.connections, self.others = [], {}, [], []
+        self.raw, self.streams, self.connections, self.others, self.sent = [], {}, [], [], 0
         for start, path in enumerate([*files, pc.run / "net.pcap"], 1):
             due = {}                                    # the number of the next byte of each stream
             for packet in _packets(path):
                 self.raw.append(packet)
+                self.sent += packet[6:12] == CARD
                 self._take(start, packet, due)
 
     def _take(self, start, packet, due):

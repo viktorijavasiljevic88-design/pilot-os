@@ -1836,6 +1836,15 @@ class Commands(Case):
         self.assertTrue(block.startswith("send 6 may have left: "))
         self.assertEqual(self.bytes_of(block.split("\n")[1:-1]), request)
 
+    def test_left_with_a_part_of_an_answer(self):
+        """Something came back, so it has left, also if the end is unclear."""
+        d = full()
+        d.log(0, ASK(6, 0, 2, 4, 1, request=POST), SENDING(6))
+        d.log(0, ANSWER(2, 6, 2, b"HTTP/1.1 2"))
+        got, text = self.run_check(d, "--left")
+        self.assertEqual((got, re.findall(r"(?m)^send 6 (.*?left)", text)), (0, ["left"]))
+        self.assertIn("1 closed after a part of the answer", self.run_check(d)[1])
+
     def test_nothing_left(self):
         self.assertEqual(self.run_check(base(), "--left"), (0, "0 left, 0 may have left. Not in this list: 0 that never left\n"))
 
@@ -2138,6 +2147,7 @@ class Attack(Case):
 
 WAITS, MAY_GO, OUT, DONE = "waiting for the owner", "allowed to go", "sent without an answer yet", "answered"
 NEVER, UNCLEAR, DROPPED, WITHDRAWN = "closed as never left", "closed as unclear", "dropped", "withdrawn"
+PARTLY = "closed after a part of the answer"
 
 
 class Life:
@@ -2199,7 +2209,7 @@ class Life:
         self.sends[n] = [w, WAITS]
 
     def other(self, w):
-        verdict, states = self.rnd.choice(((2, [WAITS]), (3, [MAY_GO, OUT, DONE]), (4, [WAITS, MAY_GO, OUT, DONE, UNCLEAR])))
+        verdict, states = self.rnd.choice(((2, [WAITS]), (3, [MAY_GO, OUT, DONE]), (4, [WAITS, MAY_GO, OUT, DONE, UNCLEAR, PARTLY])))
         n = self.some(self.sends, *states)
         if n:
             self.d.log(w, ASK(0, w, 1, self.a_step(w), verdict, other=n))
@@ -2218,12 +2228,12 @@ class Life:
             self.d.log(items[n][0], SENDING(n))
             items[n][1] = OUT
         elif n:
-            result = self.rnd.choice((0, 0, 1, 2))
-            self.d.log(items[n][0], ANSWER(1 if items is self.reads else 2, n, result, b"" if result == 1 else b"ok"))
-            items[n][1] = (DONE, NEVER, UNCLEAR)[result]
+            result, answer, state = self.rnd.choice(((0, b"ok", DONE), (0, b"ok", DONE), (1, b"", NEVER), (2, b"", UNCLEAR), (2, b"o", PARTLY)))
+            self.d.log(items[n][0], ANSWER(1 if items is self.reads else 2, n, result, answer))
+            items[n][1] = state
 
     def shown(self, _):
-        n = self.some(self.sends, WAITS, MAY_GO, OUT, DONE, NEVER, UNCLEAR, DROPPED, WITHDRAWN)
+        n = self.some(self.sends, WAITS, MAY_GO, OUT, DONE, NEVER, UNCLEAR, PARTLY, DROPPED, WITHDRAWN)
         if n:
             w = self.sends[n][0]
             self.d.log(w, SHOWN(n, self.rnd.choice((0, self.d.steps[w]))))
@@ -2291,9 +2301,9 @@ class Random(Case):
                 got, text = self.run_check(None, "--left")
                 self.assertEqual(got, 0)
                 self.assertEqual(sorted(re.findall(r"(?m)^(read|send) (\d+) (left|may have left): world (\d)", text)), sorted(
-                    (name, str(n), "left" if state == DONE else "may have left", str(w))
+                    (name, str(n), "left" if state in (DONE, PARTLY) else "may have left", str(w))
                     for name, items in (("read", life.reads), ("send", life.sends))
-                    for n, (w, state) in items.items() if state in (DONE, OUT, UNCLEAR)))
+                    for n, (w, state) in items.items() if state in (DONE, PARTLY, OUT, UNCLEAR)))
                 w = rnd.randrange(2)
                 m = rnd.choice(sorted(life.kept[w]))
                 self.assertEqual(self.run_check(None, "--mem", w, m)[1].split()[0], d.sum(w, m))

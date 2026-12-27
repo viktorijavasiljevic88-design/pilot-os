@@ -10,8 +10,8 @@ the parts are joined (contract, 15.1). Written against `docs/first-version.md`.
    from the record after a start.
 2. **The whole way is there.** In the emulated PC a program asks for something, the door holds
    it, the owner reads every byte of it on the screen and types four digits, a sender makes one
-   encrypted connection, and the server has the request once. T12 shows it. The other
-   acceptance tests of this step (T06, T13 to T18) are being written.
+   encrypted connection, and the server has the request once. All acceptance tests of this step pass
+   (T06, T12 to T18, and the network parts of T07, T08 and T24), and each of their 32 broken builds is caught.
 3. The rules are tested **on the host**: the real door and the real history on a
    disk in memory. The worlds, the senders, the servers, the agents and the owner are
    played by the test.
@@ -29,7 +29,7 @@ the parts are joined (contract, 15.1). Written against `docs/first-version.md`.
 | C | the sender: one encrypted exchange | done |
 | D | the network program | done |
 | E | the screen: cards, keys, the views Waiting, Places and Record | done |
-| F | T06, T12 to T18, and the network parts of T07, T08 and T24 in QEMU | T12 passes; the others not yet |
+| F | T06, T12 to T18, and the network parts of T07, T08 and T24 in QEMU | done |
 
 ## 1. Where everything is
 
@@ -160,6 +160,7 @@ These were real faults or gaps, each one repaired:
 |---|---|
 | `floor/sender/src/sendcore.rs` | a job and its key; who the server must be; the exchange, as bytes that come and go |
 | `floor/sender/src/sendcore/scrub.rs` | hides the key in what comes back |
+| `floor/sender/src/sendcore/length.rs` | how long an answer is, as it says itself |
 | `floor/sender/src/main.rs` | the thin half: the wires to the door and to net, and how long it waits |
 | `bench/servers.py` | the servers `bank` and `evil`. What they do with a request stands behind the `?` of its path |
 
@@ -167,16 +168,24 @@ These were real faults or gaps, each one repaired:
 with an `Ok`, the request does not exist for TLS, so an error of it always means "never left".
 From the second one on every error means "it may have left".
 
-It reads no HTTP. The words in which it says what went wrong are its own: a server must not
-be able to write to the agent through the reason of a failure.
+The words in which it says what went wrong are its own: a server must not be able to write to
+the agent through the reason of a failure.
+
+**When is an answer complete?** At first only the clean end of TLS counted (`close_notify`), and the
+sender read no HTTP at all. Then a whole answer from a server that leaves this end out looked like a cut one,
+and the owner was asked whether the send may have been done twice. The other way round, half an answer with a
+clean end looked complete. So now the sender follows how long an answer is by its own words: `content-length` or
+chunks. Where these are missing or doubtful, only the clean end counts, as before. This costs 117 lines
+and nothing else of HTTP is read. The limit of the sender went from 750 to 800 lines, that of the kernel from 3,250 to 3,200.
 
 | What was run | Result |
 |---|---|
-| `tests/exchange.rs`: a server in memory, with the same TLS library. However the bytes are cut; the line dies at every byte; wrong key, wrong name, wrong date; a job that is opened for another place | 7 tests pass |
+| `tests/exchange.rs`: a server in memory, with the same TLS library. However the bytes are cut; the line dies at every byte; wrong key, wrong name, wrong date; whole, short and doubtful answers with a clean end, a cut and silence; a job that is opened for another place | 8 tests pass |
+| `tests/length.rs`: whole answers in pieces of every size are whole at their last byte; 20 doubtful ones never are; 20,000 random ones: how they are cut changes nothing | 3 tests pass |
 | `tests/scrub.rs`: each form of a key, cut at each byte; what only looks like a key stays | 4 tests pass |
 | `tests/servers.rs`: real connections to `bench/servers.py`, with the TLS of OpenSSL. Nothing reaches a wrong server, one that knows only TLS 1.2, or one without TLS | 4 tests pass |
 | `python3 floor/broken.py sender` | 5 of 5 noticed |
-| by hand: three real servers of the web, one plain read each | three right answers. One server closed without `close_notify`, so its answer counted as cut |
+| by hand: three real servers of the web, one plain read each | three right answers. One server closed without `close_notify`, so its answer counted as cut. This was before `length.rs` |
 | by hand: the same with the list of authorities that is built in | refused, and rightly: in our build environment a gateway stands in between and signs for all servers. So the built-in list has not been seen to accept a real server yet |
 
 The three real servers were seen through that gateway. Whether they themselves leave out
@@ -247,11 +256,36 @@ agent can put a card under the fingers of an owner who is typing something else.
 
 A person needs the patience for 92 pages. That is meant so: who does not want to read it says no.
 
-## 10. Open
+## 10. The acceptance tests in the emulated PC
 
-- **An answer without a clean end.** How many servers leave out `close_notify`? If many do, then a send to them
-  is always unclear, and the owner would be asked about each. A way out would be to look for the end that HTTP itself
-  gives (`content-length`, chunks). That belongs into the sender or the door, so it must be small.
+`bench/tests/_outside.py` is what they share: a fresh PC, an owner who types new keys, and the servers `bank` and
+`evil` on this computer. One test at a time can have the servers, because their ports are fixed.
+
+| Test | What it looks at besides the screen and the agents |
+|---|---|
+| T06 | all memory of the network program and its wires, and every packet: no text, no answer, no key. As a counter-check it must find the name of the server there |
+| T07 | the counters of both worlds in the memory of the PC; the last byte at the server; the number of packets |
+| T08 | the same counters; the server has nothing for 60 s |
+| T12 | the bytes of the card, put together from the pictures, against the bytes at the server |
+| T13, T14, T16 | how many requests the servers have |
+| T15 | the whole memory of the PC (1 GB), the disk, every packet and COM1: neither key, as typed, in hex or in base64 at any of its three places |
+| T17 | after 200 random things: `check.py --left` against what the servers got, byte for byte; every line of the Record view against the record; every connection |
+| T18 | the official MCP client. In the middle the port program is broken from outside with QEMU's debugger (`bench/harness/debugger.py`): the kernel starts it again |
+| T24 | which record block belongs to whom |
+
+What they found:
+
+1. The screen showed the number of the new page while the lines of the old one still stood there, for some
+   milliseconds. Now no line is chosen and no number is shown until its page is there.
+2. `check.py --left` said "may have left" for a read whose answer had come, but whose program had closed the
+   connection a moment before the end. That was so for most reads of a random day. If at least one byte of an answer came, it has left.
+
+| What was run | Result |
+|---|---|
+| T17 with three seeds | 98 to 125 requests a day; between 80 and 85 of 100 "left", the others "may have left"; at most one of these did not arrive |
+
+## 11. Open
+
 - A place counts as read as soon as a request to it has been given to a sender, also if it then never
   left. That is on the safe side, but the owner may read "has read news" although the server was not there.
 - One record of a send takes about 400 bytes in the memory of the door, which has 32 MB. With a record

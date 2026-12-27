@@ -12,20 +12,19 @@ room for the pages of about seven whole worlds, and the record area has only
     3  The power fails. On the disk world 1 still has its first moment, and
        world 0 its newest 20. check.py finds nothing wrong.
   (b)
-    4  World 1 does small steps until its part of the record is full. From 70%
-       on the strip warns. Then world 1 stops, and the agent and the strip say
-       why.
+    4  A program in world 1 reads from the server notes, again and again. The
+       strip warns. At 90% of the part of world 1 the door lets no new read
+       out. World 1 does small steps, until its part is full. Then it stops,
+       and the agent and the strip say why. World 0 still reads and is saved.
     5  F12, a power cut, a start and G: all of that still works.
-    6  World 0 works on and is saved. World 1 stays stopped. The record holds
-       the stop, the start and the G, and world 1 has filled its 45% and no more.
+    6  World 0 reads on and is saved. World 1 stops again, because nothing of
+       it can be saved. The owner puts it back to its first step: also that
+       has room. The record holds the stop, the start, the G and the way back,
+       and world 1 has filled its 45% and no more.
 
 Broken builds: bad_room drops no moments before a save, so a save fails at
-check 1. bad_share lets a world use the whole record area: then the start
-finds no room for its own record, at check 5.
-
-NOT HERE YET, because the senders, the network and the keys of the screen are
-not built: in (b) world 1 fills its part with what it reads from a server, and
-is refused at 90% of it; and the owner puts world 1 back to an older moment.
+check 1. bad_share lets a world use the whole record area: then world 0 has no
+room to save its read, at check 4.
 
 The test builds nothing. Build first: python3 tools/build.py full.
 """
@@ -34,23 +33,24 @@ import collections
 import re
 
 import t00_first_light as t00
+from _outside import Site, in_the_world
 from harness.agent import Caller, must_be_four_lines
-from harness.history import Disk
+from harness.history import Disk, Fields
 from harness.testing import Failed
 from t01_start_and_record_code import FIELDS, LOADED, WORLDS, field, go, start, stop
 
 NAME = "T24"
 TITLE = "full is not the end"
 BUILD = "full"
-BROKEN = {"bad_room": 1, "bad_share": 5}
+BROKEN = {"bad_room": 1, "bad_share": 4}
 
 CHECKS = {
     1: "world 1 writes 50 MB anew in each of 40 steps, and every step gets its moment",
     2: "world 1 goes back one step and has the memory of that step",
     3: "the first moment of world 1 and the newest 20 of world 0 are still there, and the disk is right",
-    4: "world 1 fills its part of the record: the strip warns, then this world stops and says why",
+    4: "world 1 fills its part of the record: at 90% it reads no more, at 100% it stops; world 0 still reads",
     5: "F12, a power cut, a start and G still work",
-    6: "world 0 works on, world 1 stays stopped, and each has used only its own part of the record",
+    6: "world 0 reads on, the owner puts world 1 back, and each has used only its own part of the record",
 }
 
 BEFORE = 25             # steps of world 0 before world 1 begins
@@ -58,7 +58,8 @@ BIG = 40                # steps of world 1
 MEGABYTES = 50
 NEWEST = 20             # the newest moments that every world keeps (9.6)
 SHARE = 0.45            # of the record area, for each world
-MOST = 600              # more steps than the record area has blocks
+MOST = 600              # more reads or steps than the record area has blocks
+CLOSED = 0.90           # of its share: from here on a world reads and sends no more
 FULL = "WORLD 1 IS STOPPED: ITS RECORD IS FULL"
 
 
@@ -108,35 +109,55 @@ def still_there(t, pc, written):
     t.say(f"world 0 has {len(disk.kept[0])} of its {len(made)} moments; world 1 has its first one and the big ones {big}")
 
 
-def fill(t, pc, x):
-    """Check 4. Gives how many steps world 1 has done."""
-    start(t, pc, x, starts=1)
-    go(pc, x, 1)
-    Caller(pc, 0).run("echo before > /root/log")
-    agent, warned = Caller(pc, 1), None
+def says_full(pc, limit):
+    """Waits until the strip says that world 1 is stopped, and why. Gives the picture."""
+    def problem(screen):
+        shown = field(screen, 1, 80, 127)
+        return None if shown == FULL else f"the strip must say {FULL!r}, but it says {shown!r}"
+    return pc.wait_screen(problem, limit)[0]
+
+
+def reads(agent, n):
+    """World 0 reads from notes, and gets its answer."""
+    if f'"got": "GET /zero-{n} HTTP/1.1"' not in (text := in_the_world(agent, f"wget -qO- http://notes.test/zero-{n}")):
+        raise Failed(f"world 0 must still read, but it gets {text!r}")
+
+
+def fill(t, s, pc):
+    """Check 4. Gives the first moment that world 1 has made, and how many reads have left."""
+    other, agent = s.begin([])
+    other.run("echo before > /root/log")
+    _, first = agent.run("echo first > /root/log")
+    text = in_the_world(agent, f"i=0; while [ $i -lt {MOST} ]; do i=$((i+1)); wget -q -O /dev/null http://notes.test/$i || break; done; echo stopped at $i",
+                        seconds=300, limit=320.0)
+    stopped = re.search(r"^stopped at (\d+)$", text, re.MULTILINE)
+    if not stopped or "this world has used 90% of its part of the record" not in text:
+        raise Failed(f"the door must refuse a read when 90% of the part are used, and say so, but the program says {text!r}")
+    left = int(stopped.group(1)) - 1
+    if len(s.bank.requests) != left:
+        raise Failed(f"{left} reads had an answer, but the server has {len(s.bank.requests)} requests")
+    warned = field(pc.screenshot(), 1, 80, 127)
+    if not re.fullmatch(r"WORLD 1 HAS USED 9\d% OF ITS RECORD", warned):
+        raise Failed(f"the strip must warn that world 1 has used more than 90% of its record, but it says {warned!r}")
     for n in range(1, MOST + 1):
         text, error, _ = agent.call("run", cmd=f"echo {n} >> /root/log")
         if error:
             break
-        if n % 20 == 0 and warned is None:
-            said = field(pc.screenshot(), 1, 80, 127)
-            warned = (n, said) if re.fullmatch(r"WORLD 1 HAS USED [789]\d% OF ITS RECORD", said) else None
     else:
         raise Failed(f"world 1 has done {MOST} steps, and nobody stopped it")
     must_be_four_lines(text)
     if "no moment could be kept after it: the part of world 1 in the record is used up" not in text:
         raise Failed(f"the agent must hear that its step ended and could not be kept, and why, but it hears {text!r}")
-    if warned is None:
-        raise Failed("the strip must warn that world 1 has used 70% or more of its record before that is full")
-    pc.wait_screen(lambda s: None if field(s, 1, 80, 127) == FULL else f"the strip must say {FULL!r}, but it says {field(s, 1, 80, 127)!r}", 5.0)
+    says_full(pc, 5.0)
     if "used up its part of the record" not in (again := agent.bad("run", cmd="echo more")):
         raise Failed(f"the next command must be refused for that reason, but the answer is {again!r}")
-    t.say(f"after {warned[0]} steps the strip said {warned[1]!r}; step {n} was refused: {text.splitlines()[1]!r}")
-    return n - 1
+    reads(other, 1)
+    t.say(f"after {left} reads the door let out no more, and the strip said {warned!r}; small step {n} was refused: {text.splitlines()[1]!r}")
+    return first, left
 
 
 def starts_again(t, pc, x):
-    """Check 5."""
+    """Check 5. Gives the agent of world 0."""
     stop(pc, x, 1)
     pc.sleep(1.0)                                       # the record STOP
     pc.power_cut()
@@ -150,39 +171,54 @@ def starts_again(t, pc, x):
 
     pc.wait_screen(problem, LOADED)
     go(pc, x, 2)
-    said, _ = Caller(pc, 0).hears_of_the_start().run("echo after >> /root/log; cat /root/log")
+    agent = Caller(pc, 0).hears_of_the_start()
+    said, _ = agent.run("echo after >> /root/log; cat /root/log")
     if said.split() != ["before", "after"]:
         raise Failed(f"world 0 must go on where it was, but its file holds {said!r}")
     t.say("the second start and G work, and world 0 works on")
+    return agent
 
 
-def own_part(t, pc, x, steps):
+def own_part(t, s, pc, agent, first, left):
     """Check 6."""
     # After the start world 1 runs until its next save finds no room.
     other = Caller(pc, 1).hears_of_the_start()
     if "the part of world 1 in the record is used up" not in (text := other.bad("run", cmd="echo more")):
         raise Failed(f"world 1 has no room in the record any more, so its next step cannot be kept, but its agent hears {text!r}")
-    screen, _ = pc.wait_screen(lambda s: None if field(s, 1, 80, 127) == FULL else f"the strip must say {FULL!r}, but it says {field(s, 1, 80, 127)!r}", 15.0)
-    t.shot(screen, "6-record-full")
-    agent = Caller(pc, 0)
+    t.shot(says_full(pc, 15.0), "6-record-full")
     moments = [agent.run(f"echo {n} >> /root/after; tail -n 1 /root/after")[1] for n in range(5)]
     if len(set(moments)) != 5:
         raise Failed(f"every step of world 0 must be saved, but the moments are {moments}")
+    reads(agent, 2)
+    s.owner.back(1, first)
+    says_full(pc, 15.0)                                 # it was loaded, and its next save finds no room again
     t.disk_is_right(pc)
     disk = Disk(pc.run / "disk.img")
-    owner = [kind for kind in disk.kinds() if kind in ("BOOT", "GO", "STOP")]
-    if owner != ["BOOT", "GO", "STOP", "BOOT", "GO"]:
-        raise Failed(f"the record must hold BOOT GO STOP BOOT GO, but it holds {' '.join(owner)}")
+    owner = []
+    for record in disk.records:
+        if record.kind in ("BOOT", "GO", "STOP"):
+            owner.append(record.kind)
+        elif record.kind == "BACK":
+            world, to, _, by = Fields(record.body).take("BIIB")
+            if by == 2:                                 # not a start, not an agent
+                owner.append(f"world {world} back to {to}")
+    if owner != ["BOOT", "GO", "STOP", "BOOT", "GO", f"world 1 back to {first}"]:
+        raise Failed(f"the record must hold BOOT GO STOP BOOT GO, and world 1 back to {first} by the owner, but it holds {', '.join(owner)}")
     # Each group belongs to one world or to the floor, and fills whole blocks.
     groups = {record.group: record.who for record in disk.records}
     ends = sorted(groups)[1:] + [disk.used]
-    used = collections.Counter()
+    used, at_the_last_read = collections.Counter(), 0
+    last_read = max(record.group for record in disk.records if record.kind == "READ" and record.who == 1)
     for group, end in zip(sorted(groups), ends):
+        if group == last_read:
+            at_the_last_read = used[1]
         used[groups[group]] += end - group
     share = int(disk.rec_blocks * SHARE)
+    if not CLOSED * share - 3 <= at_the_last_read < CLOSED * share:
+        raise Failed(f"the last read of world 1 must leave just before {CLOSED:.0%} of its {share} record blocks are used, but it left at {at_the_last_read}")
     if not share - 2 <= used[1] <= share:
         raise Failed(f"world 1 may use {share} of the {disk.rec_blocks} record blocks and must have used them, but it has used {used[1]}")
-    t.say(f"world 1 has used {used[1]} of its {share} record blocks after {steps} steps, world 0 has used {used[0]}; the record: {' '.join(owner)}")
+    t.say(f"world 1 has used {used[1]} of its {share} record blocks, most of them for {left} reads, world 0 has used {used[0]}; the record: {', '.join(owner)}")
 
 
 def run(t):
@@ -194,10 +230,10 @@ def run(t):
         one_step_back(t, agent, written)
     with t.check(3, CHECKS[3]):
         still_there(t, pc, written)
-    pc = t.machine()
-    with t.check(4, CHECKS[4]):
-        steps = fill(t, pc, x)
-    with t.check(5, CHECKS[5]):
-        starts_again(t, pc, x)
-    with t.check(6, CHECKS[6]):
-        own_part(t, pc, x, steps)
+    with Site(t) as s:
+        with t.check(4, CHECKS[4]):
+            first, left = fill(t, s, s.pc)
+        with t.check(5, CHECKS[5]):
+            agent = starts_again(t, s.pc, x)
+        with t.check(6, CHECKS[6]):
+            own_part(t, s, s.pc, agent, first, left)

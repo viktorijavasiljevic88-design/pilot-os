@@ -189,7 +189,7 @@ fn who_the_server_is() {
         let mut server = Server::new(Plan {
             shows,
             has,
-            ..Plan::new(shows, b"yes")
+            ..Plan::new(shows, b"HTTP/1.1 200 OK\r\n\r\nyes")
         });
         let job = job(trust, host, KEY, "GET /", "");
         let (got, end) = exchange(&mut server, &job, at);
@@ -269,18 +269,73 @@ fn an_end_without_an_answer() {
     assert!(!server.request.is_empty());
 }
 
+/// An answer is complete when it is as long as it says, however the server
+/// goes away then. If it does not say it, only a clean end tells.
+#[test]
+fn when_an_answer_is_complete() {
+    let ok = "HTTP/1.1 200 OK\r\n";
+    let length = format!("{ok}content-length: 5\r\n\r\nhello");
+    let chunks = format!("{ok}transfer-encoding: chunked\r\n\r\n5\r\nhello\r\n0\r\n\r\n");
+    let ask = |line: &str, answer: &str, end| {
+        let mut server = Server::new(Plan {
+            end,
+            ..Plan::new(&people().bank, answer.as_bytes())
+        });
+        let job = job(Trust::Pin(people().bank.pin), "bank.test", KEY, line, "");
+        let (got, how) = exchange(&mut server, &job, now());
+        assert_eq!(String::from_utf8(got).unwrap(), answer);
+        how.map_err(|(never_left, why)| {
+            assert!(!never_left);
+            why
+        })
+    };
+    for end in [End::Clean, End::Cut, End::Silent] {
+        for (line, answer) in [
+            ("GET /", length.as_str()),
+            ("GET /", chunks.as_str()),
+            ("HEAD /", length.strip_suffix("hello").unwrap()),
+            ("DELETE /", "HTTP/1.1 204 No Content\r\n\r\n"),
+        ] {
+            assert_eq!(ask(line, answer, end), Ok(()), "{end:?}: {answer:?}");
+        }
+        let doubtful = [
+            format!("{ok}\r\nhello"),
+            format!("{ok}content-length: 5\r\ncontent-length: 6\r\n\r\nhello"),
+            "this is no HTTP\n".into(),
+        ];
+        for answer in doubtful {
+            let how = ask("GET /", &answer, end);
+            assert_eq!(how.is_ok(), end == End::Clean, "{end:?}: {answer:?}");
+        }
+        let short = [length.len() - 1, length.len() - 5, length.len() - 6, 20, 1];
+        let short = short.map(|n| &length[..n]);
+        for answer in short.into_iter().chain([&chunks[..chunks.len() - 1]]) {
+            let why = ask("GET /", answer, end).unwrap_err();
+            let words = match end {
+                End::Clean => "the server has closed the connection in the middle of its answer",
+                End::Cut => "the connection was cut before the answer ended",
+                End::Silent => "nothing came in time",
+            };
+            assert_eq!(why, words, "{answer:?}");
+        }
+    }
+}
+
 /// An answer that repeats the key, in parts, and one that ends in the middle of it.
 #[test]
 fn an_echo() {
     let echo = |answer: &[&str], end| {
+        let head = "HTTP/1.1 200 OK\r\n\r\n";
+        let parts = [&[head], answer].concat();
         let mut server = Server::new(Plan {
-            answer: answer.iter().map(|part| part.as_bytes().to_vec()).collect(),
+            answer: parts.iter().map(|part| part.as_bytes().to_vec()).collect(),
             end,
             ..Plan::new(&people().bank, b"")
         });
         let job = job(Trust::Pin(people().bank.pin), "bank.test", KEY, "GET /", "");
         let (got, how) = exchange(&mut server, &job, now());
-        (String::from_utf8(got).unwrap(), how.is_ok())
+        let got = String::from_utf8(got).unwrap();
+        (got.strip_prefix(head).unwrap().into(), how.is_ok())
     };
     let (a, b) = KEY.split_at(5);
     let hidden = |text: &str, ok: bool| (String::from(text), ok);

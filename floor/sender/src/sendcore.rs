@@ -1,11 +1,12 @@
 //! One encrypted exchange (contract, 13.3): everything a sender does,
 //! without any kernel call.
 //!
-//! The sender passes bytes. It does not know HTTP, so nothing in an answer
-//! can lead it astray. What can go wrong has two names, and the types keep
-//! them apart: as long as there is only a [`Job`] or an error of
-//! [`Safe::connect`], nothing has left. From [`Safe::exchange`] on it may have.
+//! The sender passes bytes. Of HTTP it knows only how long an answer is. What
+//! can go wrong has two names, and the types keep them apart: as long as there
+//! is only a [`Job`] or an error of [`Safe::connect`], nothing has left. From
+//! [`Safe::exchange`] on it may have.
 
+mod length;
 mod scrub;
 
 use abi::MSG_MAX;
@@ -29,6 +30,7 @@ use rustls::{
 use seal::To;
 use sha2::{Digest, Sha256};
 
+pub use length::Length;
 pub use scrub::Scrub;
 
 /// Nothing comes any more, or it did not come in time.
@@ -284,7 +286,7 @@ impl Safe {
     }
 
     /// Sends the request and gives what comes back to `part`, without the key.
-    /// An error: it may have left, and there is no clean end.
+    /// An error: it may have left, and the answer is not complete.
     pub fn exchange(
         mut self,
         line: &mut dyn Line,
@@ -299,10 +301,12 @@ impl Safe {
             return Ok(());
         }
         self.request = Some(job.request());
-        let (mut scrub, mut clean, mut nothing) = (Scrub::new(&job.key), Vec::new(), true);
+        let (mut length, mut nothing) = (Length::new(job.head), true);
+        let (mut scrub, mut clean) = (Scrub::new(&job.key), Vec::new());
         let end = loop {
             let now = self.turn(line, &mut |data| {
                 nothing &= data.is_empty();
+                length.feed(data);
                 scrub.feed(data, &mut clean);
             });
             if !clean.is_empty() {
@@ -310,10 +314,16 @@ impl Safe {
                 clean.clear();
             }
             match now {
+                _ if length.is_whole() => break Ok(()),
                 Err(why) => break Err(why),
                 Ok(Now::Moves) => {}
                 Ok(Now::Closed) if nothing => {
                     break Err("the server has closed the connection without an answer".into());
+                }
+                Ok(Now::Closed) if length.wants_more() => {
+                    break Err(
+                        "the server has closed the connection in the middle of its answer".into(),
+                    );
                 }
                 Ok(Now::Closed) => break Ok(()),
                 Ok(Now::Waits | Now::Stands) => match line.get(&mut self.came) {
