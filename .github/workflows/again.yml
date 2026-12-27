@@ -10,8 +10,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        port: [new, old]
-        machine: [1, 2]
+        port: [new]
+        machine: [1, 2, 3]
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -33,8 +33,7 @@ jobs:
           sudo python3 seed/fetch.py
           python3 world/build.py > /dev/null
           python3 tools/build.py test > /dev/null
-      - name: Stop, six times
-        run: for i in 1 2 3 4 5 6; do PILOT_KVM=1 python3 bench/run.py T07 | grep "at most\|FAILED\|answers\|runs\? ended"; done
-      - name: The random values that come twice, four times
-        if: matrix.port == 'new'
-        run: for i in 1 2 3 4; do PILOT_KVM=1 python3 bench/run.py --broken T11 --only bad_random_pool | grep "as expected\|NOT AS\|have come before\|runs\? ended" | sort -u; done
+      - name: Going back, three times as it is and five times with the random values that come twice
+        run: |
+          for i in 1 2 3; do PILOT_KVM=1 python3 bench/run.py T11 | grep "check\|FAILED\|random values\|runs\? ended\|went from"; done
+          for i in 1 2 3 4 5; do PILOT_KVM=1 python3 bench/run.py --broken T11 --only bad_random_pool | grep "as expected\|NOT AS\|have come before\|went from\|runs\? ended" | sort -u; done
