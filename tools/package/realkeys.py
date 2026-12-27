@@ -98,6 +98,7 @@ def main():
                 print(f"after {key}: {strip(pc)!r}", flush=True)
                 ImageGrab.grab().save(shots / f"real-{key}.png")
             claude_code(Path(scratch) / "pc")
+            subprocess.run([sys.executable, "-c", "import demo; demo.small_screen()"], cwd=Path(scratch) / "pc")
             # The menu "View", and in it "Zoom Out": then the whole window fits on a small screen.
             print("the screen:", user32.GetSystemMetrics(0), "x", user32.GetSystemMetrics(1), flush=True)
             press("alt", "v")

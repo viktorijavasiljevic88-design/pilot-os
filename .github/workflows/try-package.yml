@@ -66,7 +66,7 @@ jobs:
       - name: A screen on which the whole window fits
         if: runner.os == 'Windows'
         continue-on-error: true
-        run: Set-DisplayResolution -Width 1600 -Height 900 -Force; Get-DisplayResolution
+        run: Set-DisplayResolution -Width 1920 -Height 1080 -Force; Get-DisplayResolution
       - name: Play the person, with the window
         if: runner.os != 'Linux'
         run: python -u tools/package/play.py unpacked/pilot-os-prove --window --shots shots
@@ -83,6 +83,15 @@ jobs:
         env:
           CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1"
         run: python -u tools/package/realkeys.py unpacked/pilot-os-prove shots
+      - name: Only a look, can Windows lend Pilot OS the real processor
+        if: always() && runner.os == 'Windows'
+        continue-on-error: true
+        timeout-minutes: 8
+        run: |
+          Get-WindowsOptionalFeature -Online | Where-Object FeatureName -match 'Hyper|VirtualMachine' | Format-Table FeatureName, State
+          (Get-CimInstance Win32_ComputerSystem).HypervisorPresent
+          & "$env:ProgramFiles\qemu\qemu-system-x86_64.exe" -accel help
+          python -u tools/package/play.py unpacked/pilot-os-prove --qemu "-machine accel=whpx,kernel-irqchip=off"
       - name: Play the person, with the window
         if: runner.os == 'Linux'
         run: xvfb-run -a -s "-screen 0 1400x1000x24" python -u tools/package/play.py unpacked/pilot-os-prove --window --shots shots
