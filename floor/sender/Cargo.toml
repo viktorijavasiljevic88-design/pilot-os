@@ -1,0 +1,33 @@
+[package]
+name = "sender"
+description = "Floor programs 3 to 6: one encrypted exchange at a time (contract section 13.3)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+# Two pieces, as section 14.1 asks:
+#   src/lib.rs    the library `sendcore`. It makes no kernel call and is tested
+#                 on an ordinary computer (tests/) against bench/servers.py.
+#   src/main.rs   the program: the wires to the door and to net, and the waits.
+[dependencies]
+abi = { workspace = true }
+rt = { workspace = true }
+rustls = { workspace = true }
+rustls-rustcrypto = { workspace = true }
+seal = { workspace = true }
+sha2 = { workspace = true }
+webpki-roots = { workspace = true }
+
+# Only for the type of its error: the crypto library asks it for random bytes,
+# and in Pilot OS they come from the kernel (src/main.rs).
+[target.'cfg(target_os = "none")'.dependencies]
+getrandom = { workspace = true }
+
+# Broken builds (contract 15.8). Each feature removes exactly one protection.
+[features]
+bad_plain = []                       # skips TLS (T06)
+bad_anycert = []                     # accepts every certificate (T06)
+bad_extra = []                       # adds a header of its own (T12)
+bad_scrub = []                       # passes the echo of a key on (T15)
+bad_keyhost = ["seal/bad_keyhost"]   # a sealed key works for every server (T15)

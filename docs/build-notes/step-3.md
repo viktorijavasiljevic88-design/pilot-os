@@ -8,21 +8,23 @@ the parts are joined (contract, 15.1). Written against `docs/first-version.md`.
 1. **The door has its rules.** It takes the requests of programs and of the agent,
    decides about each one by section 10.2, writes the record, and remembers everything
    from the record after a start.
-2. **Nothing can leave the PC yet.** There is no sender and no network, and the
+2. **Nothing can leave the PC yet.** There is no network, and the
    screen cannot show a card, so the owner cannot say yes.
 3. So the rules are tested **on the host**: the real door and the real history on a
    disk in memory. The worlds, the senders, the servers, the agents and the owner are
    played by the test. Not one of the acceptance tests of step 3 has passed on the real system.
-4. Each of the 20 protections of the door has a broken build, and each is noticed by
-   its test. `python3 floor/door/tests/broken.py` shows it in three minutes.
-5. The door has 3,189 own lines now. The contract gave it 1,800. It got 1,450 of the
+4. **The sender** makes a real TLS 1.3 connection and is tested on the host too, against
+   the test servers of the bench. It has not run in the PC yet.
+5. Each of the 20 protections of the door and the 5 of the sender has a broken build, and each
+   is noticed by its test. `python3 floor/broken.py` shows it in four minutes.
+6. The door has 3,189 own lines now. The contract gave it 1,800. It got 1,450 of the
    other parts, and the sum of 12,000 stays (contract, 14.1).
 
 | Piece | What | State |
 |---|---|---|
 | A | the words of an answer are written by the port, not by the door | done |
 | B | the rules, the places, the way of a request, the tools `send`, `sent`, `withdraw`, `wait` | done, on the host |
-| C | the sender: one encrypted exchange | begun, not in the repository yet |
+| C | the sender: one encrypted exchange | done, on the host |
 | D | the network program | not begun |
 | E | the screen: cards, keys, the views Waiting, Places and Record | not begun |
 | F | T06, T12 to T18, and the network parts of T07, T08 and T24 in QEMU | not begun |
@@ -101,7 +103,7 @@ time is taken in a random order, and most tests run in 13 orders. At the end of 
 | all tests of the door (31, 19, 8, 3 and 18) and of the port (15) | pass |
 | random agents, seeds 1501 to 3000 | pass, 139 s |
 | random days, seeds 601 to 1300 | pass, 273 s |
-| `python3 floor/door/tests/broken.py` | 20 of 20 noticed |
+| `python3 floor/broken.py door` | 20 of 20 noticed |
 | the 12 tests in the emulated PC that exist so far (T00, T01, T07 to T10, T24, W00 to W04), with this door | pass. W01 now also looks that nothing can leave an image without places |
 | the 10 broken builds of T01, T07, T08 and T09 | all caught |
 | the tests of the world kernel (`world/`), which now writes the answers from `OWN` | pass |
@@ -144,8 +146,39 @@ These were real faults or gaps, each one repaired:
   moves ends after 180 s, not 120, because the sender itself gives up after 120 (13.3).
 - 12: the text for the agent at `initialize`; the four tools in detail. 13.1: the lines of the views. 14.1: the lines of code.
 
-## 7. Open
+## 7. The sender
 
+| File | What |
+|---|---|
+| `floor/sender/src/sendcore.rs` | a job and its key; who the server must be; the exchange, as bytes that come and go |
+| `floor/sender/src/sendcore/scrub.rs` | hides the key in what comes back |
+| `floor/sender/src/main.rs` | the thin half: the wires to the door and to net, and how long it waits |
+| `bench/servers.py` | the servers `bank` and `evil`. What they do with a request stands behind the `?` of its path |
+
+`Safe::connect` and `Safe::exchange` are two steps on purpose. As long as the first one has not come back
+with an `Ok`, the request does not exist for TLS, so an error of it always means "never left".
+From the second one on every error means "it may have left".
+
+It reads no HTTP. The words in which it says what went wrong are its own: a server must not
+be able to write to the agent through the reason of a failure.
+
+| What was run | Result |
+|---|---|
+| `tests/exchange.rs`: a server in memory, with the same TLS library. However the bytes are cut; the line dies at every byte; wrong key, wrong name, wrong date; a job that is opened for another place | 7 tests pass |
+| `tests/scrub.rs`: each form of a key, cut at each byte; what only looks like a key stays | 4 tests pass |
+| `tests/servers.rs`: real connections to `bench/servers.py`, with the TLS of OpenSSL. Nothing reaches a wrong server, one that knows only TLS 1.2, or one without TLS | 4 tests pass |
+| `python3 floor/broken.py sender` | 5 of 5 noticed |
+| by hand: three real servers of the web, one plain read each | three right answers. One server closed without `close_notify`, so its answer counted as cut |
+| by hand: the same with the list of authorities that is built in | refused, and rightly: in our build environment a gateway stands in between and signs for all servers. So the built-in list has not been seen to accept a real server yet |
+
+The three real servers were seen through that gateway. Whether they themselves leave out
+`close_notify`, we do not know.
+
+## 8. Open
+
+- **An answer without a clean end.** How many servers leave out `close_notify`? If many do, then a send to them
+  is always unclear, and the owner would be asked about each. A way out would be to look for the end that HTTP itself
+  gives (`content-length`, chunks). That belongs into the sender or the door, so it must be small.
 - The thin half of the door has run in QEMU without senders only. In the image `test`, which has places,
   whatever the door lets go gets no answer until pieces C and D are there. The screen does not know the
   message PLACE yet and says so in its last row: "6 messages of the door could not be read" (piece E).

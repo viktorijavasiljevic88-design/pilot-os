@@ -2,7 +2,7 @@
 //! T13, T14, T16 and T17 of the contract (section 16) on an ordinary
 //! computer, with the real history and everybody else played by `pc/mod.rs`.
 //!
-//! `floor/door/tests/broken.py` leaves out one protection of the door at a
+//! `floor/broken.py` leaves out one protection of the door at a
 //! time, and one of the tests here must notice it.
 
 mod pc;

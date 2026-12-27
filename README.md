@@ -22,6 +22,7 @@ What works today:
 - A second program, `tools/check.py`, reads the disk and says whether all is right. The agent that wrote it knew only the written plan and never saw the code that makes the disk. It finds nothing wrong on the disks of our test runs, power cuts included, and it names each bit that we changed on purpose.
 - The disk and the network card can reach only the memory that the kernel has given them. In our tests a card that was told to use other memory was shut out at its first try, and a PC without this protection is refused at the start.
 - The door, the part that decides what may leave, has its rules: what goes at once, what waits for the owner's yes, what is refused, and that nothing leaves twice when the agent goes back or the power fails. So far they are tested in a simulation, with played servers. In 1,500 random runs of an agent and 700 random days nothing left twice by accident, and nothing left without its record. When we take out one of its 20 protections on purpose, a test notices it each time.
+- The sender, the only part that ever uses a key, makes one encrypted connection for one request, and then it is wiped. So far it is tested on a normal computer, with test servers: a server that is not the right one gets nothing, and if a server sends the key back, the agent reads `[key hidden]` instead.
 
 Not there yet: the network. The kernel has the network card ready, but no program uses it yet. The screen cannot show a waiting request yet, so the owner cannot say yes. So nothing can leave this computer.
 
@@ -132,7 +133,7 @@ The disk and the door, in a simulation (needs only Rust, and Python 3 for all bu
 cargo run --release -p floorsim -- cuts --runs 400 --seed 1    about 3,000 power cuts, each at a random moment
 cargo test --release -p door                                   what may leave: rules, limits, put-backs, power cuts, random days
 python3 tools/floorsim/broken.py                               leaves out one protection of the disk at a time: the simulation must notice
-python3 floor/door/tests/broken.py                             the same for the door
+python3 floor/broken.py                                        the same for the door and the sender
 ```
 
 ## What is in this repository

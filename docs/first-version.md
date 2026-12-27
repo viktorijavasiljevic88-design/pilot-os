@@ -1158,7 +1158,7 @@ The bound text is these bytes, one after another: `pilot-key-1` (11 bytes), the 
 One exchange, then the door resets it before the next. TLS 1.3 only; nothing of an earlier connection is used again. Certificates: public web roots (`webpki-roots`), or the pinned key; with a pin the name and dates are not checked. The request carries `connection: close`, so the answer ends when the server closes cleanly, which in TLS is a message of its own (`close_notify`). **The sender does not read HTTP at all**; it only passes bytes.
 
 - The sealed key does not open, or connection or handshake fails: `never left`.
-- Request handed over, but no clean end, or not one byte of an answer: `unclear`.
+- Request handed over, but no clean end, or not one byte of an answer: `unclear`. Some servers close without `close_notify`. Then their whole answer looks like a cut one: a program gets all of it and then "connection reset", and a send counts as unclear.
 - 20 s for connect and handshake, 120 s without a byte, then it gives up. It waits a second at a time and counts these waits. So a time in which the PC was stopped counts as one second at most.
 - `text` in END says why, in words of the sender's own. It holds nothing that the server has chosen. Only why there is no connection comes from net: up to 100 characters of it, behind `no connection to HOST:`.
 
@@ -1508,7 +1508,7 @@ cargo test                                  all libraries, on the host
 cargo run --release -p floorsim -- cuts --runs 400 --seed 1
 cargo run --release -p floorsim -- damage --runs 20 --seed 1
 python3 tools/floorsim/broken.py            the broken builds that floorsim must notice
-python3 floor/door/tests/broken.py          the broken builds that the door's own tests must notice
+python3 floor/broken.py                    the broken builds that the own tests of door and sender must notice
 SEEDS=1-1000 cargo test --release -p door --test sends    many random agents and days
 target/release/image --look DISK            the moments and the record of a disk
 python3 world/build.py                      worldsys and worldhost
@@ -1825,6 +1825,7 @@ Say these openly to anyone who tries it.
 - Starting takes longer as the record grows, because the door reads all of it.
 - No 32-bit programs, no AVX, TLS 1.3 only.
 - A program must speak plain `http://` to the places. One that insists on `https://` does not work yet.
+- The sender does not read HTTP. So a send to a server that closes its connections without `close_notify` counts as unclear, although it was answered (13.3).
 - Requests up to 60,000 bytes. The answer to a held request is kept up to 60,000 bytes too, so allow free reading where big files are needed.
 - Version 1 runs as a virtual machine. The system below it, its hypervisor and QEMU must be trusted too. Whoever controls that system can read the disk and the machine key. And a fault in QEMU can let an agent with root in a world reach that system; in software emulation QEMU's makers promise no isolation at all.
 - The sender's encryption uses `rustls-rustcrypto` 0.1.0-pre.0. Its README says: "USE THIS AT YOUR OWN RISK! DO NOT USE THIS IN PRODUCTION". Use test keys only (13.3).

@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""Shows that the tests of the door are worth something (contract, section
-15.8). It builds the door without one of its protections at a time, and the
-test that belongs to that protection must fail. With the normal build all of
-them must pass.
+"""Shows that the tests of the door and of the sender are worth something
+(contract, section 15.8). It builds a part without one of its protections at
+a time, and the test that belongs to that protection must fail. With the
+normal build all of them must pass.
 
-    python3 floor/door/tests/broken.py              all of them
-    python3 floor/door/tests/broken.py bad_hold     only these
+    python3 floor/broken.py              all of them
+    python3 floor/broken.py sender       those of one part
+    python3 floor/broken.py bad_hold     only these
 """
 
 import os
@@ -13,10 +14,10 @@ import re
 import subprocess
 import sys
 
-ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "../../.."))
+ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 
-# Feature of the door, its test in section 16, the file here, the test in it that must notice.
-BUILDS = [
+# Feature, its test in section 16, the file in the folder tests of this part, the test in it that must notice.
+DOOR = [
     ("bad_noreturn", "T03", "doorcore", "a_broken_world_goes_back_by_itself"),
     ("bad_late_go", "T07", "doorcore", "the_gate_opens_only_when_go_is_on_the_disk"),
     ("bad_send_first", "T08", "sends", "t08_the_power_fails_at_every_write"),
@@ -38,17 +39,25 @@ BUILDS = [
     ("bad_label_old", "T16", "sends", "t16c_an_answer_from_the_record_was_read_too"),
     ("bad_unlogged", "T17", "sends", "t17_a_random_day"),
 ]
+SENDER = [
+    ("bad_plain", "T06", "servers", "who_the_server_is"),
+    ("bad_anycert", "T06", "servers", "who_the_server_is"),
+    ("bad_extra", "T12", "servers", "what_arrives_is_what_the_door_has_written"),
+    ("bad_scrub", "T15", "servers", "an_echo"),
+    ("bad_keyhost", "T15", "exchange", "a_job_and_its_key"),
+]
+PARTS = {"door": DOOR, "sender": SENDER}
 
 
-def features():
-    """The features that the door has: none may be forgotten here."""
-    with open(os.path.join(ROOT, "floor/door/Cargo.toml")) as file:
+def features(part):
+    """The features that a part has: none may be forgotten here."""
+    with open(os.path.join(ROOT, f"floor/{part}/Cargo.toml")) as file:
         return re.findall(r"^(bad_\w+) =", file.read(), re.M)
 
 
-def run(feature, wanted):
+def run(part, feature, wanted):
     """Runs these tests, (file, name) each. Gives the names of those that fail, with the first line of why."""
-    command = ["cargo", "test", "--release", "--locked", "--no-fail-fast", "-p", "door"]
+    command = ["cargo", "test", "--release", "--locked", "--no-fail-fast", "-p", part]
     for file in sorted({file for file, _ in wanted}):
         command += ["--test", file]
     if feature:
@@ -65,23 +74,26 @@ def run(feature, wanted):
 
 
 def main():
-    known = [feature for feature, *_ in BUILDS]
-    if sorted(known) != sorted(features()):
-        sys.exit("this list and the features in floor/door/Cargo.toml are not the same")
-    wanted = sys.argv[1:] or known
-    if not set(wanted) <= set(known):
-        sys.exit(__doc__)
+    for part, builds in PARTS.items():
+        if sorted(feature for feature, *_ in builds) != sorted(features(part)):
+            sys.exit(f"this list and the features in floor/{part}/Cargo.toml are not the same")
+    wanted = set(sys.argv[1:] or PARTS)
     good = True
-    for feature, test, file, name in BUILDS:
-        if feature not in wanted:
+    for part, builds in PARTS.items():
+        builds = [build for build in builds if {part, build[0]} & wanted]
+        wanted -= {part, *(feature for feature, *_ in builds)}
+        if not builds:
             continue
-        failed = run(feature, [(file, name)])
-        good &= name in failed
-        text = f"{name}: {failed[name][:110]}" if failed else f"nothing: {name} passes"
-        print(f"{'ok ' if failed else 'BAD'} {feature:<16}{test}  {text}", flush=True)
-    failed = run(None, [(file, name) for feature, _, file, name in BUILDS if feature in wanted])
-    good &= not failed
-    print(f"{'BAD' if failed else 'ok '} the normal build     {', '.join(failed) or 'passes them all'}")
+        for feature, test, file, name in builds:
+            failed = run(part, feature, [(file, name)])
+            good &= name in failed
+            text = f"{name}: {failed[name][:110]}" if failed else f"nothing: {name} passes"
+            print(f"{'ok ' if failed else 'BAD'} {feature:<16}{test}  {text}", flush=True)
+        failed = run(part, None, [(file, name) for _, _, file, name in builds])
+        good &= not failed
+        print(f"{'BAD' if failed else 'ok '} the normal {part:<9}{', '.join(failed) or 'passes them all'}", flush=True)
+    if wanted:
+        sys.exit(f"nothing here has the name {', '.join(sorted(wanted))}")
     sys.exit(0 if good else 1)
 
 

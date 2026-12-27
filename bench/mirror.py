@@ -112,6 +112,9 @@ class Handler(socketserver.BaseRequestHandler):
             answer = self.answer(head)
             if answer:
                 self.request.sendall(answer)
+                if isinstance(self.request, ssl.SSLSocket):
+                    # Says that this was all. Without that an answer counts as cut off (contract, 13.3).
+                    self.request.unwrap()
         except (OSError, ssl.SSLError):
             pass  # the other side has gone; nobody is left to be told
 
