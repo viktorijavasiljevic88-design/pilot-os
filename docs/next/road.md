@@ -273,7 +273,7 @@ The rules of the challenge, as a proposal for decision 7: the target is a secret
 | N14 | Linux guest | N13, or earlier by decision 22 | G1 to G6 | 1,000 to 1,600 for Intel; 400 to 700 more for a graphics card |
 | N15 | Wi-Fi; more models | N13 | per model | not estimated |
 | N16 | Signed start | N13; a company | I2 | not estimated |
-| N17 | A record that can be closed and continued in a new area | N3 | a world outlives its first record share | not designed; no plan file has it yet |
+| N17 | A record that can be closed and continued in a new area | N3 | a world outlives its first record share | not designed; no plan file has it yet. The saves by the timer alone fill about 34 MB a day while a program works ([step-2.md](../build-notes/step-2.md)) |
 | N18 | Files that load from disk; worlds larger than memory | N4 | UL1 to UL5 of linux-programs.md | 700 to 1,100; the design is open |
 | N19 | The door as an add-on for OpenShell | `doorcore` of version 1 | one held send, one yes, one request in the log | 0 |
 

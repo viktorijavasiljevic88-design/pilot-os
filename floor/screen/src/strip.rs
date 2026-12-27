@@ -52,6 +52,13 @@ pub struct Strip {
     alert: Vec<u8>,
 }
 
+impl Strip {
+    /// There is no record that can be used, and the door has said why.
+    pub fn lost(&self) -> bool {
+        self.code_no == 0 && !self.alert.is_empty()
+    }
+}
+
 /// Reads the fields of a STRIP message. `None` on any mistake: a missing
 /// field, bytes left over, more worlds than the strip has room for, or an
 /// `older` that section 9.5 does not know. Such a message is dropped and

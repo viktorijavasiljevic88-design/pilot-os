@@ -53,7 +53,7 @@ and started a PC with it:
 | a page that only the newest moment has | the world starts one moment earlier, and the strip says `WORLD 0 IS AT 4: MOMENT 5 IS DAMAGED` |
 | a page that all moments share | the world stays stopped |
 
-A test for this in the bench is T09, which is not written yet.
+T09 in the bench does this with random blocks now: [step-2.md](step-2.md).
 
 **Numbers of this emulator, without hardware help. They are not promises.**
 
@@ -149,6 +149,7 @@ All are answered in the plan.
 3. `tools/check.py` (9.7) must be written by someone who has not read histfmt.
    (Done since: [check.md](check.md).)
 4. The brake of the bench (15.3) with this driver, and T10 on a real image.
+   (Done since: [step-2.md](step-2.md).)
 
 ## 6. Not tested, and known limits
 
@@ -159,7 +160,7 @@ All are answered in the plan.
   has taken is then safe, so this does not test the flushes. The simulation
   does: `floorsim cuts` loses and tears blocks that were not flushed.
 - No disk that fails while it runs, in QEMU. Only in the tests of the library.
-- Never two worlds at once in QEMU.
+- Never two worlds at once in QEMU. (Done since: [step-2.md](step-2.md).)
 - `check.py` did not exist when this was written. It does now, and its writer
   had not seen our code: it finds nothing wrong on the disks of real runs, see
   [check.md](check.md).

@@ -41,6 +41,16 @@
         Python, curl, jq and make: what a coding agent uses every day. Needs the
         files that "python3 seed/fetch_dev.py" fetches, too.
 
+    python3 tools/build.py test [--bad NAME]
+        The image out/test/ of the acceptance tests (contract, section 16):
+        two worlds with BusyBox, each with an agent port of its own, and the
+        places of images/test.json. The door does not look at the places yet.
+        Makes the keys of the test servers (bench/keys.py) if they are missing.
+
+    python3 tools/build.py full [--bad NAME]
+        The image out/full/ of the acceptance test T24: two worlds, and a
+        record area of only 2 MB, so that a test can fill it.
+
     python3 tools/build.py package [--bad NAME]
         The image out/package/: the same with a small server and the npm
         packages it needs. tools/package/make.py calls this and makes a
@@ -151,7 +161,8 @@ IMAGES = {
     "world-slice": {"screen": "screen", "history": "history", "door": "doorlist"},
     "agent-slice": {"screen": "screen", "history": "history", "door": "door", "port": "port"},
 }
-IMAGES["node-slice"] = IMAGES["dev-slice"] = IMAGES["package"] = IMAGES["agent-slice"]
+for _name in ("test", "full", "node-slice", "dev-slice", "package"):
+    IMAGES[_name] = IMAGES["agent-slice"]
 
 # The disk of an image with the real world kernel: a file for the image tool
 # (section 15.2), a file of its seed that must have been fetched, and how. The
@@ -160,6 +171,8 @@ BUSYBOX = ("images/disk.json", "seed/busybox/bin/busybox", "python3 seed/fetch.p
 DISKS = {
     "world-slice": BUSYBOX,
     "agent-slice": BUSYBOX,
+    "test": ("images/test.json", *BUSYBOX[1:]),
+    "full": ("images/full.json", *BUSYBOX[1:]),
     "node-slice": ("images/node.json", "seed/npm/usr/bin/node", "python3 seed/fetch.py, then python3 seed/fetch_npm.py"),
     "dev-slice": ("images/dev.json", "seed/dev/bin/bash", "python3 seed/fetch.py, then fetch_npm.py and fetch_dev.py in the same folder"),
     "package": ("images/package.json", "seed/package/root/demo/server.js", "python3 tools/package/make.py, which also calls this"),
@@ -490,6 +503,13 @@ def command_world_slice(args):
     build_image(args, args.command, IMAGES[args.command], world_kernel="worldsys")
 
 
+def command_test(args):
+    # The pins of the places come from the keys of the test servers.
+    if subprocess.run([sys.executable, str(ROOT / "bench" / "keys.py")]).returncode != 0:
+        die("bench/keys.py could not make the keys of the test servers")
+    command_world_slice(args)
+
+
 def command_devtest(args):
     if not re.fullmatch(r"[a-z0-9_]+", args.name):
         die(f"the name of a test image is made of small letters, digits and _, not {args.name!r}")
@@ -584,7 +604,7 @@ def command_selftest(args):
 
 def main():
     parser = argparse.ArgumentParser(description="The one official way to build Pilot OS.", epilog="See the top of this file for more.")
-    commands = parser.add_subparsers(dest="command", required=True, metavar="check | first-light | world-slice | agent-slice | node-slice | dev-slice | package | devtest | selftest")
+    commands = parser.add_subparsers(dest="command", required=True, metavar="check | first-light | world-slice | agent-slice | node-slice | dev-slice | test | full | package | devtest | selftest")
     for name, run, text in (
         ("check", command_check, "compile every crate for its target"),
         ("first-light", command_first_light, "build out/first-light/disk.img and vars.fd"),
@@ -592,6 +612,8 @@ def main():
         ("agent-slice", command_world_slice, "build out/agent-slice/: an MCP client works in world 0"),
         ("node-slice", command_world_slice, "build out/node-slice/: the same, with Node and npm"),
         ("dev-slice", command_world_slice, "build out/dev-slice/: the same, with bash, git, Python, curl, jq and make, too"),
+        ("test", command_test, "build out/test/: two worlds and the places of the acceptance tests"),
+        ("full", command_world_slice, "build out/full/: two worlds and a small record area, for the test T24"),
         ("package", command_world_slice, "build out/package/: the disk of the folder that tools/package/make.py makes"),
         ("devtest", command_devtest, "build out/devtest-NAME/ with test programs from kernel/testprogs"),
     ):

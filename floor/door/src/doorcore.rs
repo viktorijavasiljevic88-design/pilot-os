@@ -419,7 +419,9 @@ impl Door {
     fn gate(&mut self, open: bool, stops: u32) {
         // F12 came while the PC ran, or before GO could open the gate.
         if stops != self.stops && self.went {
-            self.going = None;
+            if !cfg!(feature = "bad_late_go") {
+                self.going = None;
+            }
             self.log(WHO_FLOOR, rec::STOP, vec![rec::STOP_F12]);
         }
         self.stops = stops;
@@ -944,9 +946,13 @@ impl Door {
                     world.stopped.get_or_insert(Stopped::NoWayBack);
                 }
                 let near: Vec<_> = near.iter().map(|moment| format!("{moment}")).collect();
-                let next = match near.is_empty() {
-                    true => String::from("ask steps for the moments, and try another one"),
-                    false => format!(
+                let next = match why {
+                    // The disk failed, or the record has no room: no other moment helps.
+                    1 | 2 => String::from("tell the owner"),
+                    _ if near.is_empty() => {
+                        String::from("ask steps for the moments, and try another one")
+                    }
+                    _ => format!(
                         "choose one of the moments that are there: {}",
                         near.join(", ")
                     ),

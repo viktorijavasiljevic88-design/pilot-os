@@ -52,6 +52,7 @@ import time
 from pathlib import Path
 
 import t00_first_light as t00
+from harness.agent import CALL, MOMENT, Hand, must_be_four_lines, output
 from harness.machine import die_with_parent
 from harness.testing import Failed, NotTested, show_path
 
@@ -79,10 +80,8 @@ TOOLS = ["status", "run", "job", "read", "write", "steps", "back"]
 QUIET = 3.0             # check 1: so long nothing may come while stopped
 QUIET_STOPPED = 4.0     # check 5: the same, during a command
 CONNECT = 15.0          # from G to an initialized client
-CALL = 30.0             # one tool; they take well under 1 s
 BACK_WITHIN = 10.0      # check 6: the world is back
 
-MOMENT = re.compile(r"\n?\[moment (\d+), record (\d+-[0-9a-f]{16})\]\Z")
 
 
 def find_client():
@@ -202,62 +201,6 @@ class Agent:
         if self.process.poll() is None:
             self.process.kill()
             self.process.wait()
-
-
-class Hand:
-    """The agent port by hand: bytes over the socket, lines back."""
-
-    def __init__(self, pc):
-        self.pc = pc
-        self.link = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        self.link.connect(str(pc.run / "agent0.sock"))
-        self.rest = b""
-
-    def ask(self, line, limit=10.0):
-        """Sends one line and gives the next line that comes, as JSON."""
-        self.link.settimeout(limit)
-        self.link.sendall(line + b"\n")
-        return self.next(limit, f"a line of {len(line)} bytes: {line[:80]!r}")
-
-    def next(self, limit, what):
-        """The next line that comes, as JSON."""
-        end = time.monotonic() + limit
-        while b"\n" not in self.rest:
-            self.pc.check()
-            try:
-                self.link.settimeout(max(0.01, end - time.monotonic()))
-                piece = self.link.recv(65536)
-            except socket.timeout:
-                raise Failed(f"no answer within {limit:g} s to {what}") from None
-            if not piece:
-                raise Failed("the PC closed the agent port")
-            self.rest += piece
-        line, self.rest = self.rest.split(b"\n", 1)
-        return json.loads(line)
-
-    def error(self, line, code):
-        got = self.ask(line)
-        if got.get("error", {}).get("code") != code or "result" in got:
-            raise Failed(f"a line of {len(line)} bytes ({line[:60]!r}...) must give error {code}, but it gave {json.dumps(got)[:300]}")
-        ping = self.ask(b'{"jsonrpc":"2.0","id":"next","method":"ping"}')
-        if ping.get("id") != "next" or "result" not in ping:
-            raise Failed(f"after error {code} the next request does not work: {ping}")
-        return got["error"]["message"]
-
-    def close(self):
-        self.link.close()
-
-
-def must_be_four_lines(text):
-    lines = text.split("\n")
-    if len(lines) != 4 or any(not line.startswith(start) for line, start in zip(lines, ("failed: ", "why: ", "changed: ", "next: "))):
-        raise Failed(f"an error must have the four lines failed, why, changed and next (12.2), but it is {text!r}")
-
-
-def output(text):
-    """The first line of an answer of run or job, and the output behind it."""
-    head, _, rest = text.partition("\n")
-    return head, rest
 
 
 # ---------------------------------------------------------------------------

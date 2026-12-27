@@ -29,9 +29,11 @@ expected, else 1.
 
 import argparse
 import importlib
+import inspect
 import json
 import os
 import re
+import secrets
 import signal
 import subprocess
 import sys
@@ -83,14 +85,18 @@ def jobs_of(module, broken, options):
     """The runs of one test: on the normal build, or one for each of its broken builds."""
     if hasattr(module, "jobs"):
         return module.jobs(broken, options)
+    # A test with random choices takes a seed, and prints it.
+    arguments = {}
+    if "seed" in inspect.signature(module.run).parameters:
+        arguments["seed"] = secrets.randbelow(1_000_000) if options.get("seed") is None else options["seed"]
     if not broken:
         image = options.get("image") or OUT / module.BUILD
         return [Job(title=f"{module.NAME} {module.TITLE}", module=module.__name__, function="run", name=module.NAME,
-                    image=image, expect={"kind": "pass"})]
+                    image=image, expect={"kind": "pass"}, arguments=arguments)]
     runs = []
     for bad, check in getattr(module, "BROKEN", {}).items():
         runs.append(Job(title=f"{module.NAME} with the broken build {bad}", module=module.__name__, function="run",
-                        name=module.NAME, broken=bad, image=OUT / f"{module.BUILD}-{bad}",
+                        name=module.NAME, broken=bad, image=OUT / f"{module.BUILD}-{bad}", arguments=arguments,
                         expect={"kind": "verdict", "named": check, "verdict": CAUGHT},
                         prepare=lambda build=module.BUILD, bad=bad: build_broken(build, bad, options.get("target_dir"))))
     return runs

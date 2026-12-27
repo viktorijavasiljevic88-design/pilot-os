@@ -7,12 +7,17 @@ the contract, `docs/first-version.md`, sections 15.3 and 15.8.
 
 It needs Python 3 with Pillow, and QEMU 8.2.2 with OVMF at
 `/usr/share/OVMF/`. The self-test also needs cargo (for its small stand-in
-program) and mtools. A test builds nothing by itself.
+program) and mtools, and T09 and T10 need cargo for the simulation
+`tools/floorsim`. Nothing else is built by a test itself.
 
 ## How to run
 
 ```
-python3 tools/build.py first-light        build the image first: out/first-light/
+python3 tools/build.py test               build the image with two worlds: out/test/
+python3 bench/run.py T01 T07 T08 T09 T10  the acceptance tests on out/test/ that are written so far
+python3 tools/build.py full               build the image with a small record area: out/full/
+python3 bench/run.py T24                  the acceptance test on out/full/
+python3 tools/build.py first-light        build the smallest image: out/first-light/
 python3 bench/run.py T00                  test T00 on out/first-light/
 python3 bench/run.py T00 --image DIR      the same on another folder with disk.img and vars.fd
 python3 bench/run.py --broken T00         each broken build of T00 must fail at its named check
@@ -38,14 +43,15 @@ of a test, never the test.
 
 The exit code is 0 if every run ended as expected, else 1.
 
-W01 to W04 end with `tools/check.py`, a program that was written without a look
-at the code that writes the disk. It must find nothing wrong on the disk that
-the run leaves behind.
+W01 to W04 and all acceptance tests end with `tools/check.py`, a program that was
+written without a look at the code that writes the disk. It must find nothing
+wrong on the disk that the run leaves behind.
 
 Times on the machine where this was written (no hardware help for QEMU):
 `T00` 11 s, `--broken T00` 25 to 35 s with the build, `W00` 16 s, `W01` 21 s,
-`W02` 30 s, `W03` 64 s, `W04` about 90 s, `selftest` 25 s,
-`--broken selftest` under 3 minutes. These are not promises.
+`W02` 30 s, `W03` 64 s, `W04` about 90 s, `T01` 20 s, `T07` 50 s, `T08` 80 s,
+`T09` 40 s, `T10` 80 s, `T24` 3 minutes, `selftest` 25 s, `--broken selftest`
+under 3 minutes. These are not promises.
 
 ## What a run leaves behind
 
@@ -58,6 +64,34 @@ Times on the machine where this was written (no hardware help for QEMU):
 Every PC gets a new run folder with fresh copies of `disk.img` and `vars.fd`.
 A second start of the same PC uses the same folder, so it has the `vars.fd`
 of the first start. The log of the first start is then `com1.start1.log`.
+
+## The acceptance tests
+
+The contract names 24 tests, T01 to T24 (section 16), in five steps. Six are
+written, those of step 2. The first lines of each file in `tests/` say what
+every check looks at.
+
+| Test | What it does | Its broken builds must fail at check |
+|---|---|---|
+| T01, start and record code | Both worlds stand still until G: 5 s long not one byte of their memory changes. The code on the strip is the one that `check.py` finds on the disk | `bad_code` 3 |
+| T07, stop | In both worlds a program counts, and both agents ask without a pause. After F12 the counters stand still, and no agent gets a byte. With a disk that hangs, a G that waited does not count after the next F12. After a power cut nothing runs before G | `bad_stop_world` 2, `bad_stop_net` 2, `bad_late_go` 3, `bad_stop_forget` 4 |
+| T08, no record, no run | The disk stops answering. Both worlds stand still 35 s later, although nobody can pause them. The agent hears nothing until the disk works again, and then gets its answer once | `bad_lease` 2 |
+| T09, a damaged history is noticed | One bit is changed at a time, in every kind of block; or the disk is an older copy; or its end is gone; or it comes from a newer version | `bad_sum` 2, `bad_middle` 5, `bad_starts` 6, `bad_newer` 8 |
+| T10, power cuts | At least 2,000 in the simulation, and QEMU is killed 20 times in the middle of the work. Everything that an agent has got an answer for is in the record | `bad_flush1`, `bad_flush2` and `bad_early_free` 1 |
+| T24, full is not the end | A world writes far more than the disk can keep. Another one fills its part of the record. Neither stops the PC, and neither harms the other world | `bad_room` 1, `bad_share` 5 |
+
+T01, T09 and T10 are complete. T07, T08 and T24 have parts that need the network
+or the keys of the screen, which are not built yet. Their first lines name them.
+
+Two agents work in these tests, one in each world. They are played by
+`harness/agent.py`, a small MCP client of our own. That the official one works is
+the business of W01.
+
+T09 and T10 choose at random. They print their seed. `--seed N` makes the same
+choices again, but the clock of this computer still has a part in what happens.
+
+`tools/build.py test` also makes the keys of three test servers, with
+`bench/keys.py`. The servers themselves are not written yet.
 
 ## Test W00, "a world runs"
 
@@ -278,12 +312,16 @@ nothing; use it only where no kernel line can come, as in T05 (b) and (c).
 | a line on COM1 | `pc.com1.wait(pattern, limit)`, `pc.com1.watch(pattern, seconds)`, `pc.com1.mark()` and `pc.com1.since(mark, pattern)` |
 | the screen | `pc.screenshot()`, `pc.wait_screen(problem_of, limit)`; `screen.text`, `screen.cells`, `screen.find`, `screen.dump()`; `field_problem` in `harness/screen.py` |
 | a power cut | `pc.stop()`; then `t.switch_on(pc, limit)` again for the next start with the same files |
+| an agent | `Caller(pc, world)` in `harness/agent.py`: `good`, `bad`, `run` and `job` call a tool and fail if the answer is not of that kind. The first command after each start of the PC is refused on purpose, with the news: `hears_of_the_start()` takes it |
+| to see whether a world runs | `Counter` in `harness/busy.py`: a program that counts, and its number read out of the memory of the PC. `Flood`: an agent that asks without a pause |
+| the disk of a PC that is off | `t.disk_is_right(pc)` asks `check.py`. `Disk(path)` in `harness/history.py` finds records, moments and the blocks that a moment uses, and can change a bit |
+| power cuts and damage by the thousand | `finds_nothing` in `harness/floorsim.py` |
 | the brake on the disk | `pc.brake(True)`, later `pc.brake(False)`. The first write after it still passes |
 | the number of flushes | `pc.flushes()` |
 | memory | `pc.mem_lines()` gives name -> (address, length) from the `MEM` lines; `pc.memory(address, length)` |
 | any other QEMU command | `pc.qmp.command(name, arguments)` |
 | a PC started in another way | `t.machine(memory_mb=2048)`, or `t.machine(edit=function)` to change the list of arguments |
-| a seed | take it as an argument of the test and print it, as `keys_arrive` in `tests/selftest.py` does |
+| a seed | write `run(t, seed)`: the harness gives a random one, or that of `--seed`. Print it |
 
 Every wait takes a time limit. Every wait also ends at once if QEMU ends by
 itself or if the kernel writes `THE PC STOPS: reason`; the check then fails
@@ -308,9 +346,8 @@ with that reason. A test that expects the PC to stop sets
   of COM1 came, about 20 ms apart. It cannot time anything finer.
 - **Not the inside of the kernel.** T00 sees that the tick lines stop. It does
   not see whether the gated program really stopped running: a program that
-  ran on without saying anything would pass. Tests with counters in memory
-  (T07) are needed for that. T00 also cannot see ring levels or memory
-  protection.
+  ran on without saying anything would pass. T07 and T08 look at counters in
+  memory for that. T00 also cannot see ring levels or memory protection.
 - **Not where the image came from.** It cannot know that an image was built
   from this source or from a clean tree. It says so when a source file is
   newer than the image. For a broken build it knows only what the kernel's
@@ -319,5 +356,7 @@ with that reason. A test that expects the PC to stop sets
   clock of the computer that runs QEMU, with all its other work.
 - **Not a real PC.** Keys go in through QEMU's own keyboard, the screen comes
   out of QEMU's own graphics card, and everything runs in software.
-- **Not yet used:** the two agent sockets and `net.pcap`. They are in the run
-  folder for the tests that come later.
+- **Power cuts lose nothing here.** QEMU keeps every write that it has taken, also
+  when it is killed. What a real disk loses only the simulation shows.
+- **Not yet used:** `net.pcap`. It is in the run folder for the tests that come
+  later.

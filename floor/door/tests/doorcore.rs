@@ -1087,6 +1087,20 @@ fn a_world_without_room_in_the_record_stops() {
             .3
             .contains("step 1     -            not kept       run one")
     );
+
+    // Going back finds no room either. Then no other moment would help.
+    b.back(3, 0);
+    let asked = b.asked().1;
+    let m = Put::new(history::FAILED, asked).u8(2).u16(1).u32(0);
+    b.history_says(
+        m.str(b"the part of world 0 in the record is used up")
+            .done(),
+    );
+    let text = b.reply().3;
+    assert!(
+        text.ends_with("changed: nothing\nnext: tell the owner"),
+        "{text}"
+    );
 }
 
 /// 9.3: "nothing runs until the next start".

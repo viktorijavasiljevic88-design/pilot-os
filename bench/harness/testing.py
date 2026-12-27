@@ -188,17 +188,21 @@ class Test:
 
     # --- the disk ---------------------------------------------------------
 
-    def look_at_disk(self, pc, *arguments):
-        """What tools/check.py, the second opinion of section 9.7, says about the disk of a PC that is off.
+    def check_py(self, disk, *arguments):
+        """What tools/check.py, the second opinion of section 9.7, says about a disk image: (exit code, text).
 
-        Returns (exit code, text). It is a program of its own: its writer has
-        not seen the code that writes the disk.
+        It is a program of its own: its writer has not seen the code that
+        writes the disk.
         """
-        if pc.alive():
-            raise RuntimeError("the PC is still on; its disk is changing")
-        done = subprocess.run([sys.executable, str(ROOT / "tools" / "check.py"), str(pc.run / "disk.img"), *map(str, arguments)],
+        done = subprocess.run([sys.executable, str(ROOT / "tools" / "check.py"), str(disk), *map(str, arguments)],
                               capture_output=True, text=True, errors="replace", timeout=300)
         return done.returncode, done.stdout + done.stderr
+
+    def look_at_disk(self, pc, *arguments):
+        """The same about the disk of a PC that is off."""
+        if pc.alive():
+            raise RuntimeError("the PC is still on; its disk is changing")
+        return self.check_py(pc.run / "disk.img", *arguments)
 
     def disk_is_right(self, pc):
         """Switches the PC off and lets check.py read the whole disk. Fails if it finds anything wrong or strange."""

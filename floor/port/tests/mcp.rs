@@ -5,6 +5,7 @@
 //! With the broken build `bad_mcp` the test `the_id_comes_back` fails, as it must:
 //! `cargo test -p port --features bad_mcp`.
 
+use abi::WORLDS;
 use abi::kinds::{port as kind, tool};
 use port::mcp::{Do, Mcp};
 use rt::Put;
@@ -52,6 +53,11 @@ fn tool_of(mcp: &mut Mcp, line: &str) -> Vec<u8> {
         (Some(Do::ToDoor(m)), true) => m,
         other => panic!("{line}: {other:?}"),
     }
+}
+
+/// The id of the TOOL number `n`, from 0 on, that the agent of a world makes.
+fn nth(world: u32, n: u32) -> u32 {
+    1 + world + n * WORLDS
 }
 
 fn reply(id: u32, ok: u8, moment: u32, code_no: u64, text: &[u8]) -> Vec<u8> {
@@ -255,7 +261,7 @@ fn calls_become_messages_for_the_door() {
     ];
     let mcp = &mut Mcp::new(1);
     for (number, (name, arguments, tool, fields)) in cases.into_iter().enumerate() {
-        let id = number as u32 + 1;
+        let id = nth(1, number as u32);
         let got = tool_of(mcp, &call(100 + id, name, arguments));
         let head = Put::new(kind::TOOL, id).u8(1).u8(tool).done();
         assert_eq!(got, [head, fields.done()[8..].to_vec()].concat(), "{name}");
@@ -359,11 +365,12 @@ fn a_line_of_64_000_bytes_works_and_one_more_does_not() {
 #[test]
 fn a_reply_becomes_the_result() {
     let mcp = &mut Mcp::new(0);
-    tool_of(mcp, &call(41, "status", json!({}))); // the door sees the id 1
-    tool_of(mcp, &call(42, "run", json!({"cmd": "x"}))); // and the id 2
+    let ids = [0, 1, 2].map(|n| nth(0, n)); // what the door sees
+    tool_of(mcp, &call(41, "status", json!({})));
+    tool_of(mcp, &call(42, "run", json!({"cmd": "x"})));
     let result = |text: &str, error: bool| json!({"content": [{"type": "text", "text": text}], "isError": error});
 
-    let got = answered(mcp, &reply(2, 1, 58, 0, b"exit 0, 1.2 s, 2 bytes\nhi"));
+    let got = answered(mcp, &reply(ids[1], 1, 58, 0, b"exit 0, 1.2 s, 2 bytes\nhi"));
     assert_eq!(got.len(), 1);
     assert_eq!(got[0]["id"], 42);
     assert_eq!(
@@ -372,12 +379,12 @@ fn a_reply_becomes_the_result() {
     );
     // The same reply a second time answers nothing.
     assert_eq!(
-        answered(mcp, &reply(2, 1, 58, 0, b"hi")),
+        answered(mcp, &reply(ids[1], 1, 58, 0, b"hi")),
         Vec::<Value>::new()
     );
 
     // With a record, the last line is that of 12.2.
-    let got = answered(mcp, &reply(1, 1, 58, 1240, b"x\n"));
+    let got = answered(mcp, &reply(ids[0], 1, 58, 1240, b"x\n"));
     assert_eq!(
         got[0]["result"],
         result("x\n[moment 58, record 1240-9ab3c0d15e77f204]", false)
@@ -386,7 +393,7 @@ fn a_reply_becomes_the_result() {
     // An error keeps its four lines and gets no more.
     let four = "failed: read x\nwhy: there is no such file\nchanged: nothing\nnext: look";
     tool_of(mcp, &call(43, "status", json!({})));
-    let got = answered(mcp, &reply(3, 0, 58, 0, four.as_bytes()));
+    let got = answered(mcp, &reply(ids[2], 0, 58, 0, four.as_bytes()));
     assert_eq!(got[0]["result"], result(four, true));
 }
 
@@ -403,7 +410,7 @@ fn a_text_that_is_not_utf_8_or_too_long_still_becomes_an_answer() {
     .enumerate()
     {
         tool_of(mcp, &call(5, "status", json!({})));
-        let got = answered(mcp, &reply(number as u32 + 1, 1, 3, 0, text));
+        let got = answered(mcp, &reply(nth(0, number as u32), 1, 3, 0, text));
         let shown = got[0]["result"]["content"][0]["text"].as_str().unwrap();
         assert!(shown.ends_with("[moment 3, no record]"), "{shown}");
         assert!(
@@ -425,15 +432,40 @@ fn a_new_client_does_not_get_the_answers_of_the_old_one() {
     );
     tool_of(mcp, &call(3, "status", json!({})));
     assert_eq!(
-        answered(mcp, &reply(1, 1, 3, 0, b"late")),
+        answered(mcp, &reply(nth(0, 0), 1, 3, 0, b"late")),
         Vec::<Value>::new()
     );
-    assert_eq!(answered(mcp, &reply(2, 1, 3, 0, b"now"))[0]["id"], 3);
+    let now = answered(mcp, &reply(nth(0, 1), 1, 3, 0, b"now"));
+    assert_eq!(now[0]["id"], 3);
     // And a request that the agent has cancelled gets none either.
     tool_of(mcp, &call(4, "status", json!({})));
     let cancel = r#"{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":4}}"#;
     assert_eq!(take(mcp, format!("{cancel}\n").as_bytes()), []);
-    assert_eq!(answered(mcp, &reply(3, 1, 3, 0, b"x")), Vec::<Value>::new());
+    let none = answered(mcp, &reply(nth(0, 2), 1, 3, 0, b"x"));
+    assert_eq!(none, Vec::<Value>::new());
+}
+
+/// REPLY names no world. The program gives it to the agents of both worlds,
+/// and only the one that has asked may answer its client.
+#[test]
+fn an_answer_reaches_only_the_agent_that_has_asked() {
+    let mut agents = [Mcp::new(0), Mcp::new(1)];
+    let mut open = Vec::new();
+    for round in 0..50 {
+        // The world 1 asks more often.
+        for world in [0, 1, 1] {
+            let id = 1_000 * world as u32 + round; // the same numbers again and again
+            let m = tool_of(&mut agents[world], &call(id, "status", json!({})));
+            assert_eq!(m[8], world as u8);
+            open.push((world, id, u32::from_le_bytes(m[4..8].try_into().unwrap())));
+        }
+    }
+    for (world, id, tool) in open {
+        let m = reply(tool, 1, 3, 0, b"x");
+        let [mine, other] = [world, 1 - world].map(|w| answered(&mut agents[w], &m));
+        assert_eq!((mine.len(), other.len()), (1, 0));
+        assert_eq!(mine[0]["id"], id);
+    }
 }
 
 /// Small, fast, and the same numbers for the same seed (xorshift64*).

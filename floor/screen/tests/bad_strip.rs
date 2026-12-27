@@ -34,7 +34,7 @@ fn rows_0_and_1_stay_empty() {
             assert_eq!(line(&grid, 1), " ".repeat(128));
             // The rest of the screen is drawn as always.
             let body = [line(&grid, 2), line(&grid, 3)].concat();
-            assert!(body.contains("Waiting for the door") || body.contains("Steps: none yet"));
+            assert!(body.contains("Waiting for the door") || body.contains("being read"));
             assert!(line(&grid, 47).ends_with(" s"));
         }
     }

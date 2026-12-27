@@ -24,6 +24,9 @@ and says so, and it is smaller. The rest of section 8 is still open: `record.md`
    firmware of the PC uses COM1 and COM2 as its console. It wrote 240 bytes to
    COM2 at each start, and took what a client sent before our boot program ran as
    keys for its menus. COM3 and COM4 it leaves alone. W01, check 8, tests it.
+   **The same day: an image with two worlds has a second agent port, COM4.** One more
+   `-serial unix:agent1.sock,server=on,wait=off` at the end of the command in section 2
+   gives it to QEMU. None of the images for trying by hand has a second world.
 5. **For the next builder: the door is big already.** It has 1,378 of its 1,800
    own lines, and rules, totals and the record are still to come.
 
@@ -199,8 +202,8 @@ Those with a comment `CONTRACT?` in the code come first.
 - 48 MB for moments. A world that has more than about 40 MB of changed pages
   gets no new moment. Its commands still run, and the agent is told. Freed pages
   count too, because the world kernel does not clear them.
-- Many requests at the same moment are slow in QEMU, about 10 ms each, when
-  bytes go both ways. A client that asks and waits does not meet this.
+- Many requests at the same moment were slow in QEMU, about 10 ms each. Repaired on
+  27 December 2026: [step-2.md](step-2.md), section 2.
 - The port switches on the buffers of its serial chip, and that throws away what the
   chip holds. So it first takes what is there: a line until its end, and after that
   until nothing has come for 20 ms. With 2 ms and no regard for lines, one of four runs

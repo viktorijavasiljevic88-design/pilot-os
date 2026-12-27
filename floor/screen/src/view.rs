@@ -124,7 +124,7 @@ impl View {
         }
         match &self.strip {
             None => body::draw(to, self.read, self.dropped),
-            Some(_) => body::draw_steps(to, self.steps.as_ref()),
+            Some(strip) => body::draw_steps(to, self.steps.as_ref(), strip.lost()),
         }
         let dropped = match &self.strip {
             None => 0, // `body::draw` has said it

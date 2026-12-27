@@ -1,18 +1,16 @@
-//! Floor program 8, the agent's port (contract, section 12): the thin half.
+//! Floor program 8, the ports of the agents (contract, section 12): the thin half.
 //!
-//! COM3 is the agent of world 0. This program moves bytes between the serial
-//! chip and the library `port::mcp`, and messages between the library and the
-//! door. Every decision is in the library, which is tested on an ordinary
-//! computer.
+//! COM3 is the agent of world 0, COM4 the agent of world 1. This program moves
+//! bytes between the serial chips and the library `port::mcp`, and messages
+//! between the library and the door. Every decision is in the library, which
+//! is tested on an ordinary computer.
 //!
 //! Not COM2: the firmware of the PC reads and writes that one before the boot
 //! program runs. An agent that speaks early would type into its menus.
 //!
 //! The port is a program behind the gate (7.2). While the PC is stopped it
-//! does not run, so nothing is read and nothing is answered. The bytes of the
+//! does not run, so nothing is read and nothing is answered. The bytes of an
 //! agent wait in the chip and in front of it.
-//!
-//! NOT BUILT: COM4, the agent of world 1, because no image has a world 1 yet.
 #![cfg_attr(target_os = "none", no_std, no_main)]
 
 #[cfg(target_os = "none")]
@@ -26,25 +24,24 @@ fn main() {}
 mod program {
     extern crate alloc;
 
-    use abi::{DEV0, FULL, NO_LIMIT, W_PORT, msg, room};
+    use abi::{DEV0, DEV1, FULL, NO_LIMIT, W_PORT, WORLDS, msg, room};
     use alloc::collections::VecDeque;
     use alloc::format;
     use alloc::vec::Vec;
     use core::arch::asm;
     use port::mcp::{Do, Mcp};
 
-    /// The world whose agent sits on COM3, and the first I/O port of COM3.
-    const WORLD: u8 = 0;
-    const COM3: u16 = 0x3E8;
+    /// The serial chip of the agent of each world: its name and its first I/O port.
+    const CHIPS: [(&str, u16); WORLDS as usize] = [("COM3", 0x3E8), ("COM4", 0x2E8)];
 
     // The registers of the serial chip (16550), counted from its first port.
     const DATA: u16 = 0; // read and write a byte
     const ASKS: u16 = 1; // which interrupts it may raise
-    const WHY: u16 = 2; // read: why it raised one; write: its buffers
+    const BUFFERS: u16 = 2;
     const LINE: u16 = 3;
     const MODEM: u16 = 4;
     const STATE: u16 = 5;
-    const MODEM_STATE: u16 = 6;
+    const SPARE: u16 = 7; // keeps what was written, and does nothing
     // Bits of these registers.
     const ASK_IN: u8 = 1; // "bytes came"
     const ASK_OUT: u8 = 2; // "there is room for more bytes"
@@ -69,7 +66,7 @@ mod program {
     const QUIET_IN_A_LINE: u64 = 1_000_000_000;
 
     fn write(port: u16, value: u8) {
-        // SAFETY: the kernel lets this program, and only this one, use COM3 (section 6).
+        // SAFETY: the kernel lets this program, and only this one, use COM3 and COM4 (section 6).
         unsafe { asm!("out dx, al", in("dx") port, in("al") value, options(nomem, nostack)) };
     }
 
@@ -81,19 +78,28 @@ mod program {
     }
 
     /// One serial chip.
+    ///
+    /// Its interrupts are on only while this program sleeps. While it is
+    /// awake it looks by itself. That is not only simpler: QEMU raises an
+    /// interrupt at every single byte that is read or written as long as
+    /// there is a reason for one. With a second question of the agent waiting
+    /// in the chip, the answer to the first one was 20 times slower.
     struct Serial {
         base: u16,
         /// What the agent will get.
         out: VecDeque<u8>,
-        /// The interrupts that are on now.
-        asks: u8,
         /// Read nothing for now.
         hold: bool,
     }
 
     impl Serial {
-        /// Sets the chip up. Gives the bytes that came before.
-        fn start(base: u16) -> (Serial, Vec<u8>) {
+        /// Sets the chip up. Gives the bytes that came before. `None`: this
+        /// PC has no such chip. Then every read gives 0xFF, for ever.
+        fn start(base: u16) -> Option<(Serial, Vec<u8>)> {
+            write(base + SPARE, 0x5A);
+            if read(base + SPARE) != 0x5A {
+                return None;
+            }
             let mut before = Vec::new();
             write(base + ASKS, 0);
             write(base + LINE, 0x80); // set the speed: 115,200
@@ -116,121 +122,156 @@ mod program {
                     until = rt::now().0 + if whole { QUIET } else { QUIET_IN_A_LINE };
                 }
             }
-            write(base + WHY, 0xC1); // buffers on; "bytes came" at 14 of 16
+            write(base + BUFFERS, 0xC1); // on; "bytes came" at 14 of 16
             let serial = Serial {
                 base,
                 out: VecDeque::new(),
-                asks: 0,
                 hold: false,
             };
-            (serial, before)
+            Some((serial, before))
         }
 
-        /// Does what the chip asks for, until it asks for nothing more. Only
-        /// then does its line go down, and only a line that goes up again
-        /// gives the next interrupt. False: it stopped before that, because
-        /// `got` is full. Then nobody may wait for an interrupt.
-        fn serve(&mut self, got: &mut Vec<u8>) -> bool {
-            while got.len() < IN_MOST {
-                match read(self.base + WHY) & 0x0F {
-                    // Bytes came, or a few have waited for a while.
-                    0x04 | 0x0C => {
-                        while read(self.base + STATE) & HAS_BYTE != 0 {
-                            got.push(read(self.base + DATA));
-                        }
-                    }
-                    // There is room for more bytes.
-                    0x02 => self.push(),
-                    0x06 => drop(read(self.base + STATE)), // a broken byte: the line is no JSON then
-                    0x00 => drop(read(self.base + MODEM_STATE)),
-                    _ => return true, // bit 0 is set: it asks for nothing
+        /// Takes the bytes that are there, up to a limit. False: there are more.
+        fn pull(&mut self, got: &mut Vec<u8>) -> bool {
+            while !self.hold && read(self.base + STATE) & HAS_BYTE != 0 {
+                if got.len() == IN_MOST {
+                    return false;
                 }
+                got.push(read(self.base + DATA));
             }
-            false
+            true
         }
 
-        /// Gives the chip bytes as long as it takes them. Only when it is
-        /// full does its interrupt say when there is room again: asked for
-        /// every byte, that interrupt alone would cost most of the time.
+        /// Gives the chip bytes as long as it takes them.
         fn push(&mut self) {
             while !self.out.is_empty() && read(self.base + STATE) & TAKES != 0 {
                 for byte in self.out.drain(..self.out.len().min(ROOM)) {
                     write(self.base + DATA, byte);
                 }
             }
-            self.ask();
         }
 
-        /// Switches on the interrupts that are wanted now. Switching one on
-        /// raises it at once if there is something to do.
-        fn ask(&mut self) {
-            let mut asks = 0;
-            if !self.hold {
-                asks |= ASK_IN;
+        /// Before this program sleeps, `on`: the chip wakes it up when bytes
+        /// come, or when there is room for those that did not fit. Switching
+        /// an interrupt on raises it at once if there is a reason already,
+        /// so nothing is missed in between.
+        fn ask(&mut self, on: bool) {
+            let bytes = if on && !self.hold { ASK_IN } else { 0 };
+            let room = if on && !self.out.is_empty() {
+                ASK_OUT
+            } else {
+                0
+            };
+            write(self.base + ASKS, bytes | room);
+        }
+    }
+
+    /// The agent of one world: its chip, its server, and what is on the way.
+    struct Agent {
+        com: Serial,
+        mcp: Mcp,
+        got: Vec<u8>,
+        to_door: VecDeque<Vec<u8>>,
+        /// In the middle of a line: until when to look for the rest of it.
+        patient: u64,
+    }
+
+    impl Agent {
+        /// Reads what has come from the agent. False: there is more.
+        fn read(&mut self) -> bool {
+            let all = self.com.pull(&mut self.got);
+            if !self.got.is_empty() {
+                self.patient = match self.got.last() {
+                    Some(b'\n') => 0,
+                    _ => rt::now().0 + PATIENCE,
+                };
+                let mut todo = Vec::new();
+                self.mcp.from_agent(&self.got, &mut todo);
+                self.got.clear();
+                self.take(todo);
             }
-            if !self.out.is_empty() {
-                asks |= ASK_OUT;
-            }
-            if asks != self.asks {
-                write(self.base + ASKS, asks);
-                self.asks = asks;
+            all
+        }
+
+        fn take(&mut self, todo: Vec<Do>) {
+            for what in todo {
+                match what {
+                    Do::ToAgent(line) => self.com.out.extend(line),
+                    Do::ToDoor(m) => self.to_door.push_back(m),
+                }
             }
         }
     }
 
-    pub fn main() -> ! {
-        let (mut com, before) = Serial::start(COM3);
-        let mut mcp = Mcp::new(WORLD);
-        let (mut got, mut todo) = (before, Vec::new());
-        let mut to_door: VecDeque<Vec<u8>> = VecDeque::new();
-        let mut message = Vec::new();
-        // In the middle of a line: until when to look for the rest of it.
-        let mut patient = 0;
-        rt::say("COM3 is the agent of world 0");
-        loop {
-            // From the agent.
-            let all = com.serve(&mut got);
-            if !got.is_empty() {
-                patient = match got.last() {
-                    Some(b'\n') => 0,
-                    _ => rt::now().0 + PATIENCE,
-                };
-                mcp.from_agent(&got, &mut todo);
-                got.clear();
-            }
-            // From the door.
-            while rt::recv(W_PORT, &mut message).is_ok() {
-                mcp.from_door(&message, &mut todo);
-            }
-            for what in todo.drain(..) {
-                match what {
-                    Do::ToAgent(line) => com.out.extend(line),
-                    Do::ToDoor(m) => to_door.push_back(m),
-                }
-            }
-            // To the door. A message that does not fit waits until there is room.
-            while let Some(m) = to_door.front() {
-                match rt::send(W_PORT, m) {
-                    Err(FULL) => break,
-                    Err(error) => {
-                        rt::say(&format!("a message for the door is lost: error {error}"))
+    /// Sends the door one message of each agent in turn, as many as fit, so
+    /// that no agent can crowd out the other. `turn` is the agent whose
+    /// message comes next: the one that did not fit is the first next time.
+    fn to_door(agents: &mut [Agent], turn: &mut usize) {
+        let mut empty = 0;
+        while empty < agents.len() {
+            let line = &mut agents[*turn].to_door;
+            match line.front().map(|m| rt::send(W_PORT, m)) {
+                None => empty += 1,
+                Some(Err(FULL)) => return,
+                Some(sent) => {
+                    if let Err(error) = sent {
+                        rt::say(&format!("a message for the door is lost: error {error}"));
                     }
-                    Ok(()) => {}
+                    line.pop_front();
+                    empty = 0;
                 }
-                to_door.pop_front();
             }
-            // Read no more while the door or the agent does not take what is there.
-            com.hold = !to_door.is_empty() || com.out.len() > OUT_MOST;
-            com.push();
-            if !all || !com.hold && patient > 0 && rt::now().0 < patient {
+            *turn = (*turn + 1) % agents.len();
+        }
+    }
+
+    pub fn main() -> ! {
+        let mut agents = Vec::new();
+        for (world, (name, base)) in (0..).zip(CHIPS) {
+            let Some((com, got)) = Serial::start(base) else {
+                rt::say(&format!("there is no {name}: no agent for world {world}"));
                 continue;
+            };
+            rt::say(&format!("{name} is the agent of world {world}"));
+            agents.push(Agent {
+                com,
+                mcp: Mcp::new(world),
+                got,
+                to_door: VecDeque::new(),
+                patient: 0,
+            });
+        }
+        let (mut message, mut turn) = (Vec::new(), 0);
+        loop {
+            let mut all = true;
+            for agent in &mut agents {
+                all &= agent.read();
             }
-            patient = 0;
-            let mut mask = DEV0 | msg(W_PORT);
-            if !to_door.is_empty() {
-                mask |= room(W_PORT);
+            // An answer of the door. Only the agent that has asked knows its id.
+            while rt::recv(W_PORT, &mut message).is_ok() {
+                for agent in &mut agents {
+                    let mut todo = Vec::new();
+                    agent.mcp.from_door(&message, &mut todo);
+                    agent.take(todo);
+                }
             }
-            rt::wait(mask, NO_LIMIT);
+            to_door(&mut agents, &mut turn);
+            let (now, mut mask) = (rt::now().0, DEV0 | DEV1 | msg(W_PORT));
+            for agent in &mut agents {
+                let waits = !agent.to_door.is_empty();
+                if waits {
+                    mask |= room(W_PORT);
+                }
+                // Read no more while the door or the agent does not take what is there.
+                agent.com.hold = waits || agent.com.out.len() > OUT_MOST;
+                agent.com.push();
+                all &= agent.com.hold || agent.patient <= now;
+            }
+            if all {
+                agents.iter_mut().for_each(|agent| agent.com.ask(true));
+                rt::wait(mask, NO_LIMIT);
+                agents.iter_mut().for_each(|agent| agent.com.ask(false));
+            }
         }
     }
 }

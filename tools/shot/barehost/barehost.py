@@ -255,8 +255,15 @@ class Machine:
         if number in (SEND, RECV) and a != WIRE_OF[p.me]:
             return NO, c
         if number == SEND:
-            # Nobody is at the other end; the message goes nowhere.
-            return (0, c) if 1 <= c <= 65_536 and p.read(b, c) is not None else (BAD, c)
+            message = p.read(b, c) if 1 <= c <= 65_536 else None
+            if message is None:
+                return BAD, c
+            # Nobody is at the other end; the message goes nowhere. Only the
+            # key G needs the door (13.1): WANTGO comes back as GOOK, here
+            # always, so that GO itself must refuse a G from before the last F12.
+            if p.me == SCREEN and message[:2] == struct.pack("<H", 0x0588):
+                self.deliver(struct.pack("<HHI", 0x0504, 0, 0) + message[8:12])
+            return 0, c
         if number == RECV:
             if p.read(b, c) is None:
                 return BAD, c
@@ -559,7 +566,7 @@ class Rehearsal:
         check(screen.text(1).rstrip() == "record 1234-7f3a9c21d0b4e6f8    waiting 1       bank 12.34 of 100.00"
               "            TEST PICTURE: NO DOOR SENT THIS", f"row 1: {screen.text(1).rstrip()!r}")
         check("   2 messages of the door could not be read   " in screen.text(47), f"row 47: {screen.text(47).strip()!r}")
-        check("Steps: none yet" in screen.text(2), f"with a door the view Steps is there: {screen.text(2).strip()!r}")
+        check("The steps are being read." in screen.text(2), f"with a door the view Steps is there: {screen.text(2).strip()!r}")
         check(m.big_answers == 1, "the long message needed a second RECV with a bigger buffer")
         check(not m.screen.dead and not m.port.dead, f"both programs are alive ({m.screen.dead}, {m.port.dead})")
         print(f"        kernel calls: screen {m.screen.calls}, port {m.port.calls}, in {m.now / SECOND:.1f} s of simulated time")

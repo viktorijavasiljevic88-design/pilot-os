@@ -2,7 +2,7 @@
 
 An operating system for AI agents, with its own small kernel. It is not based on Linux.
 
-**Status on 27 December 2026: version 1 is being built. No acceptance test of version 1 has passed yet, and nothing has been measured on it.**
+**Status on 27 December 2026: version 1 is being built. Of its 24 acceptance tests, three pass (T01, T09, T10), and three more pass without the parts that need the network (T07, T08, T24). The other 18 have not been run yet, among them those about attacks and about what may leave.** All of this in an emulator, on one machine.
 
 What works today:
 
@@ -12,6 +12,8 @@ What works today:
 - After each step the whole inner computer is saved on the disk, running programs included, and the agent can go back to an earlier step. If it wrecks its own system, the last good moment comes back by itself.
 - If the power goes, the system starts again where it was. In our test a Node program counts, the PC is switched off in the middle, and after the next start the program goes on and ends well, with no number lost and none twice. A web server that ran beside it goes on too, without being started again.
 - Everything the agent does is written into a record that only grows. A changed bit in it, or an older copy of the whole disk, is noticed at the next start.
+- Two inner computers can run side by side, each with an agent of its own. If one of them fills its part of the disk, or cannot be read any more, the other one goes on.
+- If the disk stops answering, both inner computers stop by themselves within 35 seconds. The agent hears of a step only when it is safe on the disk.
 - Unchanged Node 22, npm 10, bash 5.2, git 2.43, Python 3.12, curl 8.5, jq 1.7 and GNU make 4.3 run on our own kernel, and so do the usual commands: `ls`, `grep`, `sed`, `find`, `tar`, `ps`, `top`, `lsof`, `sqlite3`, `perl`, `rg` and about 200 more. Long test scripts for them print the same as on Linux. There is no network yet, so npm can only install what is already inside.
 - In another test the PC is switched off while a script makes 60 git commits and a Python program fills a database. After the next start both go on, and every commit and every row is there once.
 - A server inside the inner computer can be reached by the other programs there on `localhost`, as an agent does it when it tests a web program. Nobody outside can reach it.
@@ -62,6 +64,15 @@ With the shell inside (the first command needs root, because it also checks Busy
 python3 seed/fetch.py                  fetches BusyBox and checks it
 python3 tools/build.py world-slice     builds the image with BusyBox inside
 python3 bench/run.py W00               runs commands in it, stops it with F12, takes it back to an earlier moment
+```
+
+The acceptance tests that are written so far, with two inner computers (about 10 minutes; they need `openssl` for the keys of the test servers):
+
+```
+python3 tools/build.py test            builds the image with two worlds
+python3 bench/run.py T01 T07 T08 T09 T10     start and stop, a disk that hangs, damage, power cuts
+python3 tools/build.py full            builds the image with a small record
+python3 bench/run.py T24               a disk that fills up
 ```
 
 With the connection for an AI agent (the test needs the Python package `mcp`):
@@ -134,7 +145,7 @@ python3 tools/floorsim/broken.py                               leaves out one pr
 
 ## Claims
 
-This project only claims what a test has shown. No acceptance test has passed yet and nothing has been measured, so there are no speed or security claims. `docs/next/claims.md` lists what we may say in public, and after which test.
+This project only claims what a test has shown. Most acceptance tests have not been run yet, among them all those about attacks and about what may leave. So there are no speed or security claims. The numbers in the build notes are those of an emulator. `docs/next/claims.md` lists what we may say in public, and after which test.
 
 Not yet checked by an outside party. Do not trust it with real secrets.
 

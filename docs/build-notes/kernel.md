@@ -171,7 +171,7 @@ stops it by process id. Run folders are under `out/devtests/`.
 | `nine.py` | all nine programs get the memory of section 3 and run; the key goes to the screen and the senders only; programs 3 to 8 start only after G |
 | `boot_refuses.py` | the messages of section 4: without an IOMMU; without SMEP, SMAP or RDRAND |
 | `gate.py` | no tick before G; ticks after G; F12 closes the gate within 1 s; a GO that comes after F12 answers STATE; the ticker goes on where it stood; each program keeps its own floating-point registers |
-| `sched.py` | a program that never waits cannot delay the screen; the screen takes turns after 10 ms without a WAIT; the timer takes the processor away from a program that makes no kernel call; F12 stops it; behind the gate it gets no processor time |
+| `sched.py` (the rule about turns is a new one since 27 December 2026: [step-2.md](step-2.md), section 2) | a program that never waits cannot delay the screen; the screen takes turns after 10 ms without a WAIT; the timer takes the processor away from a program that makes no kernel call; F12 stops it; behind the gate it gets no processor time |
 | `calls.py` | 196 checks inside the program `calls`: BAD, NO, FULL, EMPTY, BIG, "then nothing has happened", registers are kept |
 | `attacks.py` | 62 attempts in ring 3; each ends in the exception it must, and RESET; RESET raises `fresh` and empties the wire |
 | `stress.py` | 20 s of G, F12 and late GO at random moments while a program is restarted again and again. It prints its seed |

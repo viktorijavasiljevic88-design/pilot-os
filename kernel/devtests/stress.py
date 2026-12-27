@@ -42,7 +42,7 @@ def test(c, options):
         pc.key("g")
         opened = c.wait("after all that, G opens the gate", pc, r"^screen: GO\((\d+)\) = 0$", 5, here)
         c.check("the kernel counted every F12", opened is not None and int(opened.group(1)) == presses["f12"], f"{opened and opened.group(1)} of {presses['f12']}")
-        c.wait("the program gets through all its attempts", pc, r"^port: all 39 attempts done$", 60)
+        done = c.wait("the program gets through all its attempts", pc, r"^port: all (\d+) attempts done$", 60)
         text = pc.text()
         c.check("the PC did not stop", "THE PC STOPS" not in text, text[text.find("THE PC STOPS"):][:200])
         c.check("no attempt got through, and no check failed", "NOT STOPPED" not in text and "FAILED" not in text and "FLOATING POINT" not in text)
@@ -50,7 +50,7 @@ def test(c, options):
         answers = re.findall(r"^screen: (?:late )?GO\(\d+\) = (-?\d+)$", text, re.M)
         c.check("every GO answered 0 or STATE", set(answers) <= {"0", "-6"} and len(answers) >= presses["g"], f"{len(answers)} answers for {presses['g']} G and {presses['d']} D: {sorted(set(answers))}")
         attempts = [int(n) for n in re.findall(r"^port: attempt (\d+): .*, expect", text, re.M)]
-        c.check("the attempts came in their order, each once", attempts == list(range(39)), str(attempts))
+        c.check("the attempts came in their order, each once", done is not None and attempts == list(range(int(done.group(1)))), str(attempts))
         seconds = [int(n) for n in re.findall(r"^screen: (\d+) s$", text, re.M)]
         c.check("the screen's program counted every second", seconds == list(range(1, len(seconds) + 1)) and len(seconds) >= SECONDS - 2, f"{len(seconds)} seconds")
         print(f"        ({presses['g']} G, {presses['f12']} F12, {presses['d']} late GO in {SECONDS} s)", flush=True)

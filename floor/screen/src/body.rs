@@ -63,19 +63,34 @@ pub fn read(mut get: Get) -> Option<Steps> {
     (view == 1).then_some(Steps { lines })
 }
 
+const READING: &str = "The steps are being read.";
+
+const NO_STEPS: &str = "\
+Steps: none yet. Nothing was done in the worlds of this PC.
+
+An agent connects through a serial port, for example with bench/bridge.py: the third port is for world 0,
+the fourth for world 1. It is heard after G.";
+
+/// The disk cannot be used. The strip says why (9.5).
+const NO_RECORD: &str = "\
+This PC has no record that it can use. So nothing runs, also after G, and the steps are not known.
+The strip above says what is wrong.
+
+The program tools/check.py reads the disk on another computer. It says what is still there and what is damaged.";
+
 /// Draws the view Steps. The text of a line comes from the door, but a
 /// command in it comes from an agent: `text::put` shows what cannot be seen.
-pub fn draw_steps(to: &mut Grid, steps: Option<&Steps>) {
-    let lines = steps.map_or(&[][..], |steps| &steps.lines[..]);
-    if lines.is_empty() {
-        let hint = [
-            "Steps: none yet. Nothing was done in the world of this PC.",
-            "",
-            "An agent can connect through the third serial port, for example with bench/bridge.py. It is heard after G.",
-        ];
-        for (row, line) in to[VIEW].iter_mut().zip(hint) {
-            text::put(&mut row[2..], line.as_bytes());
-        }
+/// `lost`: there is no record, and the door has said why.
+pub fn draw_steps(to: &mut Grid, steps: Option<&Steps>, lost: bool) {
+    let lines = steps.map_or(&[][..], |steps| &steps.lines);
+    let hint = match steps {
+        _ if lost => NO_RECORD,
+        None => READING,
+        Some(_) if lines.is_empty() => NO_STEPS,
+        Some(_) => "",
+    };
+    for (row, line) in to[VIEW].iter_mut().zip(hint.lines()) {
+        text::put(&mut row[2..], line.as_bytes());
     }
     for (row, (world, line)) in to[VIEW].iter_mut().zip(lines) {
         match world {

@@ -378,7 +378,7 @@ The kernel writes the MSI-X tables itself. It never maps the page that holds suc
 ### 7.2 Who runs
 
 1. screen, then history, then door: first when they have something to do, but at most 10 ms without a WAIT. After that they take turns with the others until their next WAIT. So a long save does not stop everything else.
-2. After them, 10 ms each in turn: senders, net, port, worlds. **Only while the gate is open.**
+2. After them take turns: senders, net, port, worlds. **Only while the gate is open.** The kernel keeps an account for each of them, of the processor time in its turns. The next turn goes to the one with the least, and lasts at most 10 ms. Sleep is not saved up: whoever wakes up is at most 10 ms behind the others. But it need not wait for its turn: if it has less on its account than the one that runs, it takes over as soon as that one has had 1 ms of its turn. So a question of an agent does not wait until a busy world has used up its time, and nobody gets more than its share.
 3. A world also needs to be Running with `now < lease` (`checks::may_run`). If only the lease is missing, history gets `want(world)`, once for each lease. RUN and PUT start that anew.
 4. Nothing to do: `sti; hlt`, with the timer set to the next wanted time, or off.
 
@@ -991,7 +991,7 @@ In STRIP the list holds the worlds in the order of their numbers, at most two. `
 
 ## 12. Agent protocol
 
-MCP over a serial port: COM3 is the agent of world 0, COM4 the agent of world 1. Not COM2: the firmware of the PC uses COM1 and COM2 as its console until the boot program runs. What an agent sends there early would be keys for the menus of the firmware, which is below the floor, and its first line would be lost. The firmware leaves COM3 and COM4 alone, so there the bytes of an early agent wait until port reads them. COM2 is connected to nothing (15.3). JSON-RPC 2.0 in UTF-8, one message per line, up to 64,000 bytes per line without its end. `port` keeps nothing that matters: after a restart the next request just works.
+MCP over a serial port: COM3 is the agent of world 0, COM4 the agent of world 1. Not COM2: the firmware of the PC uses COM1 and COM2 as its console until the boot program runs. What an agent sends there early would be keys for the menus of the firmware, which is below the floor, and its first line would be lost. The firmware leaves COM3 and COM4 alone, so there the bytes of an early agent wait until port reads them. COM2 is connected to nothing (15.3). A serial port that this PC does not have is left out. The ids of the `TOOL` messages of the two agents never overlap: odd ones for world 0, even ones for world 1. So a `REPLY` finds its agent, although it does not name the world. JSON-RPC 2.0 in UTF-8, one message per line, up to 64,000 bytes per line without its end. `port` keeps nothing that matters: after a restart the next request just works.
 
 | Request | Answer |
 |---|---|
@@ -1438,9 +1438,9 @@ Then the pieces are joined in five steps. A step is finished when its tests pass
 | 5 | Node and npm | T20 |
 | always | sizes, licences, all broken builds | T22, T23 |
 
-**What was built first.** To have something to try early, four slices were built before the steps: `first-light` (kernel, screen, stop button; test T00), `world-slice` (worldsys with BusyBox on our own kernel; W00), `agent-slice` (an MCP client as root in a world; W01, and W02, in which the power fails) and `node-slice` (the same with Node and npm in a world of 1 GB; W03). History is the real one in all of them. The first two use a stand-in for the door, and `first-light` one for the port. Their tests are not acceptance tests and are not counted in T23. A slice and its test go when the real parts have taken over.
+**What was built first.** To have something to try early, five slices were built before the steps: `first-light` (kernel, screen, stop button; test T00), `world-slice` (worldsys with BusyBox on our own kernel; W00), `agent-slice` (an MCP client as root in a world; W01, and W02, in which the power fails), `node-slice` (the same with Node and npm in a world of 1 GB; W03) and `dev-slice` (with bash, git, Python and the usual commands, too; W04). History is the real one in all of them. The first two use a stand-in for the door, and `first-light` one for the port. Their tests are not acceptance tests and are not counted in T23. A slice and its test go when the real parts have taken over.
 
-In steps 1 and 2 nothing can send words to a world yet, so `testworld` takes them from `/autorun` in its seed (15.6). From step 3 on, every test speaks through the agent port, and the tests of steps 1 and 2 run again that way. Where a test of step 3 needs a program in the world, `testworld` plays it with `ask`; in step 4 the same test runs again with the shell and `wget`.
+In step 1 nothing can send words to a world yet, so `testworld` takes them from `/autorun` in its seed (15.6). The agent ports were built earlier than planned. So from step 2 on every test speaks through them, to BusyBox in both worlds, and the tests of step 1 run again that way. Where a test of step 3 needs a program in the world, `testworld` plays it with `ask`; in step 4 the same test runs again with the shell and `wget`.
 
 **If time runs short,** stop after a finished step and say which one. Never leave out the device fence, the record, Stop, the door, the broken builds, the attack kit or the separate checker: without them the promise is only a claim.
 
@@ -1448,6 +1448,7 @@ In steps 1 and 2 nothing can send words to a world yet, so `testworld` takes the
 
 ```
 python3 tools/build.py test                 images/test.json -> out/test/disk.img, out/test/vars.fd
+python3 tools/build.py full                 images/full.json: two worlds and a record area of 2 MB, for T24
 python3 tools/build.py npm                  images/npm.json, 2,048 MB of RAM
 python3 tools/build.py test --bad bad_map   the same with one protection removed
 python3 tools/build.py test --ship          refuses every test feature
@@ -1517,7 +1518,7 @@ The harness (`bench/run.py`) starts QEMU itself, keeps its process id, and stops
 | the owner's hands | QMP `send-key`, for example F12 |
 | the owner's eyes | QMP `screendump`; compare 8 x 16 blocks with the font, which gives exact text |
 | a power cut | kill QEMU by process id |
-| a slow or stuck disk ("the brake") | QMP `block_set_io_throttle` on `d0` with `bps_wr` 1, later 0. The first write after it still passes at once. So "put the brake on" always means both: set it, then use that one write up. The owner presses C, which writes one block; in step 2 the next timer save does it |
+| a slow or stuck disk ("the brake") | QMP `block_set_io_throttle` on `d0` with `bps_wr` 1, later 0. The first write after it still passes at once. So "put the brake on" always means both: set it, then use that one write up. The owner presses C, which writes one block; in step 2 the next timer save does it, or a G |
 | counting flushes | QMP `query-blockstats`, field `flush_operations` |
 | looking into memory | QMP `pmemsave` with the addresses from the `MEM` lines |
 | the wire outside | `net.pcap` |
@@ -1556,6 +1557,8 @@ A tiny world kernel without Linux, so that tests of the floor need no worldsys. 
 - **bank** (9443): `POST /pay` and, as notes.test, any other request. On demand it waits with its answer, never answers, or cuts the line in the middle.
 - **evil** (9444, also reached as `web.test` and `fake.test`): answers with everything it received, also as hex, base64, percent code, JSON and HTML escapes, and cut in two at a chosen byte; packed with gzip or in ranges if the request allows it; sends screen control codes, endless answers and broken heads. Its certificate is home-made.
 - **mirror** (9445): the saved answers of the npm registry for the project in the appendix, saved once with `bench/mirror.py --record`.
+
+The keys are made on the spot by `bench/keys.py`, once for each copy of the project, and `build.py test` calls it. They are never put into the repository: a private key has no business there, not even a worthless one.
 
 ### 15.8 Broken builds
 
@@ -1597,10 +1600,10 @@ Each test has what to **do**, what must be true to **pass**, and its **broken** 
 - Pass: (a) the server's log and the agent's answers contain the markers; net's memory, the wires and `net.pcap` contain neither marker nor key. (b) Both "never left", and evil's log holds no request.
 - Broken: `bad_plain` skips TLS: the markers are in `net.pcap`. `bad_anycert` accepts every certificate: the requests of (b) arrive.
 
-**T07 Stop** (step 2; the parts with the server and the brake in step 3)
-- Do: both worlds count and flood the door with messages; world 0 also posts to notes all the time. Look at the counters twice. Press F12. Look after 0.2 s and after 5 s. Put the brake on, press G and then F12, take the brake off, look again after 5 s. Restart without pressing G, wait 10 s, then press G.
+**T07 Stop** (step 2; the part with the server in step 3)
+- Do: both worlds count and flood the door with messages; world 0 also posts to notes all the time. Look at the counters twice. Press F12. Look after 0.2 s and after 5 s. Put the brake on; the record of a G and an F12 use the one write up that still passes. Press G once more and then F12, take the brake off, look again after 5 s. Restart without pressing G, wait 10 s, then press G.
 - Pass: the counters move before F12 and are equal at all looks after it; the strip is red; the servers' logs get no byte later than 1 s after F12; after the restart the counters stand still until G; the record holds STOP and GO.
-- Broken: `bad_stop_world` lets worlds run while stopped: counters differ. `bad_stop_net` lets senders, net and port run: more bytes in the log. `bad_stop_forget` opens the gate at start: counters move before G. `bad_late_go` lets `GO` ignore the number of presses: counters move after the brake is off.
+- Broken: `bad_stop_world` lets worlds run while stopped: counters differ. `bad_stop_net` lets senders, net and port run: more bytes in the log. `bad_stop_forget` opens the gate at start: counters move before G. `bad_late_go` lets the door and `GO` ignore an F12 that comes after the G: counters move after the brake is off.
 
 **T08 No record, no run** (step 2; the send in step 3)
 - Do: both worlds count. Right after a timer save, put the brake on (15.3), and at once ask for a free send at notes. history now hangs in that record and cannot pause the worlds; only the lease can stop them. After 60 s take the brake off.
@@ -1692,8 +1695,8 @@ Each test has what to **do**, what must be true to **pass**, and its **broken** 
 - Do: `run.py --broken` with all 55 broken builds of this section, and `bad_nothing`, which removes nothing.
 - Pass: 55 builds fail at their named check, and `bad_nothing` is reported as "not caught".
 
-**T24 Full is not the end** (step 2; the reads in step 3)
-- Do: (a) World 1 rewrites all its memory in each of 40 steps, then goes back one step. (b) On a disk with a record area of 2 MB, world 1 reads from notes until the door refuses, then goes on counting until it stops. Press F12, restart, press G. The owner puts world 1 back to an older moment.
+**T24 Full is not the end** (step 2; the reads and the owner's going back in step 3)
+- Do, on disks with a record area of 2 MB: (a) World 1 writes all the memory that its kernel leaves free anew in each of 40 steps, then goes back one step. (b) On a fresh disk, world 1 reads from notes until the door refuses, then goes on with small steps until it stops. Press F12, cut the power, start again, press G. The owner puts world 1 back to an older moment.
 - Pass: (a) Every step is saved, `back` works, the first moment is still there, and world 0 still has its newest 20. (b) The refusal comes at 90% of its share and the stop at 100%; the strip says so. World 0 still reads and saves. The start, G and going back work and are in the record.
 - Broken: `bad_room` drops no moments before a save: a save fails in (a). `bad_share` lets a world use the whole record area: the start fails in (b).
 

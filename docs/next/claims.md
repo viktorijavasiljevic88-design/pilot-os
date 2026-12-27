@@ -11,7 +11,7 @@
 
 **What it leaves open**
 
-- The numbers themselves. Nothing has been measured on Pilot OS yet. Every `[X]` below is filled in by a test, never by a guess.
+- The numbers themselves. Nothing has been measured on Pilot OS but in an emulator, and those numbers stay in the build notes. Every `[X]` below is filled in by a test, never by a guess.
 - The licence and the name. They are the owner's decisions ([decisions-for-the-owner.md](decisions-for-the-owner.md)).
 - Legal questions. This file is not legal advice. Section 5 lists what a lawyer must read first.
 
@@ -64,8 +64,10 @@ When a test that carried a sentence fails later, the sentence goes away with the
 
 "Today" means: before any test of section 2 has passed. Each entry is true on 24 December 2026. Two conditions hold for all of them, by this file's own rules. An entry with a number or a test result (1.6, 1.7, 1.10, 1.11, 1.12, 1.21, 1.22, 1.23) is used in public only after its script is in the repository; today the scripts lie in scratch folders, and workflow N0a of road.md moves them. An entry about another product (1.3, 1.16) that rests on a search summary is used only after the source itself was opened and saved (rule F7); the facts on Docker Sandboxes and NVIDIA OpenShell are of that kind.
 
-**1.1 Status.** "Pilot OS (working name) is an operating system for AI agents that is being built, with its own small kernel in Rust. It is not based on Linux. Version 1 is not finished and has not passed its acceptance tests. Nothing has been measured on it."
-- Keep the status line true. Change it on the day it stops being true.
+**1.1 Status.** "Pilot OS (working name) is an operating system for AI agents that is being built, with its own small kernel in Rust. It is not based on Linux. Version 1 is not finished. Of its 24 acceptance tests, T01, T09 and T10 pass in an emulator. The others have not passed yet."
+- Keep the status line true. Change it on the day it stops being true. (Last changed on 27 December 2026.)
+- T07, T08 and T24 pass without the parts that need the network or the keys of the screen. Say that, or do not name them.
+- The first acceptance tests say nothing about attacks. Do not call the system secure because of them (F11).
 - "Small" needs its number: "the trusted part may have at most 12,000 lines of our own code".
 
 **1.2 The goal.** "Our goal: the agent has full root in its own computer. The history, the keys, the stop key and the way out lie below root, where root cannot change them." (research-2, companies, what we can say)

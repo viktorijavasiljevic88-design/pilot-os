@@ -17,6 +17,7 @@
 //! WHAT IS LEFT OUT. The tools for sending (`send`, `sent`, `withdraw`,
 //! `wait`) are not in the list, because there is no real door that could send.
 
+use abi::WORLDS;
 use abi::kinds::{port as kind, tool};
 use alloc::collections::BTreeMap;
 use alloc::format;
@@ -75,6 +76,9 @@ pub struct Mcp {
     line: Vec<u8>,
     /// That line is too long: nothing of it counts until its end.
     skip: bool,
+    /// The id of the next TOOL. The agents of the worlds count in steps of
+    /// `WORLDS`, each from its own start, so no two of them ever have the
+    /// same id: the REPLY of the door names no world.
     next_id: u32,
     /// The requests that wait for the door: the id of the TOOL, and the id that the agent gave.
     open: BTreeMap<u32, Value>,
@@ -86,7 +90,7 @@ impl Mcp {
             world,
             line: Vec::new(),
             skip: false,
-            next_id: 1,
+            next_id: 1 + world as u32,
             open: BTreeMap::new(),
         }
     }
@@ -222,7 +226,7 @@ impl Mcp {
             "tools/call" => match self.tool(params) {
                 Ok(message) => {
                     self.open.insert(self.next_id, id.clone());
-                    self.next_id = self.next_id.wrapping_add(1);
+                    self.next_id = self.next_id.wrapping_add(WORLDS);
                     out.push(Do::ToDoor(message));
                 }
                 Err(wrong) => out.push(error(id, wrong)),

@@ -1,6 +1,6 @@
 # Pilot OS: the design
 
-*Pilot OS is a working name. Version 1 is being built: no acceptance test has passed yet, and nothing has been measured on it. This file is a plan. Facts: [research.md](research.md). Building rules: [first-version.md](first-version.md).*
+*Pilot OS is a working name. Version 1 is being built: the first of its acceptance tests pass in an emulator, and most have not been run yet. This file is a plan. Facts: [research.md](research.md). Building rules: [first-version.md](first-version.md).*
 
 ## The promise
 

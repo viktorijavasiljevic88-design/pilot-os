@@ -9,6 +9,7 @@ wait ends at once and says so.
 import atexit
 import ctypes
 import errno
+import hashlib
 import os
 import shlex
 import shutil
@@ -57,31 +58,50 @@ def qemu_arguments(run, memory_mb=1024):
     return arguments
 
 
+def filled(file):
+    """The parts of an open file that are no hole, as (place, bytes). A disk image is mostly holes."""
+    size, at = os.fstat(file.fileno()).st_size, 0
+    while at < size:
+        try:
+            start = os.lseek(file.fileno(), at, os.SEEK_DATA)
+            end = os.lseek(file.fileno(), start, os.SEEK_HOLE)
+        except OSError as problem:
+            if problem.errno == errno.ENXIO:            # only a hole is left
+                return
+            start, end = at, size                       # this system cannot tell holes: take the rest
+        except AttributeError:
+            start, end = at, size
+        if end <= start:                                # never stand still on an odd answer
+            start, end = at, size
+        while start < end:
+            piece = os.pread(file.fileno(), min(1 << 20, end - start), start)
+            if not piece:
+                break
+            yield start, piece
+            start += len(piece)
+        at = end
+
+
 def copy_sparse(source, to):
-    """Copies a file and keeps its holes. A disk image is mostly holes."""
+    """Copies a file and keeps its holes."""
     with open(source, "rb") as old, open(to, "wb") as new:
-        size = os.fstat(old.fileno()).st_size
-        new.truncate(size)
-        at = 0
-        while at < size:
-            try:
-                start = os.lseek(old.fileno(), at, os.SEEK_DATA)
-                end = os.lseek(old.fileno(), start, os.SEEK_HOLE)
-            except OSError as problem:
-                if problem.errno == errno.ENXIO:        # only a hole is left
-                    return
-                start, end = at, size                   # this system cannot tell holes: copy the rest
-            except AttributeError:
-                start, end = at, size
-            if end <= start:                            # never stand still on an odd answer
-                start, end = at, size
-            while start < end:
-                piece = os.pread(old.fileno(), min(1 << 20, end - start), start)
-                if not piece:
-                    break
-                os.pwrite(new.fileno(), piece, start)
-                start += len(piece)
-            at = end
+        new.truncate(os.fstat(old.fileno()).st_size)
+        for at, piece in filled(old):
+            os.pwrite(new.fileno(), piece, at)
+
+
+def sum_of(path):
+    """The SHA-256 over what a file holds. A hole and zeros count the same, so it only changes when a byte does."""
+    found, empty = hashlib.sha256(), bytes(4096)
+    with open(path, "rb") as file:
+        for at, piece in filled(file):
+            # The parts begin at multiples of 4,096: that is how holes are kept.
+            for start in range(0, len(piece), 4096):
+                if (block := piece[start:start + 4096]) != empty[:len(block)]:
+                    found.update(b"%d:" % (at + start))
+                    found.update(block)
+        found.update(b"%d" % os.fstat(file.fileno()).st_size)
+    return found.hexdigest()
 
 
 try:

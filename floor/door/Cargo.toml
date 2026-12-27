@@ -26,3 +26,4 @@ history = { path = "../history" }
 # Broken builds (contract 15.8). Each feature removes exactly one protection.
 [features]
 bad_noreturn = []   # the door ignores that a world broke (T03; test W01, check 6)
+bad_late_go = []    # F12 does not take back a G whose record is on its way (T07; the kernel has the other half)

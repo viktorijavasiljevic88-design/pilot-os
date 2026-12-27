@@ -35,10 +35,14 @@ fn without_a_door_the_text_of_the_first_slice_stays() {
 #[test]
 fn the_newest_line_comes_first_and_45_lines_fit() {
     let mut view = Strip::quiet().shown();
+    // Until the first page is there, the screen does not say that there are no steps.
+    let grid = drawn(&view, 0);
+    assert_eq!(line(&grid, 2).trim_end(), "  The steps are being read.");
+    tell(&mut view, &page(&[]));
     let grid = drawn(&view, 0);
     assert_eq!(
         line(&grid, 2).trim_end(),
-        "  Steps: none yet. Nothing was done in the world of this PC."
+        "  Steps: none yet. Nothing was done in the worlds of this PC."
     );
     assert!(line(&grid, 4).contains("bench/bridge.py"));
 
@@ -59,6 +63,24 @@ fn the_newest_line_comes_first_and_45_lines_fit() {
     );
     for row in 3..=46 {
         assert_eq!(line(&grid, row).trim_end(), "");
+    }
+}
+
+/// A PC that cannot use its disk does not know what was done. It may not say "nothing".
+#[test]
+fn without_a_record_the_screen_does_not_say_that_there_are_no_steps() {
+    let mut strip = Strip::quiet();
+    strip.alert = b"THE RECORD IS DAMAGED AT BLOCK 20".to_vec();
+    let mut view = strip.shown();
+    for _ in 0..2 {
+        let grid = drawn(&view, 0);
+        assert!(line(&grid, 2).starts_with("  This PC has no record that it can use."));
+        assert!(line(&grid, 5).contains("tools/check.py"));
+        for row in 2..=46 {
+            assert!(!line(&grid, row).contains("Nothing was done"));
+        }
+        // The door sends an empty page. It changes nothing.
+        tell(&mut view, &page(&[]));
     }
 }
 
