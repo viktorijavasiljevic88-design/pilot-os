@@ -1170,7 +1170,16 @@ The messages to and from net carry the id of the JOB. One with another id belong
 
 ### 13.4 Net
 
-smoltcp with DHCP, DNS and four TCP connections, and the network part of `virtio-drivers`, which already accepts the IOMMU feature bit. Our own `Transport` uses the addresses in `StartInfo`; our own `Hal` copies every buffer into the pool, and the device address is the pool's own address. net sees server names, sizes and times, and encrypted bytes.
+smoltcp with DHCP, DNS and one TCP connection for each of the four senders, and our own small driver for the virtio network card. net is not trusted. It sees the names of servers, sizes and times, and encrypted bytes. The worst that a fault in it can do is that nothing arrives.
+
+- **The way of a connection.** OPEN gives the host, the port and `addr`. If `addr` is there, net goes to that address; else, if the host is an IPv4 address, to that one; else it asks the name server for one (A). OPENED says whether the connection stands, and if not, why. Then OUT and IN carry bytes, and CLOSED says that the server has closed or that the line was cut. After CLOSED nothing more comes. SHUT closes the connection from our side; what stands in it still goes out.
+- Every message to a sender carries the id of its OPEN. A new OPEN, or a sender that was started again (`fresh`), cuts an older connection.
+- **Limits.** 10 s each for getting an address in the network, for the name, and for the connection. A connection that stands has no limit here, because the sender has one (13.3). To say goodbye a connection has 3 s, then it is cut. At most about 16 do so at once; the oldest makes room.
+- **Room.** net takes the next message of a sender only when the bytes of the one before are in the connection, and it takes bytes from a connection only when the message before is on the wire. So a side that is slow holds up the other side, and nothing piles up. A connection holds 256 KB that come and 64 KB that go.
+- **Why there is no connection** (OPENED, `text`): `this PC has got no address in its network`, `this cannot be the name of a server`, `no name server knows this name`, `this name has no address`, `no name server answers`, `there is no way to the address of the server`, `the server takes no connection`, `the server does not answer`.
+- **The driver.** Two queues, one to receive and one to send, with 256 entries each. Every entry has a buffer of 2,048 bytes in the pool for good. So the card is never given an address that is made of anything that came from outside, and the pool has the same addresses for the card as for net (5.5). The features VERSION_1, ACCESS_PLATFORM and MAC are needed, and no other one is taken. The card gives an interrupt for what comes, not for what has left. If it says that it must be reset, net panics, and the kernel sets up both anew.
+
+While the PC is stopped net does not run (7.2), so nothing new goes to the card. What the card has already got can still leave.
 
 ## 14. Modules
 
@@ -1191,7 +1200,7 @@ Every program with real decisions is two pieces: a **library without any kernel 
 | `floor/door` | `doorcore`; `places` (the rules of the owner and the requests, 10.1 and 10.3) | checks, histfmt (only `Rec`, `Put` and `Get`), rt | with the library of history on a disk in memory: single cases, random agents, random days (15.5); every broken build of the door fails there too (15.8) |
 | `floor/screen` | `view`, keyboard table, font | seal, rt | floorsim draws the screens as text |
 | `floor/sender` | `sendcore` | seal, rt | on the host against `bench/servers.py` |
-| `floor/net` | card, TCP/IP, names | rt | QEMU with a small test sender |
+| `floor/net` | `stack` (TCP/IP, names, the connections of the senders); the driver of the card | rt | on the host in a played network that loses, doubles and swaps packets; QEMU |
 | `floor/port` | `mcp`, `words` and `sends` (the sentences of 12.2), serial ports | rt | the official Python client through floorsim |
 | `world/worldsys` | the world kernel | abi | worldhost (15.4): real programs on day one |
 | `tools/image` | makes `disk.img` from a JSON file | histfmt | `check.py` |
@@ -1330,7 +1339,7 @@ pub mod seal {      // crates/seal: keys at rest, used by screen and sender
     pub fn open(machine_key: &[u8; 32], to: &To, sealed: &[u8]) -> Option<Vec<u8>>;
 }
 pub mod sendcore {  // floor/sender: one encrypted exchange
-    pub struct Gone;                                   // nothing comes any more, or not in time
+    pub struct Gone(pub &'static str);                 // nothing comes any more, or not in time: why
     pub trait Line {
         fn put(&mut self, b: &[u8]) -> Result<(), Gone>;
         fn get(&mut self, to: &mut Vec<u8>) -> Result<bool, Gone>;               // adds what has come; false = the other side closed
@@ -1424,7 +1433,6 @@ Files of `worldsys`: `core.rs` (main loop, threads, signals; Rust's own library 
 | webpki-roots | 1.0.12 | CDLA-Permissive-2.0 | sender |
 | getrandom | 0.4.4 | MIT OR Apache-2.0 | sender, only for the type of its error: `rustls-rustcrypto` brings it |
 | smoltcp, features `alloc medium-ethernet proto-ipv4 socket-tcp socket-dns socket-dhcpv4` | 0.14.0 | 0BSD | net |
-| virtio-drivers, feature `alloc` | 0.14.0 | MIT | net |
 | serde_json, feature `alloc` | 1.0.157 | MIT OR Apache-2.0 | port |
 | libc | 0.2.192 | MIT OR Apache-2.0 | world/worldhost only, a tool for the workbench; never in an image |
 
@@ -1793,7 +1801,7 @@ QEMU without hardware help, so the times only show that nothing is hopeless. The
 | Question | Agent |
 |---|---|
 | Does one TLS connection work on the bare target, inside QEMU? | E |
-| Does the network card work with MSI-X behind the IOMMU and our own `Transport`? DHCP and DNS with smoltcp? | E, A |
+| Does the network card work with MSI-X behind the IOMMU and our own driver? DHCP and DNS with smoltcp? | E, A |
 | Do COM3 and COM4 deliver interrupts, although COM3 shares line 4 with COM1? Do lines of 60,000 bytes arrive whole? | F, A |
 | How long does `npm install` take in QEMU? In worldhost it takes 6 to 9 s, on Linux 0.9 s | G |
 | Which servers close without the TLS goodbye? A send to them always ends as "unclear" | E |

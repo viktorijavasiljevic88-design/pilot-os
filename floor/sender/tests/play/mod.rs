@@ -238,7 +238,7 @@ impl Server {
 impl Line for Server {
     fn put(&mut self, b: &[u8]) -> Result<(), Gone> {
         if self.went >= self.plan.dies {
-            return Err(Gone);
+            return Err(Gone("the connection was cut"));
         }
         self.wire.extend_from_slice(b);
         self.came.extend_from_slice(b);
@@ -255,7 +255,11 @@ impl Line for Server {
         to.extend(self.goes.drain(..n));
         self.went += n;
         // If nothing comes and nobody closes, the time runs out.
-        if n > 0 { Ok(true) } else { Err(Gone) }
+        if n > 0 {
+            Ok(true)
+        } else {
+            Err(Gone("nothing came in time"))
+        }
     }
 }
 

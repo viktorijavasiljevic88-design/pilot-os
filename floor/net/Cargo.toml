@@ -1,0 +1,20 @@
+[package]
+name = "net"
+description = "Floor program 7: the network card, TCP/IP, names to addresses (contract section 13.4). Not trusted"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+# Two pieces, as section 14.1 asks:
+#   src/lib.rs    the library `stack`: the connections of the senders. It makes
+#                 no kernel call and is tested on an ordinary computer (tests/).
+#   src/main.rs   the program: the driver of the card, the wires, the waits.
+[dependencies]
+abi = { workspace = true }
+rt = { workspace = true }
+smoltcp = { workspace = true }
+
+# The other side in the tests: a small network with a router and servers.
+[dev-dependencies]
+smoltcp = { workspace = true, features = ["socket-udp"] }

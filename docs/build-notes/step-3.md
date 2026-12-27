@@ -24,8 +24,8 @@ the parts are joined (contract, 15.1). Written against `docs/first-version.md`.
 |---|---|---|
 | A | the words of an answer are written by the port, not by the door | done |
 | B | the rules, the places, the way of a request, the tools `send`, `sent`, `withdraw`, `wait` | done, on the host |
-| C | the sender: one encrypted exchange | done, on the host |
-| D | the network program | not begun |
+| C | the sender: one encrypted exchange | done |
+| D | the network program | done |
 | E | the screen: cards, keys, the views Waiting, Places and Record | not begun |
 | F | T06, T12 to T18, and the network parts of T07, T08 and T24 in QEMU | not begun |
 
@@ -174,14 +174,44 @@ be able to write to the agent through the reason of a failure.
 The three real servers were seen through that gateway. Whether they themselves leave out
 `close_notify`, we do not know.
 
-## 8. Open
+## 8. The network program
+
+| File | What |
+|---|---|
+| `floor/net/src/stack.rs` | the connections of the four senders: address of this PC, name of the server, connect, bytes both ways, goodbye. No kernel call |
+| `floor/net/src/card.rs` | the driver of the virtio network card |
+| `floor/net/src/main.rs` | the thin half: the wires to the senders, the card, how long it sleeps |
+| `floor/net/tests/stack.rs` | the played network: a router that gives addresses and knows names, and servers that echo, give, cut, or say nothing |
+
+TCP/IP comes from the library smoltcp. The driver is our own: the library that the plan
+named would have needed two adapters of ours, and the kernel tests already had a small
+driver for this card that worked. So one library less.
+
+A sender that is wiped, and a new OPEN on the same wire, meet in one place: the kernel raises
+`fresh` for the wire, and the OPEN lies in it. net must not take the `fresh` for news about
+the new connection. So when it reads an OPEN it asks the kernel for that `fresh` once and forgets it.
+
+| What was run | Result |
+|---|---|
+| `tests/stack.rs`: echo, a megabyte, names, every reason why there is no connection, a line that is cut, a sender that does not read, a sender that is wiped at 40 different moments, goodbye with bytes still on the way, messages about an older connection; four senders at once on a line that loses, doubles and swaps packets | 9 tests pass; 300 random networks |
+| by hand: 12 things taken out of `stack.rs`, one at a time | 11 noticed. The 12th changes nothing: the library already does the same |
+| by hand, in the emulated PC: files of the npm registry from `bench/mirror.py`, over TLS | the right bytes; 0.15 to 0.2 s for a file of up to 190 KB; 20 at once give 20 right files |
+| by hand, in the emulated PC: a server with a home-made certificate, and one with another key than the place wants | `never left`, and the server has got no request |
+| by hand, in the emulated PC: a card that stops working in the middle, 4 times | net and the card are set up anew after 5 s at most. The answer that was under way ends as cut off, and the next request works |
+
+One thing about the library: as a server that closes first it can stop for good if its last packet is lost and three
+equal answers come. We found it in the played servers of the test. In net the time for the
+goodbye (3 s, then cut) takes care of it.
+
+## 9. Open
 
 - **An answer without a clean end.** How many servers leave out `close_notify`? If many do, then a send to them
   is always unclear, and the owner would be asked about each. A way out would be to look for the end that HTTP itself
   gives (`content-length`, chunks). That belongs into the sender or the door, so it must be small.
-- The thin half of the door has run in QEMU without senders only. In the image `test`, which has places,
-  whatever the door lets go gets no answer until pieces C and D are there. The screen does not know the
-  message PLACE yet and says so in its last row: "6 messages of the door could not be read" (piece E).
+- The screen does not know the message PLACE yet. In the images with places it says so in its last
+  row: "6 messages of the door could not be read" (piece E).
+- A place counts as read as soon as a request to it has been given to a sender, also if it then never
+  left. That is on the safe side, but the owner may read "has read news" although the server was not there.
 - One record of a send takes about 400 bytes in the memory of the door, which has 32 MB. With a record
   much larger than 64 MB this could get too much. Nothing checks it yet.
 - The rules cannot be changed while the PC runs. That is meant so in version 1.

@@ -162,8 +162,11 @@ IMAGES = {
     "world-slice": {"screen": "screen", "history": "history", "door": "doorlist"},
     "agent-slice": {"screen": "screen", "history": "history", "door": "door", "port": "port"},
 }
-for _name in ("test", "full", "node-slice", "dev-slice", "package"):
+for _name in ("node-slice", "dev-slice", "package"):
     IMAGES[_name] = IMAGES["agent-slice"]
+# These have places, so they need a way out.
+for _name in ("test", "full"):
+    IMAGES[_name] = {**IMAGES["agent-slice"], "sender": "sender", "net": "net"}
 
 # The disk of an image with the real world kernel: a file for the image tool
 # (section 15.2), a file of its seed that must have been fetched, and how. The

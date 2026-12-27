@@ -33,7 +33,7 @@ pub use scrub::Scrub;
 
 /// Nothing comes any more, or it did not come in time.
 #[derive(Debug)]
-pub struct Gone;
+pub struct Gone(pub &'static str);
 
 /// The way to the server. It carries bytes and is not trusted.
 pub trait Line {
@@ -238,8 +238,6 @@ enum Now {
     Closed,
 }
 
-const IN_TIME: &str = "nothing came from the server in time";
-
 impl Safe {
     /// Makes sure that the right server is on the other side. An error: nothing has left.
     pub fn connect(line: &mut dyn Line, job: &Job, now_1970: u64) -> Result<Safe, String> {
@@ -279,7 +277,7 @@ impl Safe {
             match safe.turn(line, &mut |_| {})? {
                 Now::Moves => {}
                 Now::Stands => return Ok(safe),
-                Now::Waits if line.get(&mut safe.came).map_err(|Gone| IN_TIME)? => {}
+                Now::Waits if line.get(&mut safe.came).map_err(|gone| gone.0)? => {}
                 _ => return Err("the server has closed the connection".into()),
             }
         }
@@ -321,7 +319,7 @@ impl Safe {
                 Ok(Now::Waits | Now::Stands) => match line.get(&mut self.came) {
                     Ok(true) => {}
                     Ok(false) => break Err("the connection was cut before the answer ended".into()),
-                    Err(Gone) => break Err(IN_TIME.into()),
+                    Err(Gone(why)) => break Err(why.into()),
                 },
             }
         };
@@ -334,7 +332,6 @@ impl Safe {
 
     /// One turn of TLS. `part` gets what the server has sent.
     fn turn(&mut self, line: &mut dyn Line, part: &mut dyn FnMut(&[u8])) -> Result<Now, String> {
-        const CUT: &str = "the connection was cut";
         let UnbufferedStatus {
             mut discard, state, ..
         } = self.tls.process_tls_records(&mut self.came);
@@ -358,7 +355,7 @@ impl Safe {
                 Now::Moves
             }
             ConnectionState::TransmitTlsData(data) => {
-                line.put(&self.goes).map_err(|Gone| CUT)?;
+                line.put(&self.goes).map_err(|gone| gone.0)?;
                 self.goes.clear();
                 data.done();
                 Now::Moves
@@ -370,7 +367,7 @@ impl Safe {
                     let mut goes = vec![0; request.len() + request.len() / 128 + 64];
                     let n = traffic.encrypt(&request, &mut goes);
                     let n = n.map_err(|_| "TLS does not take the request")?;
-                    line.put(&goes[..n]).map_err(|Gone| CUT)?;
+                    line.put(&goes[..n]).map_err(|gone| gone.0)?;
                     Now::Moves
                 }
             },

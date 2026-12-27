@@ -75,12 +75,17 @@ struct Wire(TcpStream);
 
 impl Line for Wire {
     fn put(&mut self, b: &[u8]) -> Result<(), Gone> {
-        self.0.write_all(b).map_err(|_| Gone)
+        self.0
+            .write_all(b)
+            .map_err(|_| Gone("the connection was cut"))
     }
 
     fn get(&mut self, to: &mut Vec<u8>) -> Result<bool, Gone> {
         let mut room = [0; 10_000];
-        let n = self.0.read(&mut room).map_err(|_| Gone)?;
+        let n = self
+            .0
+            .read(&mut room)
+            .map_err(|_| Gone("nothing came in time"))?;
         to.extend_from_slice(&room[..n]);
         Ok(n > 0)
     }
@@ -195,7 +200,7 @@ fn how_it_ends() {
     );
     let (answer, end) = ask("GET /a?never");
     assert_eq!(answer, "");
-    left(&end, "nothing came from the server in time");
+    left(&end, "nothing came in time");
     for line in [
         "GET /a?split=40",
         "GET /a?wait=1",

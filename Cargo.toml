@@ -36,7 +36,6 @@ rustls-rustcrypto = { version = "=0.1.0-pre.0", default-features = false, featur
 getrandom = { version = "=0.4.4", default-features = false }
 webpki-roots = { version = "=1.0.12", default-features = false }
 smoltcp = { version = "=0.14.0", default-features = false, features = ["alloc", "medium-ethernet", "proto-ipv4", "socket-tcp", "socket-dns", "socket-dhcpv4"] }
-virtio-drivers = { version = "=0.14.0", default-features = false, features = ["alloc"] }
 serde_json = { version = "=1.0.157", default-features = false, features = ["alloc"] }
 
 # `cargo test` on the host uses dev. Everything that goes into an image is
@@ -47,6 +46,10 @@ panic = "abort"
 
 # The tests of history and door add up millions of blocks: this makes them 5 times faster.
 [profile.dev.package.sha2]
+opt-level = 3
+
+# The tests of net play whole networks with it.
+[profile.dev.package.smoltcp]
 opt-level = 3
 
 [profile.release]

@@ -14,7 +14,7 @@ What works today:
 - Everything the agent does is written into a record that only grows. A changed bit in it, or an older copy of the whole disk, is noticed at the next start.
 - Two inner computers can run side by side, each with an agent of its own. If one of them fills its part of the disk, or cannot be read any more, the other one goes on.
 - If the disk stops answering, both inner computers stop by themselves within 35 seconds. The agent hears of a step only when it is safe on the disk.
-- Unchanged Node 22, npm 10, bash 5.2, git 2.43, Python 3.12, curl 8.5, jq 1.7 and GNU make 4.3 run on our own kernel, and so do the usual commands: `ls`, `grep`, `sed`, `find`, `tar`, `ps`, `top`, `lsof`, `sqlite3`, `perl`, `rg` and about 200 more. Long test scripts for them print the same as on Linux. There is no network yet, so npm can only install what is already inside.
+- Unchanged Node 22, npm 10, bash 5.2, git 2.43, Python 3.12, curl 8.5, jq 1.7 and GNU make 4.3 run on our own kernel, and so do the usual commands: `ls`, `grep`, `sed`, `find`, `tar`, `ps`, `top`, `lsof`, `sqlite3`, `perl`, `rg` and about 200 more. Long test scripts for them print the same as on Linux. In the image for trying it out there is no network yet, so npm can only install what is already inside.
 - In another test the PC is switched off while a script makes 60 git commits and a Python program fills a database. After the next start both go on, and every commit and every row is there once.
 - A server inside the inner computer can be reached by the other programs there on `localhost`, as an agent does it when it tests a web program. Nobody outside can reach it.
 - In the test bench, where our Linux layer runs as a normal program on Linux: a project with React 19, TypeScript and Vite 7. `npm ci` over a network, the type check and the build give the same files as on Linux. The development server runs, and when the agent changes a file the browser gets the new page.
@@ -22,9 +22,10 @@ What works today:
 - A second program, `tools/check.py`, reads the disk and says whether all is right. The agent that wrote it knew only the written plan and never saw the code that makes the disk. It finds nothing wrong on the disks of our test runs, power cuts included, and it names each bit that we changed on purpose.
 - The disk and the network card can reach only the memory that the kernel has given them. In our tests a card that was told to use other memory was shut out at its first try, and a PC without this protection is refused at the start.
 - The door, the part that decides what may leave, has its rules: what goes at once, what waits for the owner's yes, what is refused, and that nothing leaves twice when the agent goes back or the power fails. So far they are tested in a simulation, with played servers. In 1,500 random runs of an agent and 700 random days nothing left twice by accident, and nothing left without its record. When we take out one of its 20 protections on purpose, a test notices it each time.
-- The sender, the only part that ever uses a key, makes one encrypted connection for one request, and then it is wiped. So far it is tested on a normal computer, with test servers: a server that is not the right one gets nothing, and if a server sends the key back, the agent reads `[key hidden]` instead.
+- The sender, the only part that ever uses a key, makes one encrypted connection for one request, and then it is wiped. A server that is not the right one gets nothing, and if a server sends the key back, the agent reads `[key hidden]` instead. The part with keys is tested on a normal computer so far, with test servers.
+- A program in the inner computer can read from the servers on the owner's list. In the emulator it fetched files of the npm registry from a test server that has saved them, over encrypted connections, and each one was right to the last byte. The network program sees only encrypted bytes.
 
-Not there yet: the network. The kernel has the network card ready, but no program uses it yet. The screen cannot show a waiting request yet, so the owner cannot say yes. So nothing can leave this computer.
+Not there yet: the screen cannot show a waiting request, so the owner cannot say yes, and the owner cannot type a key yet. So the agent can read from places that need no key, and it can send nothing.
 
 ## The idea
 
@@ -132,6 +133,7 @@ The disk and the door, in a simulation (needs only Rust, and Python 3 for all bu
 ```
 cargo run --release -p floorsim -- cuts --runs 400 --seed 1    about 3,000 power cuts, each at a random moment
 cargo test --release -p door                                   what may leave: rules, limits, put-backs, power cuts, random days
+cargo test --release -p net                                    the network program on a line that loses, doubles and swaps packets
 python3 tools/floorsim/broken.py                               leaves out one protection of the disk at a time: the simulation must notice
 python3 floor/broken.py                                        the same for the door and the sender
 ```

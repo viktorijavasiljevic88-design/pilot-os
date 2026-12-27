@@ -32,6 +32,7 @@ mod program {
     const TO_CONNECT: u64 = 20 * SECOND;
     /// So long nothing may come after that.
     const SILENCE: u64 = 120 * SECOND;
+    const NONSENSE: &str = "net has said something that makes no sense";
     /// So many bytes at most go into one message.
     const PART_MOST: usize = 16_384;
 
@@ -64,7 +65,7 @@ mod program {
         /// Waits for `what`, a second at most.
         fn wait(&mut self, what: u64) -> Result<(), Gone> {
             if self.left == 0 {
-                return Err(Gone);
+                return Err(Gone("nothing came from the server in time"));
             }
             let (before, _) = rt::now();
             let news = rt::wait(what | fresh(self.wire), before + self.left.min(SECOND));
@@ -72,11 +73,10 @@ mod program {
             // So each wait counts as one second at most.
             let took = (rt::now().0 - before).min(SECOND);
             self.left = self.left.saturating_sub(took);
-            // net has been started again: then the connection is no more.
             if news & fresh(self.wire) == 0 {
                 Ok(())
             } else {
-                Err(Gone)
+                Err(Gone("the program for the network was started again"))
             }
         }
 
@@ -85,7 +85,7 @@ mod program {
                 match rt::send(self.wire, m) {
                     Ok(()) => return Ok(()),
                     Err(FULL) => self.wait(room(self.wire))?,
-                    Err(_) => return Err(Gone),
+                    Err(_) => return Err(Gone("the wire to net is broken")),
                 }
             }
         }
@@ -99,7 +99,7 @@ mod program {
                     break;
                 }
             }
-            let (kind, _, fields) = Get::open(&self.message).ok_or(Gone)?;
+            let (kind, _, fields) = Get::open(&self.message).ok_or(Gone(NONSENSE))?;
             Ok((kind, fields))
         }
 
@@ -107,16 +107,14 @@ mod program {
         fn open(&mut self, job: &Job) -> Result<(), String> {
             let m = Put::new(net::OPEN, self.id).str(job.host.as_bytes());
             let m = m.u16(job.port).str(job.addr).done();
-            let answer = self.send(&m).and_then(|()| self.next());
-            let mut answer = answer.ok().filter(|(kind, _)| *kind == net::OPENED);
-            let answer = answer.as_mut().and_then(|(_, fields)| {
-                let (ok, why) = (fields.u8()?, fields.str(MSG_MAX)?);
-                Some((ok == 1, why))
-            });
-            let (ok, why) = answer.unwrap_or((false, b"it takes too long"));
-            if ok {
-                return Ok(());
-            }
+            let why = match self.send(&m).and_then(|()| self.next()) {
+                Ok((net::OPENED, mut fields)) => match (fields.u8(), fields.str(MSG_MAX)) {
+                    (Some(1), Some(_)) => return Ok(()),
+                    (_, why) => why.unwrap_or(NONSENSE.as_bytes()),
+                },
+                Ok(_) => NONSENSE.as_bytes(),
+                Err(Gone(why)) => why.as_bytes(),
+            };
             // net is not trusted, so its words are cut and cleaned.
             let clean = |b: &u8| {
                 if (0x20..0x7F).contains(b) {
@@ -141,7 +139,9 @@ mod program {
         fn get(&mut self, to: &mut Vec<u8>) -> Result<bool, Gone> {
             loop {
                 match self.next()? {
-                    (net::IN, mut fields) => to.extend_from_slice(fields.str(MSG_MAX).ok_or(Gone)?),
+                    (net::IN, mut fields) => {
+                        to.extend_from_slice(fields.str(MSG_MAX).ok_or(Gone(NONSENSE))?)
+                    }
                     (net::CLOSED, _) => return Ok(false),
                     _ => continue,
                 }
