@@ -117,11 +117,11 @@ Any other fault before the jump ends the same way: one line that says why, then 
 1. Own GDT, TSS, IDT and stacks. Remove the 1:1 map.
 2. CR0: PE, MP, ET, NE, WP, PG on; EM, TS off. CR4: PAE, MCE, OSFXSR, OSXMMEXCPT, SMEP, SMAP on, and UMIP if there; OSXSAVE, FSGSBASE, PCIDE, PCE, PGE off. EFER: SCE, LME, NXE.
 3. Move the old interrupt controller to vectors 0x20 to 0x2F and mask it fully. Local APIC on, task priority 0x10. Measure the clock against timer 2 for 10 ms: the clock is the processor's counter (TSC), and the local timer is measured the same way. Read the PC clock for the date; its two-digit year means 20xx.
-4. PCI bus 0 by ports 0xCF8 and 0xCFC: switch off bus mastering for every device. Find exactly one disk (1AF4:1042) and one network card (1AF4:1041), or stop with a message.
-5. If the IOMMU does not offer three-level tables (its capability register says so), print that and stop. IOMMU on with empty tables: now every device is refused. Then add the two pools (5.5) and give bus mastering to these two devices only. A device that does not offer `ACCESS_PLATFORM` (virtio feature bit 33) goes around the IOMMU: say `NAME ignores the IOMMU.` and stop.
+4. PCI bus 0 by ports 0xCF8 and 0xCFC: switch off bus mastering for every device. Find exactly one disk (1AF4:1042) and one network card (1AF4:1041), or stop with a message. Only bus 0 counts. The card must be there, and gets its fence, also in an image without net.
+5. If the IOMMU does not offer three-level tables (its capability register says so), or is of version 6 or later, which takes no commands by registers, print that and stop. IOMMU on with empty tables: now every device is refused. Then add the two pools (5.5) and give bus mastering to these two devices only. A device that does not offer `ACCESS_PLATFORM` (virtio feature bit 33) goes around the IOMMU: say `NAME ignores the IOMMU.` and stop. Stop also if what a device says about itself cannot be true, or if its registers lie over memory, over the IOMMU or over another device: say `NAME cannot be used: reason`.
 6. Make wires, programs and worlds. All worlds are `Empty` and their memory is zero. The gate is closed. Print one `MEM name phys len` line on COM1 for each piece of memory (the tests need it). Start the scheduler.
 
-**The kernel's lines on COM1** are plain text, and each ends with `\n`. The first one is `Pilot OS kernel. Broken builds: none`. In a broken build the names of the active features stand in place of `none`, with one space between them (15.8). Then come `no UMIP` if that is so, `start N` with `starts` in decimal, `floor_sum` and its 64 hex digits, and the `MEM` lines. The last line before the first program runs begins with `kernel ready`. In a `MEM` line, `phys` and `len` are hex with `0x` in front. The name is everything before them and can hold a space: `kernel`, `wire0` to `wire12` (one line for both directions of a wire), each floor program under its SAY name (section 7), `world 0`, `world 1`, `pool history`, `pool net`. For a program or a world that is not in the image, the line `no program NAME in this build` or `no world N in this build` stands in its place. Later lines are `NAME: text` from SAY, `RESET NAME: reason` when the kernel restarts a program after an exception, and `THE PC STOPS: reason` (7.1).
+**The kernel's lines on COM1** are plain text, and each ends with `\n`. The first one is `Pilot OS kernel. Broken builds: none`. In a broken build the names of the active features stand in place of `none`, with one space between them (15.8). Then come `no UMIP` if that is so, `start N` with `starts` in decimal, `floor_sum` and its 64 hex digits, and the `MEM` lines. The last line before the first program runs begins with `kernel ready`. In a `MEM` line, `phys` and `len` are hex with `0x` in front. The name is everything before them and can hold a space: `kernel`, `wire0` to `wire12` (one line for both directions of a wire), each floor program under its SAY name (section 7), `world 0`, `world 1`, `pool history`, `pool net`. For a program or a world that is not in the image, the line `no program NAME in this build` or `no world N in this build` stands in its place. Later lines are `NAME: text` from SAY, `RESET NAME: reason` when the kernel restarts a program after an exception, `SHUT OUT net: reason` when the network card has lost its way to memory (7.1), and `THE PC STOPS: reason` (7.1).
 
 **Floor**
 
@@ -317,7 +317,7 @@ pub const LEASE: u64 = 30_000_000_000;   // 30 s
 | PUT | history | world, ptr to `WorldRegs` | 0 | STATE (Running), BAD (registers) |
 | RUN | history | world, lease end | 0 | STATE (not Paused), BAD (more than 30 s ahead) |
 | RESET | door | program 3 to 8 | 0 | NO |
-| LOOK | door; the gate: screen too | 0 or 1 = world, 2 = network card, 3 = the gate, ptr to `WorldLook` | 0; state 0 Empty, 1 Paused, 2 Running, 3 Broken or fenced off. Gate: state 1 open, 0 closed; `vector` = `stops` | BAD |
+| LOOK | door; the gate: screen too | 0 or 1 = world, 2 = network card, 3 = the gate, ptr to `WorldLook` | 0; state 0 Empty, 1 Paused, 2 Running, 3 Broken or fenced off. Network card: 0 = no net in this image, 2 = net has it, 3 = shut out; then `vector` is 0x24, `error` the reason that the IOMMU gives (5 = it may not write there, 6 = it may not read there, 0 = the card did not answer to its reset) and `addr` the page. Gate: state 1 open, 0 closed; `vector` = `stops` | BAD |
 | GO | screen | the `stops` that came with key G | 0; the gate is open | STATE (F12 was pressed since) |
 | KEY | screen | none | next keyboard code (set 1); rdx = `stops` when it came | EMPTY |
 | SAY | floor | ptr, len up to 200 | 0; one line `name: text` on COM1 | BAD |
@@ -344,11 +344,11 @@ It comes back with the full registers in the frame and one of: `SYSCALL` (rip is
 
 **TAKE and dirty pages.** Written pages = the hardware's dirty bits in the flat view and in all spaces, plus `World.dirty`. The kernel sets `World.dirty` when it drops a mapping whose dirty bit is set and when it writes to world memory itself (frames, RECV, RANDOM). TAKE clears all of it. Its bitmap is made of whole u64 words: page `p` is bit `p % 64` of word `p / 64`. The processor also remembers dirty bits in its address cache. That cache is empty after every change of CR3, because PCID and global pages are off; keep it that way.
 
-**PAUSE** stops a Running world and makes an ENTER in progress come back with `TIMEUP`, so the world's one context is always complete. A Broken world stays Broken; only PUT repairs it.
+**PAUSE** stops a Running world and makes an ENTER in progress come back with `TIMEUP`, so the world's one context is always complete. A world that sleeps in WAIT goes on sleeping after PAUSE, TAKE and RUN, with the same events and the same time. A Broken world stays Broken; only PUT repairs it.
 
 **PUT** cleans the registers like ENTER, empties all 256 spaces, all dirty marks and both queues of the world's wire, sets `PUTBACK`, and leaves the world Paused.
 
-**RESET** wipes all writable memory of the program, loads its file again, empties its wires, raises `fresh` at the other ends, and starts it from the beginning. For net the kernel switches bus mastering off before the wipe and on again after it. A Frozen program stays as it is, and the call still answers 0.
+**RESET** wipes all writable memory of the program, loads its file again, empties its wires, raises `fresh` at the other ends, and starts it from the beginning. For net the kernel switches bus mastering off and resets the card before the wipe, or the card would go on with its old queues; the pool is wiped, too; then bus mastering goes on again. A card that does not answer to its reset within 0.1 s is shut out as after a fault (7.1). A Frozen program stays as it is, and the call still answers 0.
 
 **SAY.** `name` is `screen`, `history`, `door`, `sender 0` to `sender 3`, `net` or `port`. A byte that is not printable ASCII (below 0x20 or above 0x7E) is written as `\x` and two small hex digits, so no program can start a line of its own. A length of 0 is allowed and gives an empty text.
 
@@ -364,7 +364,7 @@ It comes back with the full registers in the frame and one of: `SYSCALL` (rip is
 | 0x20 | local timer, one shot | scheduler |
 | 0x21 | keyboard | if port 0x64 bit 0 is set, read port 0x60; code 0x58 (F12 down) closes the gate, adds 1 to `stops` and raises `GATE`, all at once; every code goes to `Keys` with the value of `stops` |
 | 0x22, 0x23 | COM2, COM3 (I/O APIC pins 3 and 4) | `DEV0`, `DEV1` for port |
-| 0x24 | IOMMU fault | network card: bus mastering off, net Frozen until the next start, `BROKE` for the door. Disk: the PC stops |
+| 0x24 | IOMMU fault | network card: bus mastering off, net Frozen until the next start, `BROKE` for the door, and the line `SHUT OUT net`. Disk: the PC stops. Any other device had no bus mastering, so this should not happen: off again, and a line on COM1, three at most |
 | 0x30, 0x31 | disk; network card (MSI-X) | `DEV0` for the owner |
 
 **The PC stops** means: gate closed, a red bar over the strip, the reason on COM1, processor halted. The last moment is safe on disk. The bar is pure red (255, 0, 0) and has no text, so a test can tell it from the strip's own red.

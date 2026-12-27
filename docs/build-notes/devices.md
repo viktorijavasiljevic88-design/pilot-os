@@ -18,11 +18,10 @@ against `docs/first-version.md` (SHA-256 `07e28ca2...`).
 3. **Section 2 is for the builder of the next driver.** Its example was run
    exactly as it is printed.
 4. **A PC without a network card does not start any more**, because step 4 of
-   section 4 wants both devices. One command in another file must change:
-   section 7.
+   section 4 wants both devices.
 5. **PAUSE does not wake a sleeping world any more** (9.3 needs that): section 3.4.
 6. The kernel has 601 own lines more. That makes 3,041, and 74 for the shared
-   `elf.rs`, of 4,300.
+   `elf.rs`, of 4,100.
 
 ## 1. What is here
 
@@ -350,44 +349,39 @@ An idle PC with both devices on still needs almost nothing: `idle.py` passes as 
 
 ## 6. Contract questions
 
-Places where the contract is silent, with my reading. Those with a star have a
-comment in the code that starts with `CONTRACT?`.
+Places where the contract was silent, with my reading. **All nine are answered
+since 27 December 2026 as they were built**: sections 4 and 7 of
+`docs/first-version.md` say so now.
 
-1. \* **Is the pool wiped at RESET of net?** Section 7: "wipes all writable memory of
+1. **Is the pool wiped at RESET of net?** Section 7: "wipes all writable memory of
    the program". Reading: the pool too. So a new start of net finds what the first
    one found, and nothing that a broken net left there reaches the next one.
-2. \* **Bus mastering off and on again is not enough at RESET.** The card would go on
+2. **Bus mastering off and on again is not enough at RESET.** The card would go on
    with its old queue in an empty pool until the new net resets it. Reading: the
    kernel resets the card too, before the wipe. A card that does not answer within
    0.1 s is shut out as after a fault, with reason 0.
-3. \* **LOOK at 2** has only the state 3 in the contract. Reading: 2 = net has the
+3. **LOOK at 2** has only the state 3 in the contract. Reading: 2 = net has the
    card, 0 = this build has no net. With 3: `vector` 0x24, `error` = the reason of
    the IOMMU (5 or 6), `addr` = the page. The first reason stays.
-4. \* **The line `SHUT OUT net: ...`** on COM1 is new. Without it nobody could see on
+4. **The line `SHUT OUT net: ...`** on COM1 is new. Without it nobody could see on
    COM1 why net stands still.
-5. \* **An IOMMU of version 6 or later** has no commands by registers. The kernel
+5. **An IOMMU of version 6 or later** has no commands by registers. The kernel
    refuses it.
-6. \* **Registers that lie somewhere else.** The contract refuses only an MSI-X table
+6. **Registers that lie somewhere else.** The contract refuses only an MSI-X table
    beside the registers. The kernel also refuses a device whose numbers are
    impossible, and one whose registers lie over RAM, over the IOMMU or over anything
    else that the kernel has mapped. It would give that to the driver.
-7. \* **A fault of any other device.** Its bus mastering was off, so this should not
+7. **A fault of any other device.** Its bus mastering was off, so this should not
    happen. Reading: off again, and a line on COM1, at most three times.
 8. **"exactly one"**: only bus 0 counts, as in step 4. A device behind a bridge is
    not found.
 9. **An image without net**: the kernel still wants the card, resets it and gives it
    its fence. Nobody drives it, so it is silent.
 
-## 7. Needed in files that are not mine
+## 7. Needed in other files
 
-- `docs/build-notes/agent-slice.md`, section 2: the QEMU command has no network
-  card, so the kernel stops with `this PC has no network card, or more than one
-  (1AF4:1041)`. It needs one more line:
-  `-netdev user,id=n0,restrict=on -device virtio-net-pci,netdev=n0,disable-legacy=on,iommu_platform=on,romfile= \`
-  I tried both: as printed it stops, with this line it starts. `restrict=on` keeps the card
-  away from the network as long as nobody drives it.
-- `docs/build-notes/kernel.md`, section 1.1, and `docs/build-notes/00-first-light.md`
-  (two places) name the line `not in this build: ...`, which is gone.
+- Done since: the QEMU command in [agent-slice.md](agent-slice.md), section 2, has a
+  network card now, and the older notes say that the line `not in this build: ...` is gone.
 - The harness has no T05 yet. `fence.py` and `kernel_refuses.py` do what it asks for,
   with test programs. `evil_net` can be made from `kernel/testprogs/card`. "The strip
   says so" needs the real door and the real screen.

@@ -210,7 +210,8 @@ person or a later builder would look.
 - Kernel step 4, second half, and step 5: the kernel does not look for the
   disk and the network card and does not switch the IOMMU on. It writes one
   line: `not in this build: the disk, the network card, the IOMMU as a fence
-  for devices, the worlds`.
+  for devices, the worlds`. **Later:** all of this is built, and the line is
+  gone: [devices.md](devices.md).
 - Worlds and their calls. ENTER, MAP, UNMAP, CLEAR, PAUSE, TAKE, PUT and RUN
   answer `NO`. LOOK at a world or at the card answers `NO`, not "Empty".
   `checks::may_run` is not called yet. No `MEM` line for a world or a pool.
@@ -250,7 +251,7 @@ but the one in point 5.
    id and `stops` and drop a GOOK with another id. Nothing is built; this is
    for whoever joins the screen to the door.
 4. **Lines on COM1 that section 4 does not name.** The kernel also writes
-   `not in this build: ...`, `no program NAME in this build` and, at most
+   `not in this build: ...` (gone since), `no program NAME in this build` and, at most
    three times, `unexpected interrupt V`. The boot program writes lines that
    begin with `boot:` before the kernel's first line. The harness finds its
    lines by pattern, so nothing breaks. The contract should say whether more

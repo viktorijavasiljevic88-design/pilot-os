@@ -17,8 +17,9 @@ What works today:
 - A server inside the inner computer can be reached by the other programs there on `localhost`, as an agent does it when it tests a web program. Nobody outside can reach it.
 - In the test bench, where our Linux layer runs as a normal program on Linux: a project with React 19, TypeScript and Vite 7. `npm ci` over a network, the type check and the build give the same files as on Linux. The development server runs, and when the agent changes a file the browser gets the new page.
 - In a simulation: more than 30,000 power cuts at random moments, and nothing that was confirmed got lost.
+- The disk and the network card can reach only the memory that the kernel has given them. In our tests a card that was told to use other memory was shut out at its first try, and a PC without this protection is refused at the start.
 
-Not there yet: the rules for what may leave, and the network. The door, the part that will decide what may leave, has no rules yet, and nothing can leave this computer.
+Not there yet: the network, and the rules for what may leave. The kernel has the network card ready, but no program uses it yet. The door, the part that will decide what may leave, has no rules yet. So nothing can leave this computer.
 
 ## The idea
 

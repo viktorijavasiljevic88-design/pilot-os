@@ -201,10 +201,9 @@ impl Program {
 
     /// Puts the program at its beginning: file, `StartInfo` and registers.
     /// With `wipe`, all its memory is emptied first (RESET). The device must
-    /// not use its pool then.
-    // CONTRACT? "RESET wipes all writable memory of the program." The pool is
-    // that too (5.2). So a new start finds it as empty as the first one did,
-    // and nothing that a program left there reaches the one after it.
+    /// not use its pool then: that is emptied, too. So a new start finds it
+    /// as the first one did, and nothing that a program left there reaches
+    /// the one after it.
     pub fn load(&mut self, id: usize, boot: &BootInfo, device: Option<&Device>, wipe: bool) {
         let Some((elf, _)) = Program::file(id, boot) else {
             return;

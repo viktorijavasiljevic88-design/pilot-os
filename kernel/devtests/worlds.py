@@ -62,7 +62,7 @@ def test(c, options):
     pc = Pc(build("probe", ["screen=hello", "door=slowdoor", "--world", str(ROOT / folder / "probe")], options.bad, options.target_dir),
             options.runs / "probe").start()
     try:
-        c.wait("the first moment is in world 0", pc, r"^history: world 0: put in its first moment", 90)
+        c.wait("history has put the first moment of world 0 in, from the disk", pc, r"^history: world 0: it is at moment 0$", 90)
         pc.key("g")
         findings(c, pc, "door", "probe")
         c.check("the PC did not stop", "THE PC STOPS" not in pc.text())

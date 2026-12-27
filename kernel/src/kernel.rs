@@ -31,10 +31,8 @@ pub struct Kernel {
     pub iommu: Option<Iommu>,
     /// The disk and the network card, once they are open.
     pub devices: [Option<Device>; 2],
-    /// What LOOK shows of the network card.
-    // CONTRACT? Section 7 only gives the state 3, "fenced off". Reading: 2 =
-    // net has the card, 0 = there is no net in this build. With 3 come the
-    // vector 0x24, the reason of the IOMMU as `error`, and the page as `addr`.
+    /// What LOOK shows of the network card (section 7): state 2 = net has it,
+    /// 0 = there is no net in this build, 3 = shut out; then also why.
     pub card: WorldLook,
     pub programs: [Program; COUNT],
     pub worlds: [World; WORLDS as usize],
@@ -186,7 +184,6 @@ impl Kernel {
         // The card stops before the wipe, so nothing that is on its way lands
         // in memory that is already empty. It also forgets its queues, or it
         // would go on with them in an empty pool.
-        // CONTRACT? Section 7 only says "bus mastering off, and on again".
         let card = self.devices[CARD].as_ref();
         let card = card.filter(|_| who == NET as usize);
         if let Some(card) = card {
@@ -234,7 +231,7 @@ impl Kernel {
             match devices.position(|device| device.function == function) {
                 Some(DISK) => stop_pc(format_args!("the disk {why}")),
                 Some(_) => self.shut_out(reason, page, why),
-                // CONTRACT? 7.1 names only the two. Bus mastering was off for all others.
+                // Bus mastering was off for all others, so this should not happen.
                 None => self.odd(format_args!("PCI function {:#06x} {why}", function.0)),
             }
         }
@@ -242,7 +239,6 @@ impl Kernel {
 
     /// The network card has lost its way to memory, and net stands still
     /// until the next start (7.1). The door hears of it.
-    // CONTRACT? Section 4 lists the kernel's lines on COM1. This one is new.
     fn shut_out(&mut self, reason: u8, page: u64, why: fmt::Arguments) {
         if self.card.state == LOOK_BROKEN {
             return; // the first reason counts

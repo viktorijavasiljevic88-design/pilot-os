@@ -78,9 +78,13 @@ qemu-system-x86_64 -machine q35,accel=tcg,kernel-irqchip=off -cpu max,-pcid,-x2a
  -device intel-iommu,intremap=off \
  -drive id=d0,if=none,format=raw,file=disk.img,cache=writeback \
  -device virtio-blk-pci,drive=d0,disable-legacy=on,iommu_platform=on,bootindex=0 \
+ -netdev user,id=n0,restrict=on -device virtio-net-pci,netdev=n0,disable-legacy=on,iommu_platform=on,romfile= \
  -vga std -display gtk -no-reboot \
  -serial file:com1.log -serial unix:agent0.sock,server=on,wait=off
 ```
+
+The kernel wants a network card and does not start without one. Nobody drives it
+yet, and `restrict=on` keeps it away from your network.
 
 **Press G in the window of QEMU first.** Before that, and after F12, the port
 answers nobody, and a client may give up. Then add the server, for Claude Code:

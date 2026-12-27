@@ -43,7 +43,7 @@ control codes in it. Look for the lines below, not for a line number.
 | `no UMIP` | only if the processor has no UMIP |
 | `start N` | N = how often this PC has started (`BootInfo.starts`), decimal |
 | `floor_sum HEX` | 64 hex digits |
-| `not in this build: ...` | names the parts of the kernel that this slice does not have |
+| `not in this build: ...` | named the parts of the kernel that this slice did not have. Gone since the devices are built: [devices.md](devices.md) |
 | `MEM name phys len` | one for each piece of memory. `phys` and `len` are hex with `0x` in front. Names: `kernel`, `wire0` to `wire12`, and the program names below |
 | `no program NAME in this build` | one for each of the nine programs whose file is empty |
 | `kernel ready, N MB of memory left` | the last line before the first program runs |

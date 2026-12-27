@@ -109,8 +109,8 @@ impl Device {
         function.write(COMMAND, NO_LINE | ANSWER);
         let found = pci::virtio(&function, &bars)
             .unwrap_or_else(|why| stop!("the {name} cannot be used: {why}"));
-        // CONTRACT? Section 4 does not ask for this. The address of a bar comes from
-        // the device too. A wrong one would give the driver RAM, or the IOMMU.
+        // The address of a bar comes from the device too. A wrong one would
+        // give the driver RAM, or the IOMMU.
         if bars.iter().any(|bar| mem::is_known(frames.top, 39, *bar)) {
             stop!("the {name} cannot be used: its registers lie where something else is");
         }

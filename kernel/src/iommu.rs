@@ -57,8 +57,8 @@ impl Iommu {
         if !abilities.three_levels {
             stop!("the IOMMU of this PC does not offer three-level tables");
         }
-        // CONTRACT? Section 4 names only the tables. From version 6 on there
-        // are no commands by registers, so its caches would stay full.
+        // From version 6 on there are no commands by registers, so its caches
+        // would stay full.
         if registers.read::<u32>(VERSION) >> 4 & 15 >= 6 {
             stop!("the IOMMU of this PC is newer than this kernel");
         }
