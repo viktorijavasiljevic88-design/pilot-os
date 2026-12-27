@@ -1,0 +1,61 @@
+# The tests of the project on a clean machine and on a real processor (KVM),
+# not on an imitated one. Nobody has tried this before.
+name: Tests on a real processor
+on:
+  push:
+    branches: [try-kvm]
+permissions:
+  contents: write      # the logs of runs that failed go to the branch look-tests
+env:
+  PILOT_KVM: "1"
+  PYTHONUNBUFFERED: "1"
+jobs:
+  tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v7
+      - name: What README.md asks for
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq qemu-system-x86 qemu-utils ovmf mtools python3-pil python3-venv
+          sudo chmod a+rw /dev/kvm
+          lscpu | head -20
+          python3 -m venv --system-site-packages "$RUNNER_TEMP/v" && "$RUNNER_TEMP/v/bin/pip" install -q mcp
+          echo "PILOT_MCP_PYTHON=$RUNNER_TEMP/v/bin/python" >> "$GITHUB_ENV"
+      - name: The programs that run inside
+        run: |
+          sudo python3 seed/fetch.py
+          python3 seed/fetch_npm.py
+          python3 seed/fetch_dev.py
+          sudo python3 bench/mirror.py --record
+      - name: The images
+        run: |
+          for image in first-light world-slice agent-slice node-slice dev-slice test full npm; do
+            python3 tools/build.py $image > "$RUNNER_TEMP/build.log" 2>&1 && echo "$image: built" || { tail -60 "$RUNNER_TEMP/build.log"; exit 1; }
+          done
+      - name: The self-test, and the first tests
+        if: always()
+        run: python3 bench/run.py selftest T00 W00 W01 W02 W03 W04
+      - name: The acceptance tests
+        if: always()
+        run: python3 bench/run.py T01 T02 T03 T06 T07 T08 T09 T10 T11 T12 T13 T14 T15 T16 T17 T18 T19 T21 T24
+      - name: The kernel's own tests
+        if: always()
+        run: python3 kernel/devtests/all.py
+      - name: T20, with the answers of the real registry
+        if: always()
+        run: sudo --preserve-env=PILOT_KVM,PILOT_MCP_PYTHON python3 bench/run.py T20
+      - name: T22, which needs no PC
+        if: always()
+        run: python3 bench/run.py T22
+      - name: Keep the logs
+        if: always()
+        run: |
+          sudo chown -R "$(id -u):$(id -g)" out
+          mkdir -p "$RUNNER_TEMP/look" && cp -r out/runs "$RUNNER_TEMP/look/" 2>/dev/null || true
+          cd "$RUNNER_TEMP/look"
+          find . -type f \( -size +2M -o -name '*.img' -o -name '*.fd' \) -delete; find . -type s -delete
+          git init -q -b look-tests && git add -A
+          git -c user.name=github-actions -c user.email=41898282+github-actions[bot]@users.noreply.github.com commit -q --allow-empty -m "Logs of the tests"
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" look-tests
