@@ -65,6 +65,7 @@ extern crate std;
 pub mod bare;
 pub mod calls;
 pub mod core;
+pub mod dgram;
 pub mod exec;
 pub mod files;
 pub mod hand;
@@ -211,6 +212,8 @@ pub struct World {
     pub http: http::Http,
     /// local.rs: the addresses that sockets of this world have, and who listens there.
     pub local: local::Local,
+    /// dgram.rs: the datagram sockets, with the messages that wait in them.
+    pub posts: dgram::Posts,
     /// calls.rs: the counters of refused calls.
     pub calls: calls::Calls,
 }
@@ -238,6 +241,7 @@ impl World {
             hand: hand::Hand::new(),
             http: http::Http::new(),
             local: local::Local::new(),
+            posts: dgram::Posts::new(),
             calls: calls::Calls::new(),
         };
         files::load_seed(&mut w)?;

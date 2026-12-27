@@ -283,7 +283,7 @@ def connects(t, pc, x):
         got = agent.answer(CONNECT, "initialize")
         if not got.get("connected"):
             raise Failed(f"the MCP client could not connect: {got}")
-        if got["server"] != "pilot-os 0.1.0" or "Nothing can leave this computer" not in got["instructions"]:
+        if got["server"] != "pilot-os 0.1.0" or "nothing can leave this computer" not in got["instructions"].lower():
             raise Failed(f"initialize gave the server {got['server']!r} and the instructions {got['instructions'][:200]!r}")
         agent.ask(do="list")
         listed = agent.answer(CALL, "tools/list")

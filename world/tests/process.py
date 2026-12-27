@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Tests of processes, threads, signals, futex, files and time in the world
 kernel, with small C programs of our own (world/tests/process/*.c). And, with
---dev, of the programs that an agent uses every day: bash, git and Python,
+--dev, of the programs that an agent uses every day: bash, git, Python, curl, ...,
 with scripts of our own (world/tests/dev/*.sh).
 
     python3 world/tests/process.py                 every program: on Linux and in a world
@@ -9,7 +9,7 @@ with scripts of our own (world/tests/dev/*.sh).
     python3 world/tests/process.py --back 5        also with 5 put-backs at random kernel calls each
     python3 world/tests/process.py --shake         also once with --shake-spaces
     python3 world/tests/process.py --all           plain, 5 put-backs each, and shaken
-    python3 world/tests/process.py --dev --all     the same for bash, git and Python
+    python3 world/tests/process.py --dev --all     the same for bash, git, Python, and curl, jq and make
     python3 world/tests/process.py --dev --write   keep what Linux gives in world/tests/dev/NAME.txt.
                                                    Test W04 (bench) compares our own kernel with it
 
@@ -121,7 +121,7 @@ def main():
     parser.add_argument("--back", type=int, default=0, metavar="N", help="also N runs with a put-back at a random kernel call")
     parser.add_argument("--shake", action="store_true", help="also one run with --shake-spaces")
     parser.add_argument("--all", action="store_true", help="plain, 5 put-backs and shaken")
-    parser.add_argument("--dev", action="store_true", help="bash, git and Python instead of the C programs")
+    parser.add_argument("--dev", action="store_true", help="bash, git, Python, curl, jq and make instead of the C programs")
     parser.add_argument("--write", action="store_true", help="with --dev: keep the output of Linux in world/tests/dev/")
     parser.add_argument("--out", metavar="DIR", help="the build to test (default out/world)")
     parser.add_argument("--seed", type=int, help="the seed of the random choices")

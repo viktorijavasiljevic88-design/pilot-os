@@ -459,6 +459,7 @@ fn fill(
         arg_at.push(push(w, m, text)?);
     }
     arg_at.reverse();
+    m.environ = env_at.first().map_or(0..0, |&first| first..called_at);
     let platform_at = push(w, m, b"x86_64")?;
     // New bytes for each program, straight from the kernel: the world kernel
     // keeps no random state of its own (8.5).

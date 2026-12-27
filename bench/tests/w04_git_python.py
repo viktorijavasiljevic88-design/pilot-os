@@ -1,11 +1,12 @@
-"""W04 "git and Python work": bash, git and Python, unchanged, in world 0.
+"""W04 "git and Python work": bash, git, Python and the usual commands, unchanged, in world 0.
 
-The image out/dev-slice/ is the one of W03 with bash, git and Python in its
+The image out/dev-slice/ is the one of W03 with these programs in its
 world: what an agent such as Claude Code uses every day. One numbered check
 for each point:
 
-    1  Three long scripts, one each for bash, git and Python
-       (world/tests/dev/*.sh), print what they print on Linux, byte for byte.
+    1  Five long scripts print what they print on Linux, byte for byte: one
+       each for bash, git and Python, one for curl, jq and make, and one for
+       the usual commands, such as ls, grep, ps and tar (world/tests/dev/*.sh).
        world/tests/process.py --dev keeps what Linux gives next to them.
     2  One script makes 60 commits, one after the other, and a Python program
        writes 300 rows into a database, one transaction for each. In the
@@ -39,7 +40,7 @@ BUILD = "dev-slice"
 BROKEN = {"bad_cow": 1}
 
 CHECKS = {
-    1: "long scripts for bash, git and Python print what they print on Linux, byte for byte",
+    1: "long scripts for bash, git, Python and the usual commands print what they print on Linux, byte for byte",
     2: "the power fails during 60 commits and 300 rows; after the next start both go on, and nothing is lost or twice",
     3: "back to the moment before: one commit, and no database",
 }

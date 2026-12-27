@@ -61,6 +61,7 @@ use alloc::vec::Vec;
 
 pub mod locks;
 pub mod names;
+pub mod nets;
 pub mod watch;
 
 pub use names::*;
@@ -277,11 +278,17 @@ pub enum Source {
     MemInfo,
     Version,
     Uptime,
+    /// `/proc/loadavg`. The world kernel keeps no averages; `sysinfo` says 0, too.
+    LoadAvg,
     Filesystems,
     Mounts,
     CpuInfo,
     /// `/proc/stat`: how the one processor of the world has spent its time.
     CpuTimes,
+    /// `/proc/vmstat`: traffic with a disk. A world has none.
+    DiskTraffic,
+    /// `/proc/net/tcp`, `udp` and `unix`.
+    Net(nets::Net),
     /// `/proc/sys/vm/overcommit_memory`: memory is promised freely (8.5).
     Overcommit,
     /// A limit that never changes, in `/proc/sys`.
@@ -290,11 +297,19 @@ pub enum Source {
     Refused,
     /// `/proc/pilot/missing`: paths under /proc, /sys and /dev that were asked for and are not there.
     Missing,
-    Status(Pid),
-    Stat(Pid),
-    Comm(Pid),
+    /// Of a process, or with a number behind it of one of its threads.
+    Status(Pid, Option<Tid>),
+    Stat(Pid, Option<Tid>),
+    Comm(Pid, Option<Tid>),
+    /// `/proc/PID/statm`: the memory of a process, in pages.
+    Statm(Pid),
     Cmdline(Pid),
+    /// What the program was started with, as it lies in its memory now.
+    Environ(Pid),
     Maps(Pid),
+    /// `/proc/PID/cgroup`: all processes are in the one group that there is.
+    Group,
+    MountInfo,
 }
 
 pub struct Node {
@@ -1327,16 +1342,22 @@ pub fn load_seed(w: &mut World) -> Result<(), &'static str> {
     let vm = folder(w, sys, b"vm");
     let fs = folder(w, sys, b"fs");
     let inotify = folder(w, fs, b"inotify");
+    let net = folder(w, proc, b"net");
     for (dir, name, source, mode) in [
         (proc, "meminfo", Source::MemInfo, 0o444),
         (proc, "version", Source::Version, 0o444),
         (proc, "uptime", Source::Uptime, 0o444),
+        (proc, "loadavg", Source::LoadAvg, 0o444),
         (proc, "filesystems", Source::Filesystems, 0o444),
         (proc, "mounts", Source::Mounts, 0o444),
         (proc, "cpuinfo", Source::CpuInfo, 0o444),
         // Node counts the processors here (`os.cpus()`). Without it, it finds
         // none, and programs that start one helper for each processor start none.
         (proc, "stat", Source::CpuTimes, 0o444),
+        (proc, "vmstat", Source::DiskTraffic, 0o444),
+        (net, "tcp", Source::Net(nets::Net::Tcp), 0o444),
+        (net, "udp", Source::Net(nets::Net::Udp), 0o444),
+        (net, "unix", Source::Net(nets::Net::Unix), 0o444),
         (pilot, "refused", Source::Refused, 0o444),
         (pilot, "missing", Source::Missing, 0o444),
         (vm, "overcommit_memory", Source::Overcommit, 0o644),
@@ -1411,19 +1432,89 @@ pub fn proc_started(w: &mut World, pid: Pid) {
         return;
     };
     for (name, kind, mode) in [
-        ("status", Kind::Text(Source::Status(pid)), 0o444),
-        ("stat", Kind::Text(Source::Stat(pid)), 0o444),
-        ("comm", Kind::Text(Source::Comm(pid)), 0o444),
+        ("status", Kind::Text(Source::Status(pid, None)), 0o444),
+        ("stat", Kind::Text(Source::Stat(pid, None)), 0o444),
+        ("statm", Kind::Text(Source::Statm(pid)), 0o444),
+        ("comm", Kind::Text(Source::Comm(pid, None)), 0o444),
         ("cmdline", Kind::Text(Source::Cmdline(pid)), 0o444),
+        ("environ", Kind::Text(Source::Environ(pid)), 0o400),
         ("maps", Kind::Text(Source::Maps(pid)), 0o444),
+        ("cgroup", Kind::Text(Source::Group), 0o444),
+        ("mounts", Kind::Text(Source::Mounts), 0o444),
+        ("mountinfo", Kind::Text(Source::MountInfo), 0o444),
         ("mem", Kind::Mem(pid), 0o600),
         ("exe", Kind::Link(exe), 0o777),
         ("cwd", Kind::Cwd(pid), 0o777),
         ("root", Kind::Link(b"/".to_vec()), 0o777),
         ("fd", Kind::FdDir(pid), 0o500),
+        ("task", Kind::Folder(Dir::new()), 0o555),
     ] {
         let _ = w.files.make(folder, name.as_bytes(), kind, mode, now);
     }
+    threads_changed(w, pid);
+}
+
+/// Threads of a process have come or gone: `/proc/PID/task` gets one folder for each. An ended process keeps the first.
+pub fn threads_changed(w: &mut World, pid: Pid) {
+    let Some(task) = proc_folder(w, pid)
+        .and_then(|(_, folder)| w.files.folder(folder).ok())
+        .and_then(|names| names.get(b"task"))
+    else {
+        return;
+    };
+    let mut threads = w.procs.get(pid).map_or(Vec::new(), |p| p.threads.clone());
+    if threads.is_empty() {
+        threads.push(pid);
+    }
+    let there: Vec<Vec<u8>> = w.files.folder(task).map_or(Vec::new(), |names| {
+        names.names().map(|(name, _)| name.to_vec()).collect()
+    });
+    let now = w.files.born;
+    for name in &there {
+        if as_number(name).is_none_or(|n| !threads.contains(&(n as Tid))) {
+            clear_away(w, task, name, now);
+        }
+    }
+    for t in threads {
+        let name = number(t as u64);
+        if there.contains(&name) {
+            continue;
+        }
+        let of = Some(t);
+        if let Ok(folder) = w
+            .files
+            .make(task, &name, Kind::Folder(Dir::new()), 0o555, now)
+        {
+            for (name, source) in [
+                ("status", Source::Status(pid, of)),
+                ("stat", Source::Stat(pid, of)),
+                ("comm", Source::Comm(pid, of)),
+                ("cmdline", Source::Cmdline(pid)),
+            ] {
+                let _ = w
+                    .files
+                    .make(folder, name.as_bytes(), Kind::Text(source), 0o444, now);
+            }
+        }
+    }
+}
+
+/// Takes a name away, and before it all that lies under it. Only for /proc, where nobody is told.
+fn clear_away(w: &mut World, dir: Ino, name: &[u8], now: u64) {
+    let inside: Vec<Vec<u8>> = w
+        .files
+        .folder(dir)
+        .ok()
+        .and_then(|names| names.get(name))
+        .and_then(|ino| w.files.folder(ino).ok())
+        .map(|names| names.names().map(|(name, _)| name.to_vec()).collect())
+        .unwrap_or_default();
+    if let Some(ino) = w.files.folder(dir).ok().and_then(|names| names.get(name)) {
+        for one in inside {
+            clear_away(w, ino, &one, now);
+        }
+    }
+    let _ = unname(w, dir, name, now);
 }
 
 /// The program or the folder of a process has changed (execve, chdir): what /proc shows follows.
@@ -1445,24 +1536,15 @@ pub fn proc_changed(w: &mut World, pid: Pid) {
     {
         *to = exe;
     }
+    threads_changed(w, pid); // only the thread that called execve is left
 }
 
 /// A process is gone for good: `/proc/PID` disappears.
 pub fn proc_gone(w: &mut World, pid: Pid) {
     stand_in(w, pid, None);
-    let Some((proc, folder)) = proc_folder(w, pid) else {
-        return;
-    };
-    let inside: Vec<Vec<u8>> = w
-        .files
-        .folder(folder)
-        .map(|names| names.names().map(|(name, _)| name.to_vec()).collect())
-        .unwrap_or_default();
-    let now = w.files.born;
-    for name in inside {
-        let _ = unname(w, folder, &name, now);
+    if let Some((proc, _)) = proc_folder(w, pid) {
+        clear_away(w, proc, &number(pid as u64), w.files.born);
     }
-    let _ = unname(w, proc, &number(pid as u64), now);
 }
 
 /// Makes a new node for a program, and tells who watches the folder.
@@ -1558,21 +1640,29 @@ const TICK: u64 = 10_000_000;
 
 /// The text of a file of /proc, as it is now.
 fn text_of(w: &mut World, source: Source) -> Vec<u8> {
-    // What a process is doing, as one letter: Z = ended, T = stopped by a signal, R = can run, S = waits.
-    let state_of = |w: &World, p: &crate::proc::Proc| {
+    // What a process or one thread is doing, as one letter: Z = ended, T = stopped by a signal, R = can run, S = waits.
+    let state_of = |w: &World, p: &crate::proc::Proc, of: Option<Tid>| {
         if p.ended.is_some() {
             'Z'
         } else if p.stopped != 0 {
             'T'
         } else if p.threads.iter().any(|&t| {
-            w.core
-                .thread(t)
-                .is_some_and(|thread| thread.state == crate::core::State::Ready)
+            of.is_none_or(|one| one == t)
+                && w.core
+                    .thread(t)
+                    .is_some_and(|thread| thread.state == crate::core::State::Ready)
         }) {
             'R'
         } else {
             'S'
         }
+    };
+    // The name of a process, or the one that a thread has given itself.
+    let name_of = |w: &World, p: &crate::proc::Proc, of: Option<Tid>| match of
+        .and_then(|t| w.core.thread(t))
+    {
+        Some(thread) => crate::proc::name_as_text(&thread.name),
+        None => p.short_name(),
     };
     // (bytes promised, pages touched) of the memory of a process.
     let memory_of = |w: &mut World, pid: Pid| -> (u64, u64) {
@@ -1618,8 +1708,20 @@ fn text_of(w: &mut World, source: Source) -> Vec<u8> {
             );
             format!("{shown} {shown}\n").into_bytes()
         }
+        Source::LoadAvg => {
+            // Behind the three averages: threads that run, all threads, the last process.
+            let (threads, last) = (w.core.tids().len(), w.procs.newest());
+            format!("0.00 0.00 0.00 1/{threads} {last}\n").into_bytes()
+        }
         Source::Filesystems => b"nodev\tpilot\nnodev\tproc\n".to_vec(),
         Source::Mounts => b"pilot / pilot rw 0 0\nproc /proc proc rw 0 0\n".to_vec(),
+        Source::MountInfo => format!(
+            "1 1 0:{DEV_TREE} / / rw - pilot pilot rw\n2 1 0:{DEV_PROC} / /proc rw - proc proc rw\n"
+        )
+        .into_bytes(),
+        Source::Group => b"0::/\n".to_vec(),
+        Source::DiskTraffic => b"pgpgin 0\npgpgout 0\npswpin 0\npswpout 0\n".to_vec(),
+        Source::Net(net) => nets::text(w, net),
         Source::CpuInfo => {
             b"processor\t: 0\nvendor_id\t: PilotOS\nmodel name\t: a world of Pilot OS\ncpu MHz\t\t: 1000.000\ncpu cores\t: 1\n\n".to_vec()
         }
@@ -1657,12 +1759,12 @@ fn text_of(w: &mut World, source: Source) -> Vec<u8> {
             }
             text
         }
-        Source::Status(pid) => {
+        Source::Status(pid, of) => {
             let (size, resident) = memory_of(w, pid);
             let Some(p) = w.procs.get(pid) else {
                 return Vec::new();
             };
-            let state = match state_of(w, p) {
+            let state = match state_of(w, p, of) {
                 'Z' => "Z (zombie)",
                 'T' => "T (stopped)",
                 'R' => "R (running)",
@@ -1676,17 +1778,18 @@ fn text_of(w: &mut World, source: Source) -> Vec<u8> {
                     _ => caught |= 1 << (signal - 1),
                 }
             }
-            let first = p.threads.first().and_then(|&t| w.core.thread(t));
-            let (blocked, pending) = first.map_or((0, 0), |t| (t.mask, t.pending));
+            let thread = of.or(p.threads.first().copied());
+            let thread = thread.and_then(|t| w.core.thread(t));
+            let (blocked, pending) = thread.map_or((0, 0), |t| (t.mask, t.pending));
             format!(
                 "Name:\t{}\nUmask:\t{:04o}\nState:\t{state}\nTgid:\t{}\nNgid:\t0\nPid:\t{}\nPPid:\t{}\nTracerPid:\t0\n\
                  Uid:\t0\t0\t0\t0\nGid:\t0\t0\t0\t0\nFDSize:\t{}\nGroups:\t0 \n\
                  VmSize:\t{:8} kB\nVmRSS:\t{:8} kB\nThreads:\t{}\n\
                  SigPnd:\t{pending:016x}\nShdPnd:\t{:016x}\nSigBlk:\t{blocked:016x}\nSigIgn:\t{ignored:016x}\nSigCgt:\t{caught:016x}\n",
-                p.short_name(),
+                name_of(w, p, of),
                 p.fs.umask,
                 p.pid,
-                p.pid,
+                of.unwrap_or(p.pid),
                 p.parent,
                 p.fds.list().len().next_multiple_of(64).max(64),
                 size / 1024,
@@ -1696,7 +1799,12 @@ fn text_of(w: &mut World, source: Source) -> Vec<u8> {
             )
             .into_bytes()
         }
-        Source::Stat(pid) => {
+        Source::Statm(pid) => {
+            // In pages: promised, touched, and what a world does not know: shared, program, 0, data, 0.
+            let (size, resident) = memory_of(w, pid);
+            format!("{} {resident} 0 0 0 0 0\n", size / PAGE).into_bytes()
+        }
+        Source::Stat(pid, of) => {
             let (size, resident) = memory_of(w, pid);
             let Some(p) = w.procs.get(pid) else {
                 return Vec::new();
@@ -1707,26 +1815,36 @@ fn text_of(w: &mut World, source: Source) -> Vec<u8> {
             fields[4] = p.pgid as u64; // process group
             fields[5] = p.sid as u64; // session
             fields[7] = u64::MAX; // no terminal has a group in front: -1
-            fields[13] = crate::proc::cpu_of(w, pid) / TICK; // all of it as time of the program
-            fields[15] = p.cpu_children / TICK;
-            fields[17] = 20; // priority
+            // All of the time as time of the program, and that of its children only for the whole process.
+            fields[13] = match of {
+                Some(t) => w.core.thread(t).map_or(0, |thread| thread.cpu),
+                None => crate::proc::cpu_of(w, pid),
+            } / TICK;
+            fields[15] = if of.is_none() { p.cpu_children / TICK } else { 0 };
+            fields[17] = (20 + p.nice) as u64; // priority
+            fields[18] = p.nice as u64;
             fields[19] = p.threads.len().max(1) as u64;
             fields[21] = p.born / TICK; // when it was made
             fields[22] = size;
             fields[23] = resident;
             fields[24] = u64::MAX; // no limit on the memory in use
-            let mut line = format!("{} ({}) {}", p.pid, p.short_name(), state_of(w, p));
+            let mut line = format!(
+                "{} ({}) {}",
+                of.unwrap_or(p.pid),
+                name_of(w, p, of),
+                state_of(w, p, of)
+            );
             for (number, field) in fields.iter().enumerate().skip(3) {
                 match number {
-                    7 => line.push_str(&format!(" {}", *field as i64)),
+                    7 | 18 => line.push_str(&format!(" {}", *field as i64)),
                     _ => line.push_str(&format!(" {field}")),
                 }
             }
             line.push('\n');
             line.into_bytes()
         }
-        Source::Comm(pid) => match w.procs.get(pid) {
-            Some(p) => (p.short_name() + "\n").into_bytes(),
+        Source::Comm(pid, of) => match w.procs.get(pid) {
+            Some(p) => (name_of(w, p, of) + "\n").into_bytes(),
             None => Vec::new(),
         },
         Source::Cmdline(pid) => w
@@ -1739,6 +1857,18 @@ fn text_of(w: &mut World, source: Source) -> Vec<u8> {
                     .collect()
             })
             .unwrap_or_default(),
+        Source::Environ(pid) => {
+            let Some(space) = w.procs.get(pid).filter(|p| p.ended.is_none()).map(|p| p.space) else {
+                return Vec::new();
+            };
+            mem::with(w, space, |m, w| {
+                let place = m.environ.clone();
+                let mut text = alloc::vec![0; (place.end - place.start) as usize];
+                m.get(w, place.start, &mut text).map(|()| text)
+            })
+            .and_then(|text| text)
+            .unwrap_or_default()
+        }
         Source::Maps(pid) => {
             let Some(space) = w.procs.get(pid).filter(|p| p.ended.is_none()).map(|p| p.space) else {
                 return Vec::new();
@@ -1929,6 +2059,13 @@ pub fn release(w: &mut World, id: OpenId) {
     w.files.opens[id as usize].holders = 0;
     w.files.free_seats.push(id);
     crate::core::changed(w);
+}
+
+/// The numbers of all open files, also of those that lie in a waiting message. For /proc/net.
+pub fn all_ids(w: &World) -> Vec<OpenId> {
+    (0..w.files.opens.len() as OpenId)
+        .filter(|&id| w.files.seat(id).is_some())
+        .collect()
 }
 
 /// Runs `f` with an open file. While `f` runs, the object is not in the
@@ -3078,7 +3215,7 @@ fn put_bytes(
 }
 
 /// Copies bytes out of pieces of a program's memory: `to.len()` bytes from byte `from` of all pieces together.
-fn gather(
+pub(crate) fn gather(
     w: &mut World,
     space: crate::Space,
     pieces: &[IoVec],

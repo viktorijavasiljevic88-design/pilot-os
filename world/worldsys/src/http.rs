@@ -48,19 +48,20 @@
 //!
 //! # The socket calls
 //!
-//! They work on the three kinds of sockets that exist: one without another end
-//! (local.rs, `Lone`), a connection to a place (`Inet`), and one end of a pair
+//! They work on the four kinds of sockets that exist: one without another end
+//! (local.rs, `Lone`), a connection to a place (`Inet`), one end of a pair
 //! (pipes.rs, `Pair`), which is also what a connection between two programs of
-//! the world is. All have the trait `Socket` next to `files::Open`. What is
-//! not built is refused with the reason that Linux gives and is counted in
-//! `/proc/pilot/refused`: families and kinds of sockets, flags, options.
+//! the world is, and a datagram socket (dgram.rs, `Dgram`). All have the trait
+//! `Socket` next to `files::Open`. What is not built is refused with the
+//! reason that Linux gives and is counted in `/proc/pilot/refused`: families
+//! and kinds of sockets, flags, options.
 
 use crate::files::{self, IoVec, Open};
 use crate::linux::*;
-use crate::local::{Lone, Name};
+use crate::local::{self, Lone, Name};
 use crate::mem::{self, Memory};
 use crate::msg::{Get, Put};
-use crate::{Errno, Ino, Io, OpenId, Pid, Res, Tid, WAIT, World, calls, pipes};
+use crate::{Errno, Ino, Io, OpenId, Pid, Res, Tid, WAIT, World, calls, dgram, pipes};
 use abi::kinds::world as kind;
 use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
@@ -71,9 +72,11 @@ use alloc::vec::Vec;
 pub const AF_UNIX: u32 = 1;
 pub const AF_INET: u32 = 2;
 const SOCK_STREAM: u32 = 1;
+pub(crate) const SOCK_DGRAM: u32 = 2;
 const SOCK_NONBLOCK: u32 = O_NONBLOCK;
 const SOCK_CLOEXEC: u32 = O_CLOEXEC;
 const IPPROTO_TCP: u32 = 6;
+const IPPROTO_UDP: u32 = 17;
 const HTTP_PORT: u16 = 80;
 /// The first three bytes of the address of every place. The last one is its number.
 const NET: [u8; 3] = [10, 77, 0];
@@ -489,6 +492,10 @@ pub(crate) fn place_at(w: &World, ip: [u8; 4], port: u16) -> Option<u8> {
     (port == HTTP_PORT && w.core.places.iter().any(known)).then_some(ip[3])
 }
 
+pub(crate) fn is_place(w: &World, ip: [u8; 4]) -> bool {
+    place_at(w, ip, HTTP_PORT).is_some()
+}
+
 /// A socket (its node is `ino`) becomes a connection to a place. The step is
 /// that of the process that connects.
 pub(crate) fn to_place(
@@ -753,6 +760,10 @@ pub trait Socket {
     fn lone(&mut self) -> Option<&mut Lone> {
         None
     }
+    /// The datagram socket, if this is one.
+    fn dgram(&mut self) -> Option<&mut dgram::Dgram> {
+        None
+    }
 }
 
 /// The options that a program has set on a socket: (level, name, value).
@@ -776,6 +787,7 @@ const SOL_SOCKET: u32 = 1;
 const SO_REUSEADDR: u32 = 2;
 const SO_TYPE: u32 = 3;
 const SO_ERROR: u32 = 4;
+const SO_BROADCAST: u32 = 6;
 const SO_SNDBUF: u32 = 7;
 const SO_RCVBUF: u32 = 8;
 const SO_KEEPALIVE: u32 = 9;
@@ -793,14 +805,17 @@ const TCP_KEEPCNT: u32 = 6;
 /// work there is: bytes are never held back to be sent together (TCP_NODELAY);
 /// the other end is in this PC and cannot vanish without a word
 /// (SO_KEEPALIVE and its times); no address of an old connection stays
-/// blocked (SO_REUSEADDR; `bind` looks at it for sockets that share one). The size of the buffer for reading (SO_RCVBUF)
-/// changes nothing for a pair on Linux either (unix(7)), and an answer of the
-/// door waits here whatever its size. Last value: what `getsockopt` shows
-/// before the option is set.
-const KEPT: [(u32, u32, i32); 7] = [
+/// blocked (SO_REUSEADDR; `bind` looks at it for sockets that share one); no
+/// address of a world reaches all at once (SO_BROADCAST). The size of the
+/// buffer for reading (SO_RCVBUF) changes nothing for a pair on Linux either
+/// (unix(7)), an answer of the door waits here whatever its size, and for
+/// datagrams see dgram.rs. Last value: what `getsockopt` shows before the
+/// option is set.
+const KEPT: [(u32, u32, i32); 8] = [
     (SOL_SOCKET, SO_RCVBUF, pipes::PAIR_ROOM as i32),
     (SOL_SOCKET, SO_REUSEADDR, 0),
     (SOL_SOCKET, SO_KEEPALIVE, 0),
+    (SOL_SOCKET, SO_BROADCAST, 0),
     (IPPROTO_TCP, TCP_NODELAY, 0),
     (IPPROTO_TCP, TCP_KEEPIDLE, 7200),
     (IPPROTO_TCP, TCP_KEEPINTVL, 75),
@@ -808,15 +823,17 @@ const KEPT: [(u32, u32, i32); 7] = [
 ];
 
 const MSG_PEEK: u32 = 2;
+const MSG_TRUNC: u32 = 0x20;
 const MSG_DONTWAIT: u32 = 0x40;
 const MSG_WAITALL: u32 = 0x100;
+const MSG_CONFIRM: u32 = 0x800;
 const MSG_NOSIGNAL: u32 = 0x4000;
 const MSG_MORE: u32 = 0x8000;
 const MSG_CMSG_CLOEXEC: u32 = 0x4000_0000;
 
 /// What `socket` and `socketpair` ask first: the family, the kind, the
-/// protocol. Gives the flags (O_NONBLOCK, O_CLOEXEC).
-pub fn check_kind(w: &mut World, a: &[u64; 6], family: u32) -> Result<u32, Errno> {
+/// protocol. Gives the kind and the flags (O_NONBLOCK, O_CLOEXEC).
+pub fn check_kind(w: &mut World, a: &[u64; 6], family: u32) -> Result<(u32, u32), Errno> {
     let (wanted, kind, protocol) = (a[0] as u32, a[1] as u32, a[2] as u32);
     if wanted != family {
         // Also netlink: Node and npm go on without it (8.5).
@@ -824,21 +841,22 @@ pub fn check_kind(w: &mut World, a: &[u64; 6], family: u32) -> Result<u32, Errno
         return Err(EAFNOSUPPORT);
     }
     let flags = kind & (SOCK_NONBLOCK | SOCK_CLOEXEC);
-    if kind & !flags != SOCK_STREAM {
-        calls::refused_code(w, "socket_kind", (kind & !flags) as u64);
-        return Err(ESOCKTNOSUPPORT);
-    }
+    let kind = kind & !flags;
     // 0 = the usual one of the kind. For AF_UNIX the family's own number means the same.
-    let usual = if family == AF_INET {
-        IPPROTO_TCP
-    } else {
-        AF_UNIX
+    let usual = match (family, kind) {
+        (AF_INET, SOCK_STREAM) => IPPROTO_TCP,
+        (AF_INET, SOCK_DGRAM) => IPPROTO_UDP,
+        (_, SOCK_STREAM) => AF_UNIX,
+        _ => {
+            calls::refused_code(w, "socket_kind", kind as u64);
+            return Err(ESOCKTNOSUPPORT);
+        }
     };
     if protocol != 0 && protocol != usual {
         calls::refused_code(w, "socket_protocol", protocol as u64);
         return Err(EPROTONOSUPPORT);
     }
-    Ok(flags)
+    Ok((kind, flags))
 }
 
 /// Runs `f` with the socket behind a file number. ENOTSOCK if it is something else.
@@ -901,9 +919,11 @@ pub fn sys_getsockopt(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
         let number = |n: i32| Ok(Some(n.to_le_bytes().to_vec()));
         if level == SOL_SOCKET {
             match name {
+                SO_TYPE if socket.dgram().is_some() => return number(SOCK_DGRAM as i32),
                 SO_TYPE => return number(SOCK_STREAM as i32),
                 SO_ERROR => return number(socket.take_error(w)),
                 SO_DOMAIN => return number(socket.family() as i32),
+                SO_PROTOCOL if socket.dgram().is_some() => return number(IPPROTO_UDP as i32),
                 SO_PROTOCOL if socket.family() == AF_INET => return number(IPPROTO_TCP as i32),
                 SO_PROTOCOL => return number(0),
                 SO_ACCEPTCONN => {
@@ -923,7 +943,7 @@ pub fn sys_getsockopt(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
                 _ => {}
             }
         }
-        let Some(kept) = KEPT.iter().find(|k| (k.0, k.1) == (level, name)) else {
+        let Some(kept) = kept(socket, level, name) else {
             return Ok(None);
         };
         let set = &socket.options().set;
@@ -936,6 +956,14 @@ pub fn sys_getsockopt(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
     put_sized(w, t, a[3], a[4], &value, false)
 }
 
+/// The entry of an option in `KEPT`. A datagram socket has none of the options of TCP.
+fn kept(socket: &mut dyn Socket, level: u32, name: u32) -> Option<&'static (u32, u32, i32)> {
+    if level == IPPROTO_TCP && socket.dgram().is_some() {
+        return None;
+    }
+    KEPT.iter().find(|k| (k.0, k.1) == (level, name))
+}
+
 /// Counts an option that is not built. The code is the level and the name: `sockopt 0x10007`.
 fn no_option(w: &mut World, level: u32, name: u32) -> Errno {
     calls::refused_code(w, "sockopt", (level as u64) << 16 | name as u64);
@@ -944,10 +972,10 @@ fn no_option(w: &mut World, level: u32, name: u32) -> Errno {
 
 pub fn sys_setsockopt(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
     let (level, name, at, len) = (a[1] as u32, a[2] as u32, a[3], a[4] as u32);
-    let known = KEPT.iter().any(|k| (k.0, k.1) == (level, name));
     let room = (level, name) == (SOL_SOCKET, SO_SNDBUF);
     // Is it a socket at all, and one that can do this?
     let can = with_socket(w, t, a[0], |socket, w| {
+        let known = kept(socket, level, name).is_some();
         Ok(known || (room && socket.send_room(w, None).is_some()))
     })?;
     if !can {
@@ -990,15 +1018,50 @@ fn check_flags(w: &mut World, call: &'static str, flags: u32, known: u32) -> Res
     Err(EINVAL)
 }
 
+fn is_dgram(w: &mut World, id: OpenId) -> Result<bool, Errno> {
+    socket_of(w, id, |socket, _| Ok(socket.dgram().is_some()))
+}
+
+/// What recvfrom and recvmsg give.
+#[derive(Default)]
+struct Received {
+    /// What the call answers.
+    count: i64,
+    /// The sender of a datagram, as `sockaddr`. A stream does not say who sent
+    /// the bytes: the address is empty, as on Linux.
+    from: Vec<u8>,
+    /// Not all of the datagram had room.
+    cut: bool,
+}
+
 /// recvfrom and recvmsg: what the other end has sent, into pieces of memory.
-fn receive(w: &mut World, t: Tid, id: OpenId, pieces: &[IoVec], flags: u32) -> Res {
-    let known = MSG_PEEK | MSG_DONTWAIT | MSG_WAITALL | MSG_NOSIGNAL | MSG_CMSG_CLOEXEC;
+fn receive(
+    w: &mut World,
+    t: Tid,
+    id: OpenId,
+    pieces: &[IoVec],
+    flags: u32,
+) -> Result<Received, Errno> {
+    let dgram = is_dgram(w, id)?;
+    let more = if dgram { MSG_TRUNC } else { 0 };
+    let known = MSG_PEEK | MSG_DONTWAIT | MSG_WAITALL | MSG_NOSIGNAL | MSG_CMSG_CLOEXEC | more;
     check_flags(w, "recv_flags", flags, known)?;
     let waits = files::flags(w, id) & O_NONBLOCK == 0 && flags & MSG_DONTWAIT == 0;
     let want = pieces
         .iter()
         .fold(0u64, |sum, piece| sum.saturating_add(piece.len));
     let mut buffer = vec![0u8; want.min(65_536) as usize];
+    if dgram {
+        let (from, len) = dgram::receive(w, id, &mut buffer, flags & MSG_PEEK != 0, waits)?;
+        let n = len.min(buffer.len());
+        scatter(w, t, pieces, &buffer[..n])?;
+        let told = if flags & MSG_TRUNC != 0 { len } else { n };
+        return Ok(Received {
+            count: told as i64,
+            from,
+            cut: n < len,
+        });
+    }
     let got = socket_of(w, id, |socket, w| {
         let (there, ended) = socket.waiting(w);
         if flags & MSG_WAITALL != 0 && waits && there < buffer.len() && !ended {
@@ -1021,14 +1084,23 @@ fn receive(w: &mut World, t: Tid, id: OpenId, pieces: &[IoVec], flags: u32) -> R
         Io::Wait => return Err(EAGAIN),
         Io::Fail(e) => return Err(e),
     };
+    scatter(w, t, pieces, &buffer[..n])?;
+    Ok(Received {
+        count: n as i64,
+        ..Received::default()
+    })
+}
+
+/// Writes bytes into pieces of a program's memory, one after the other.
+fn scatter(w: &mut World, t: Tid, pieces: &[IoVec], bytes: &[u8]) -> Result<(), Errno> {
     let space = w.space_of(t)?;
     let mut done = 0;
     for piece in pieces {
-        let part = piece.len.min((n - done) as u64) as usize;
-        mem::put(w, space, piece.base, &buffer[done..done + part])?;
+        let part = piece.len.min((bytes.len() - done) as u64) as usize;
+        mem::put(w, space, piece.base, &bytes[done..done + part])?;
         done += part;
     }
-    Ok(n as i64)
+    Ok(())
 }
 
 pub fn sys_recvfrom(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
@@ -1037,13 +1109,11 @@ pub fn sys_recvfrom(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
         base: a[1],
         len: a[2],
     };
-    let n = receive(w, t, id, &[piece], a[3] as u32)?;
+    let got = receive(w, t, id, &[piece], a[3] as u32)?;
     if a[4] != 0 && a[5] != 0 {
-        // A stream does not say who sent the bytes: the address is empty, as on Linux.
-        let space = w.space_of(t)?;
-        mem::write(w, space, a[5], &0u32)?;
+        put_sized(w, t, a[4], a[5], &got.from, true)?;
     }
-    Ok(n)
+    Ok(got.count)
 }
 
 /// `struct msghdr` of Linux.
@@ -1059,28 +1129,57 @@ struct MsgHdr {
     flags: u64,
 }
 
-/// recvmsg: like readv. No address and nothing beside the bytes comes with a
-/// message, because `sendmsg` refuses to send anything else.
+/// recvmsg: like readv, with the sender of a datagram. Nothing beside the
+/// bytes comes with a message, because `sendmsg` refuses to send anything else.
 pub fn sys_recvmsg(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
     let id = files::open_of(w, t, a[0] as i32)?;
     let space = w.space_of(t)?;
     let mut head: MsgHdr = mem::read(w, space, a[1])?;
     let pieces = files::pieces_at(w, t, head.pieces, head.count)?;
-    let n = receive(w, t, id, &pieces, a[2] as u32)?;
-    (head.name_len, head.control_len, head.flags) = (0, 0, 0);
+    let got = receive(w, t, id, &pieces, a[2] as u32)?;
+    if head.name != 0 {
+        let n = got.from.len().min(head.name_len as u32 as usize);
+        mem::put(w, space, head.name, &got.from[..n])?;
+        head.name_len = got.from.len() as u64;
+    }
+    head.flags = if got.cut { MSG_TRUNC as u64 } else { 0 };
+    head.control_len = 0;
     mem::write(w, space, a[1], &head)?;
-    Ok(n)
+    Ok(got.count)
 }
 
-/// sendto: a write with flags. The address is not looked at: a stream is connected already.
+/// sendto: a write with flags. The address is for datagrams; a stream is connected already.
 pub fn sys_sendto(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
     let id = files::open_of(w, t, a[0] as i32)?;
-    let how = send_how(w, id, a[3] as u32)?;
     let piece = IoVec {
         base: a[1],
         len: a[2],
     };
+    if is_dgram(w, id)? {
+        return send_message(w, t, id, &[piece], (a[4], a[5]), a[3] as u32);
+    }
+    let how = send_how(w, id, a[3] as u32)?;
     files::write_pieces(w, t, id, &[piece], None, how)
+}
+
+/// sendto and sendmsg for a datagram. `to`: where the address lies and how
+/// long it is. It never waits, so MSG_DONTWAIT changes nothing; and there is
+/// no table of neighbours that MSG_CONFIRM could keep fresh.
+fn send_message(
+    w: &mut World,
+    t: Tid,
+    id: OpenId,
+    pieces: &[IoVec],
+    (at, len): (u64, u64),
+    flags: u32,
+) -> Res {
+    let known = MSG_DONTWAIT | MSG_NOSIGNAL | MSG_CONFIRM;
+    check_flags(w, "send_flags", flags, known)?;
+    let to = match at {
+        0 => Vec::new(),
+        at => local::address_at(w, t, at, len)?,
+    };
+    dgram::send(w, t, id, pieces, (at != 0).then_some(&to))
 }
 
 /// The flags of sendto and sendmsg, for a file number that must be a socket.
@@ -1107,7 +1206,11 @@ pub fn sys_sendmsg(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
         calls::refused_code(w, "sendmsg_beside", code);
         return Err(EINVAL);
     }
-    let how = send_how(w, id, a[2] as u32)?;
     let pieces = files::pieces_at(w, t, head.pieces, head.count)?;
+    if is_dgram(w, id)? {
+        let to = (head.name, head.name_len);
+        return send_message(w, t, id, &pieces, to, a[2] as u32);
+    }
+    let how = send_how(w, id, a[2] as u32)?;
     files::write_pieces(w, t, id, &pieces, None, how)
 }

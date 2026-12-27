@@ -831,7 +831,7 @@ pub(crate) fn join(
 /// socketpair: two ends that are joined to each other. Only the kind that
 /// Linux has too: AF_UNIX. Here only streams.
 pub fn sys_socketpair(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
-    let flags = http::check_kind(w, a, AF_UNIX)?;
+    let (_, flags) = http::check_kind(w, a, AF_UNIX)?;
     let pid = w.pid_of(t);
     let used = w.procs.get(pid).ok_or(ESRCH)?.fds.list().len();
     if used + 2 > files::FDS_MOST {
@@ -1152,6 +1152,14 @@ impl Open for EpollOpen {
     fn epoll(&mut self) -> Option<&mut Epoll> {
         Some(&mut self.set)
     }
+}
+
+/// The old call. Its number was once a size; now it must only be more than 0.
+pub fn sys_epoll_create(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
+    if (a[0] as i32) <= 0 {
+        return Err(EINVAL);
+    }
+    sys_epoll_create1(w, t, &[0; 6])
 }
 
 pub fn sys_epoll_create1(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {

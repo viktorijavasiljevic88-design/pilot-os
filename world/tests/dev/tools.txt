@@ -1,0 +1,77 @@
+-- curl
+curl 8.5.0
+a page
+a page
+302  0 0
+HTTP/1.1 200 OK
+Content-type: text/plain
+Content-Length: 7
+{"path": "/things", "type": "application/json", "agent": "curl", "length": 16, "body": "{\"a\": [1, 2, 3]}"}
+{"path": "/form", "type": "application/x-www-form-urlencoded", "agent": "curl", "length": 15, "body": "a=1&b=two words"}
+{"path": "/upload", "type": null, "agent": "curl", "length": 1988895, "body": "1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12\n13\n14\n15\n16\n1"}
+same
+three at once
+not there: 22
+nobody listens: 7
+no such name: 6
+a page
+ftp: 7
+too slow: 28
+-- jq
+{
+  "name": "pilot",
+  "worlds": [
+    {
+      "n": 1,
+      "mb": 64
+    },
+    {
+      "n": 0,
+      "mb": 1024
+    }
+  ],
+  "ok": true,
+  "x": null
+}
+[{"n":0,"mb":1024},{"n":1,"mb":64}]
+1: 64 MB
+0: 1024 MB
+1088
+1,64
+0,1024
+{
+  "hello": "you",
+  "n": 3.5
+}
+[true,"P_l_t OS 1",1]
+{"sum":55,"most":25}
+jq: parse error: Unfinished JSON term at EOF at line 2, column 0
+cut off: 5
+null
+nothing: 1
+/json
+-- make
+GNU Make 4.3
+tr a-z A-Z < one.low > one.up
+tr a-z A-Z < two.low > two.up
+tr a-z A-Z < three.low > three.up
+cat one.up two.up three.up > whole.txt
+done
+ONE
+TWO
+THREE
+done
+tr a-z A-Z < two.low > two.up
+cat one.up two.up three.up > whole.txt
+done
+rm -f *.up *.low whole.txt
+ONE
+TWO
+THREE
+before
+make: *** [Makefile:8: bad] Error 3
+code 2
+make: *** No rule to make target 'nothing'.
+code 2
+four at once
+the server: 143

@@ -48,6 +48,8 @@ pub const ELOOP: i32 = 40;
 pub const ENODATA: i32 = 61;
 pub const EOVERFLOW: i32 = 75;
 pub const ENOTSOCK: i32 = 88;
+pub const EDESTADDRREQ: i32 = 89;
+pub const EMSGSIZE: i32 = 90;
 pub const ENOPROTOOPT: i32 = 92;
 pub const EPROTONOSUPPORT: i32 = 93;
 pub const ESOCKTNOSUPPORT: i32 = 94;
@@ -177,6 +179,8 @@ pub const CALL_NAMES: &[(u64, &str)] = &[
     (133, "mknod"),
     (137, "statfs"),
     (138, "fstatfs"),
+    (140, "getpriority"),
+    (141, "setpriority"),
     (157, "prctl"),
     (158, "arch_prctl"),
     (162, "sync"),
@@ -191,6 +195,7 @@ pub const CALL_NAMES: &[(u64, &str)] = &[
     (201, "time"),
     (202, "futex"),
     (204, "sched_getaffinity"),
+    (213, "epoll_create"),
     (217, "getdents64"),
     (218, "set_tid_address"),
     (221, "fadvise64"),

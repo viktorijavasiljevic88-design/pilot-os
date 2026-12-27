@@ -1,0 +1,301 @@
+-- files
+-rw-r----- 1 root root 14 2026-01-02 03:04 a/x.txt
+0000000   b  \n   l   i   n   k  \n   x   .   t   x   t  \n
+0000015
+a:
+b
+link
+x.txt
+
+a/b:
+with space.md
+b
+link
+x.txt
+with space.md
+'with space.md'
+ls: cannot access 'nothing': No such file or directory
+ls: 2
+copy/x.txt 640 14 regular file
+copy/link 777 10 symbolic link
+copy/b 755 4096 directory
+1767323045
+renamed 'third' -> 'fourth'
+mv: not replacing 'copy/x.txt'
+a:
+b
+link
+x.txt
+
+copy:
+b
+link
+x.txt
+755
+../copy/x.txt
+/tmp/gnu/a/x.txt
+x
+a/b
+5
+1048576	big
+1.0M	big
+1048576
+part.aa
+part.ab
+part.ac
+part.ad
+joined
+ls: cannot access 'big': No such file or directory
+a/
+|-- b/
+|   `-- with\ space.md
+|-- link -> ../a/x.txt
+`-- x.txt
+copy/
+|-- b/
+|   `-- with\ space.md
+|-- link -> ../a/x.txt
+`-- x.txt
+rmdir: failed to remove 'a/b': Directory not empty
+rmdir: 1
+removed 'fourth/b/with space.md'
+removed 'fourth/link'
+removed 'fourth/x.txt'
+removed directory 'fourth'
+removed directory 'fourth/b'
+2
+same file
+/
+still here
+-- text
+1 + 2 + 3 + 4 + 5 + 6 + 7 + 8 + 9 + 10 + 11 + 12
+     1  11
+     2  10
+     3  09
+     4  08
+1 c 1
+2 b 3
+3 a 13
+1.2	1.9	1.10
+3M	2K	1K
+      2 x
+      1 y
+b:c
+ifmmp
+k v w
+2
+3
+abcde
+fgh
+      3       3
+1.0M
+1.5K
+a    bb
+ccc  d
+cba
+wo
+hree
+./a/x.txt:2:two
+./copy/x.txt:2:two
+3
+grep: 1
+x1
+two
+2c2
+< two
+---
+> TWO
+noe
+root-0-29
+OK 1970-01-01 <b><c>
+ 3.14|ab  |ff
+2026-12-28 08:00 Monday
+Fri Jan  2 00:00:00 1970
+1
+ 68 69 0a
+00000000  68 69 0a                                          |hi.|
+00000003
+hello
+e09c0410e086d5c73118eb2200d6c15b  -
+b2ef07f1e2b1b58e
+3883046346 14
+9f7179b167d14315
+360: 2 2 2 3 3 5
+42
+a\ b
+./a/x.txt.old:2:two
+./a/x.txt:2:TWO
+./copy/x.txt:2:two
+./hard:2:two
+a/b/with space.md
+a/x.txt
+a/x.txt.old
+copy/b/with space.md
+copy/x.txt
+deep/er/tool
+hard
+part.aa
+part.ab
+part.ac
+part.ad
+1
+patch: 0
+patching file a/x.txt
+Reversed (or previously applied) patch detected!  Assume -R? [n] 
+Apply anyway? [n] 
+Skipping patch.
+1 out of 1 hunk ignored -- saving rejects to file a/x.txt.rej
+ONE
+@@ -1,3 +1,3 @@
+-one
+-two
++ONE
++TWO
+ three
+ONE
+TWO
+three
+a/x.txt a/x.txt.old differ: char 1, line 1
+-- finding
+x.txt 14 640
+x.txt 14 640
+with space.md
+with space.md
+./a/b/with space.md ./a/x.txt
+./a/x.txt.old ./a/x.txt.rej
+./copy/b/with space.md ./copy/x.txt
+.
+./a
+./copy
+./deep
+0
+a/b/with space.md
+a/x.txt
+a/x.txt.rej
+all three
+- a
+- b
+- c
+-- archives
+a/
+a/b/
+a/b/with space.md
+tar
+a
+copy
+z
+ONE
+7
+a/
+a/b/
+a/b/with space.md
+a/link
+a/x.txt
+a/x.txt.rej
+Only in a: x.txt.old
+ONE
+1
+whole
+three
+3
+a/x.txt:      ASCII text
+t.tgz:        gzip compressed data
+t.zip:        Zip archive data
+/usr/bin/ldd: Bourne-Again shell script
+application/gzip
+text/plain
+-- processes
+mine
+sleep           sleep 30                    S      0
+sleep           sleep 31                    S      0
+2
+2
+sleep 30
+sleep 31
+there
+T
+S
+pkill: 143
+kill: 143
+late
+timeout: 124
+killed: 137
+5
+locked
+free
+3
+A=1
+none
+line
+x
+x
+x
+y
+y
+not a tty
+root
+root
+/root
+/tmp/gnu
+B=two words
+A=1
+1
+0::/
+same name
+1
+3
+1
+1
+1
+1
+killall: 1
+watch
+3
+   3 python3
+      3 python3
+2
+   2
+threads: 143
+-- sockets
+Proto Recv-Q Send-Q Local Address Foreign Address State PID/Program name 
+tcp 0 0 127.0.0.1:TO 0.0.0.0:* LISTEN PID/python3 
+tcp 0 0 127.0.0.1:TO 127.0.0.1:FROM ESTABLISHED PID/python3 
+tcp 5 0 127.0.0.1:FROM 127.0.0.1:TO ESTABLISHED PID/python3 
+Proto Recv-Q Send-Q Local Address Foreign Address State PID/Program name 
+udp 0 0 127.0.0.1:PORT 0.0.0.0:* PID/python3 
+1
+python3 3u IPv4 (LISTEN) 0
+python3 4u IPv4 (ESTABLISHED) 1
+python3 5u IPv4 (ESTABLISHED) 1
+python3 6u IPv4 127.0.0.1:PORT 0
+PID
+ PIDLISTEN 127.0.0.1:TO
+5
+fuser: 137
+0
+-- others
+a=1,b=2
+a
+3
+ONE
+10
+2|y
+a,b
+2,y
+t
+33
+ba7816bf8f01cfea
+secret
+subject=CN = localhost
+2
+127.0.0.1
+root:x:0:0:root:/root:/bin/sh
+4096
+	libc.so.6 => /lib/x86_64-linux-gnu/libc.so.6
+ONE
+ 033   [   3   1   m
+/usr/bin/ls
+cd is a shell builtin
+/usr/bin/dash
+/usr/bin/gawk
+/tmp/gnu

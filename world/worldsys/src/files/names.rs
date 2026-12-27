@@ -560,13 +560,23 @@ fn no_attribute(w: &mut World, t: Tid, name_at: u64) -> Res {
     }
 }
 
+/// The file whose attributes a call asks for. What lies in /proc can have none
+/// at all, and says so in another way than a file that only has none.
+fn may_have(w: &mut World, t: Tid, path_at: u64, flags: u32) -> Result<(), Errno> {
+    match named(w, t, AT_FDCWD, path_at, flags) {
+        Err(EPERM) => Err(EOPNOTSUPP), // the link /proc/PID/fd/N itself, which is no node
+        Ok(ino) if w.files.node(ino)?.fixed => Err(EOPNOTSUPP),
+        other => other.map(|_| ()),
+    }
+}
+
 pub fn sys_getxattr(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
-    named(w, t, AT_FDCWD, a[0], 0)?;
+    may_have(w, t, a[0], 0)?;
     no_attribute(w, t, a[1])
 }
 
 pub fn sys_lgetxattr(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
-    named(w, t, AT_FDCWD, a[0], AT_SYMLINK_NOFOLLOW)?;
+    may_have(w, t, a[0], AT_SYMLINK_NOFOLLOW)?;
     no_attribute(w, t, a[1])
 }
 
@@ -577,11 +587,19 @@ pub fn sys_fgetxattr(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
 
 /// The names of all extended attributes of a file: none, so 0 bytes.
 pub fn sys_listxattr(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
-    named(w, t, AT_FDCWD, a[0], 0).map(|_| 0)
+    none_of(may_have(w, t, a[0], 0))
 }
 
 pub fn sys_llistxattr(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
-    named(w, t, AT_FDCWD, a[0], AT_SYMLINK_NOFOLLOW).map(|_| 0)
+    none_of(may_have(w, t, a[0], AT_SYMLINK_NOFOLLOW))
+}
+
+/// A list without a name in it, also for what can have no attributes.
+fn none_of(found: Result<(), Errno>) -> Res {
+    match found {
+        Ok(()) | Err(EOPNOTSUPP) => Ok(0),
+        Err(e) => Err(e),
+    }
 }
 
 pub fn sys_flistxattr(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {

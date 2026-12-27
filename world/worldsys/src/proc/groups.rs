@@ -70,6 +70,54 @@ pub fn sys_getpgrp(w: &mut World, t: Tid, _a: &[u64; 6]) -> Res {
     sys_getpgid(w, t, &[0; 6])
 }
 
+/// The processes that `getpriority` and `setpriority` mean: one, a group, or all of a user.
+fn meant(w: &World, t: Tid, which: u64, who: u64) -> Result<Vec<Pid>, Errno> {
+    const PROCESS: u32 = 0;
+    const GROUP: u32 = 1;
+    const USER: u32 = 2;
+    let own = w.procs.get(w.pid_of(t)).ok_or(ESRCH)?;
+    let found: Vec<Pid> = match (which as u32, who as u32) {
+        (PROCESS, 0) => alloc::vec![own.pid],
+        // The number of a thread means its whole process.
+        (PROCESS, n) => match named(w, t, n as u64) {
+            Ok(pid) => alloc::vec![pid],
+            Err(_) => w.core.thread(n).map(|one| one.pid).into_iter().collect(),
+        },
+        (GROUP, n) => {
+            let group = if n == 0 { own.pgid } else { n };
+            let all = w.procs.table.values();
+            all.filter(|p| p.pgid == group).map(|p| p.pid).collect()
+        }
+        (USER, 0) => w.procs.table.keys().copied().collect(),
+        (USER, _) => Vec::new(),
+        _ => return Err(EINVAL),
+    };
+    if found.is_empty() {
+        return Err(ESRCH);
+    }
+    Ok(found)
+}
+
+/// getpriority: 20 less the number of `nice`, so that no answer is below 0. Of several, the highest.
+pub fn sys_getpriority(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
+    let found = meant(w, t, a[0], a[1])?;
+    let nice = found
+        .iter()
+        .filter_map(|&pid| w.procs.get(pid))
+        .map(|p| p.nice);
+    Ok((20 - nice.min().unwrap_or(0)) as i64)
+}
+
+/// setpriority: the number is kept, told and handed on to children. Who runs
+/// next does not depend on it (contract, 8.4).
+pub fn sys_setpriority(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
+    let nice = (a[2] as i32).clamp(-20, 19);
+    for pid in meant(w, t, a[0], a[1])? {
+        w.procs.get_mut(pid).ok_or(ESRCH)?.nice = nice;
+    }
+    Ok(0)
+}
+
 /// setsid: a new session with a new group, and the caller leads both.
 pub fn sys_setsid(w: &mut World, t: Tid, _a: &[u64; 6]) -> Res {
     let pid = w.pid_of(t);

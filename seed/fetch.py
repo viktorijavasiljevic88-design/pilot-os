@@ -21,6 +21,7 @@ What it does, in this order:
      etc/passwd, etc/group      one user: root
      etc/hosts                  localhost; the world kernel writes the places (8.6)
      etc/nsswitch.conf          "hosts: files" (8.6)
+     etc/os-release             the name of the system (8.6)
    Rights are made the same on every machine: folders 755 (tmp 1777, root 700),
    files 644, bin/busybox 755.
 3. Proves appendix B on real Linux: runs /bin/sh /root/shell-test.sh with the
@@ -69,7 +70,7 @@ OUTPUT_LEN = 111
 OUTPUT_SHA256 = "3482ae9b7bffff5dadec67e50e9352f5c555d83cbf4e8616da3b9210fec04e09"
 
 # Our own files in seed/busybox. They are in git. Everything else is made here.
-OWN_FILES = ["root/shell-test.sh", "etc/passwd", "etc/group", "etc/hosts", "etc/nsswitch.conf"]
+OWN_FILES = ["root/shell-test.sh", "etc/passwd", "etc/group", "etc/hosts", "etc/nsswitch.conf", "etc/os-release"]
 # Folders that the links live in. fetch.py owns them completely.
 LINK_FOLDERS = ["bin", "sbin", "usr/bin", "usr/sbin"]
 # Empty folders, with their rights.

@@ -199,13 +199,14 @@ async function threads() {
   port1.close();
   const waiter = new Worker(`const { workerData: s } = require('worker_threads'); const c = new Int32Array(s);
     const said = Atomics.wait(c, 1, 0, 5000); require('worker_threads').parentPort.postMessage([said, c[1], Atomics.wait(c, 2, 0, 50)]);`, { eval: true, workerData: shared });
+  const gone = new Promise((done) => waiter.once('exit', done)); // from the start: it may end before anybody asks
   await new Promise((done) => waiter.once('online', done));
   await sleep(50);
   Atomics.store(cells, 1, 7);
   Atomics.notify(cells, 1);
   const [said, seen, late] = await new Promise((done) => waiter.once('message', done));
   say(['ok', 'not-equal'].includes(said), seen, late);
-  await new Promise((done) => waiter.once('exit', done));
+  await gone;
   const bad = new Worker('throw new TypeError("from a thread")', { eval: true });
   say(await new Promise((done) => bad.on('error', (e) => done(`${e.name}: ${e.message}`))));
   const endless = new Worker('for (;;);', { eval: true });

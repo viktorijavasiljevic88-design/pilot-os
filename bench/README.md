@@ -21,7 +21,7 @@ python3 bench/run.py W00                  test W00 on out/world-slice/: BusyBox 
 python3 bench/run.py W01                  test W01 on out/agent-slice/: an MCP client works in world 0
 python3 bench/run.py W02                  test W02 on out/agent-slice/: the power fails, and the work goes on
 python3 bench/run.py W03                  test W03 on out/node-slice/: Node and npm in world 0
-python3 bench/run.py W04                  test W04 on out/dev-slice/: bash, git and Python in world 0
+python3 bench/run.py W04                  test W04 on out/dev-slice/: bash, git, Python and the usual commands in world 0
 python3 bench/run.py --broken             every broken build of every test of Pilot OS
 python3 bench/run.py selftest             the harness tests itself; needs no kernel
 python3 bench/run.py --broken selftest    the test of the test: every check of T00 must be able to fail
@@ -40,7 +40,7 @@ The exit code is 0 if every run ended as expected, else 1.
 
 Times on the machine where this was written (no hardware help for QEMU):
 `T00` 11 s, `--broken T00` 25 to 35 s with the build, `W00` 16 s, `W01` 21 s,
-`W02` 30 s, `W03` 64 s, `W04` 67 s, `selftest` 25 s,
+`W02` 30 s, `W03` 64 s, `W04` about 90 s, `selftest` 25 s,
 `--broken selftest` under 3 minutes. These are not promises.
 
 ## What a run leaves behind
@@ -114,9 +114,9 @@ refused, and Node needs it: check 1).
 
 ## Test W04, "git and Python work"
 
-W04 uses the image `out/dev-slice/`: the world of W03 with bash, git and Python,
-too. It is `tests/w04_git_python.py`. Three long scripts must print what they
-print on Linux, byte for byte. Then the power fails while one script makes 60
+W04 uses the image `out/dev-slice/`: the world of W03 with bash, git, Python and
+the usual commands, too. It is `tests/w04_git_python.py`. Five long scripts must
+print what they print on Linux, byte for byte. Then the power fails while one script makes 60
 commits and a Python program writes 300 rows into a database. Both must go on
 after the next start, and every commit and every row must be there once.
 

@@ -37,9 +37,14 @@
         "python3 seed/fetch_npm.py" fetches, too.
 
     python3 tools/build.py dev-slice [--bad NAME]
-        The image out/dev-slice/: the same, and world 0 also has bash, git and
-        Python: what an agent such as Claude Code uses every day. Needs the
+        The image out/dev-slice/: the same, and world 0 also has bash, git,
+        Python, curl, jq and make: what a coding agent uses every day. Needs the
         files that "python3 seed/fetch_dev.py" fetches, too.
+
+    python3 tools/build.py package [--bad NAME]
+        The image out/package/: the same with a small server and the npm
+        packages it needs. tools/package/make.py calls this and makes a
+        folder of it that a person can take to their own PC.
 
     python3 tools/build.py devtest NAME screen=hello port=ticker [--world FILE]
         An image for the kernel's own tests (kernel/devtests): the real boot
@@ -146,7 +151,7 @@ IMAGES = {
     "world-slice": {"screen": "screen", "history": "history", "door": "doorlist"},
     "agent-slice": {"screen": "screen", "history": "history", "door": "door", "port": "port"},
 }
-IMAGES["node-slice"] = IMAGES["dev-slice"] = IMAGES["agent-slice"]
+IMAGES["node-slice"] = IMAGES["dev-slice"] = IMAGES["package"] = IMAGES["agent-slice"]
 
 # The disk of an image with the real world kernel: a file for the image tool
 # (section 15.2), a file of its seed that must have been fetched, and how. The
@@ -157,6 +162,7 @@ DISKS = {
     "agent-slice": BUSYBOX,
     "node-slice": ("images/node.json", "seed/npm/usr/bin/node", "python3 seed/fetch.py, then python3 seed/fetch_npm.py"),
     "dev-slice": ("images/dev.json", "seed/dev/bin/bash", "python3 seed/fetch.py, then fetch_npm.py and fetch_dev.py in the same folder"),
+    "package": ("images/package.json", "seed/package/root/demo/server.js", "python3 tools/package/make.py, which also calls this"),
 }
 
 # The four shared crates. "check" compiles them for the bare target by name,
@@ -578,14 +584,15 @@ def command_selftest(args):
 
 def main():
     parser = argparse.ArgumentParser(description="The one official way to build Pilot OS.", epilog="See the top of this file for more.")
-    commands = parser.add_subparsers(dest="command", required=True, metavar="check | first-light | world-slice | agent-slice | node-slice | dev-slice | devtest | selftest")
+    commands = parser.add_subparsers(dest="command", required=True, metavar="check | first-light | world-slice | agent-slice | node-slice | dev-slice | package | devtest | selftest")
     for name, run, text in (
         ("check", command_check, "compile every crate for its target"),
         ("first-light", command_first_light, "build out/first-light/disk.img and vars.fd"),
         ("world-slice", command_world_slice, "build out/world-slice/: BusyBox runs in world 0"),
         ("agent-slice", command_world_slice, "build out/agent-slice/: an MCP client works in world 0"),
         ("node-slice", command_world_slice, "build out/node-slice/: the same, with Node and npm"),
-        ("dev-slice", command_world_slice, "build out/dev-slice/: the same, with bash, git and Python, too"),
+        ("dev-slice", command_world_slice, "build out/dev-slice/: the same, with bash, git, Python, curl, jq and make, too"),
+        ("package", command_world_slice, "build out/package/: the disk of the folder that tools/package/make.py makes"),
         ("devtest", command_devtest, "build out/devtest-NAME/ with test programs from kernel/testprogs"),
     ):
         one = commands.add_parser(name, help=text)

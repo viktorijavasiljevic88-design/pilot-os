@@ -154,6 +154,8 @@ pub struct Proc {
     pub cpu_children: u64,
     /// prctl: the signal it gets when its parent ends (0 = none), and two flags it keeps.
     pub pdeath: u32,
+    /// What `nice` has given it: -20 to 19. It is told, and a child gets it, too.
+    pub nice: i32,
     pub dumpable: bool,
     pub no_new_privs: bool,
 }
@@ -161,9 +163,14 @@ pub struct Proc {
 impl Proc {
     /// Its name as text, for /proc and for the note of a full world.
     pub fn short_name(&self) -> String {
-        let end = self.name.iter().position(|&c| c == 0).unwrap_or(15);
-        String::from_utf8_lossy(&self.name[..end]).into_owned()
+        name_as_text(&self.name)
     }
+}
+
+/// The name of a process or a thread as text: up to its first zero.
+pub fn name_as_text(name: &[u8; 16]) -> String {
+    let end = name.iter().position(|&c| c == 0).unwrap_or(15);
+    String::from_utf8_lossy(&name[..end]).into_owned()
 }
 
 fn first_limits() -> [[u64; 2]; LIMITS] {
@@ -305,6 +312,7 @@ pub fn spawn(w: &mut World, s: Spawn) -> Result<Pid, Errno> {
         cpu_gone: 0,
         cpu_children: 0,
         pdeath: 0,
+        nice: 0,
         dumpable: true,
         no_new_privs: false,
     };
@@ -358,6 +366,9 @@ pub fn end_process(w: &mut World, pid: Pid, status: i32) {
     let mut fds = core::mem::take(&mut proc.fds);
     let (space, parent, exit_signal) = (proc.space, proc.parent, proc.exit_signal);
     let mut cpu = 0;
+    if threads.len() > 1 {
+        files::threads_changed(w, pid);
+    }
     for t in threads {
         // A lock in memory that it shares with other processes must not stay locked.
         let locks = w.core.thread(t).map_or(0, |thread| thread.robust_list);
@@ -833,6 +844,7 @@ fn leave(w: &mut World, t: Tid) {
         proc.cpu_gone += cpu;
     }
     crate::core::end_thread(w, t);
+    files::threads_changed(w, pid);
     if clear_tid != 0 && mem::write(w, space, clear_tid, &0u32).is_ok() {
         let word = futex_word(w, space, clear_tid, 0);
         futex_wake(w, space, word, 1, u32::MAX);
@@ -1052,6 +1064,7 @@ fn thread(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
     if flags & CLONE_CHILD_CLEARTID != 0 {
         new.clear_tid = child_tid;
     }
+    files::threads_changed(w, pid);
     Ok(tid as i64)
 }
 
@@ -1148,6 +1161,7 @@ fn fork(w: &mut World, t: Tid, stack: u64, a: &[u64; 6], share: bool, lends: boo
         cpu_gone: 0,
         cpu_children: 0,
         pdeath: 0,
+        nice: parent.nice,
         dumpable: parent.dumpable,
         no_new_privs: parent.no_new_privs,
     };

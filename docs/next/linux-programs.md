@@ -178,7 +178,7 @@ UB6 and UB7 are tests A1 and A2 of [any-ai.md](any-ai.md), section 10, which is 
 - 15 that the rung's own scripts need (measured by the checker of this plan, section 2.2): `fchdir symlinkat linkat fchmodat mkdirat creat fchownat fstatfs`; `inotify_init`, so that the inotify group is whole (rule 3); and the six calls that read extended attributes, `listxattr llistxattr flistxattr getxattr lgetxattr fgetxattr`, which answer "no attributes". The research's own traces of shell tools and of pip hold most of them.
 - 13 added by rule and not yet run under the filter. By rule 2a: `alarm`, `pause`, `sync`, and with `alarm` the whole timer group `timer_create timer_settime timer_gettime timer_delete timer_getoverrun` (the tool `timeout` uses it). For owners of files: `chown lchown`, which like `fchownat` always succeed for user 0 until rung C checks rights; GNU tar and `cp -a` restore owners and failed without them. For named pipes: `mknodat`, for pipes only. With `sync`: `syncfs` and `msync` (section 3.5).
 
-**Built so far (27 December 2026):** all 153, and 21 calls more. Missing are named pipes from `mknodat`, and most of the special files below. bash, git and Python pass our own scripts, not yet UB1 to UB3 as they stand above. A project with React, TypeScript and Vite gives the same files as on Linux: [../build-notes/tools.md](../build-notes/tools.md).
+**Built so far (27 December 2026):** all 153, and 24 calls more. Missing are named pipes from `mknodat`, and some of the special files below (`cgroup`, `mountinfo`, `statm` and those of `/dev` are there). bash, git, Python and the usual GNU tools pass our own scripts, not yet UB1 to UB3 as they stand above. A project with React, TypeScript and Vite gives the same files as on Linux: [../build-notes/tools.md](../build-notes/tools.md).
 
 **Stay refused on rung B.** For each: who asked for it and passed without it.
 
@@ -201,7 +201,7 @@ UB6 and UB7 are tests A1 and A2 of [any-ai.md](any-ai.md), section 10, which is 
 | `fcntl` | F_GETFD F_SETFD F_GETFL F_SETFL F_DUPFD F_DUPFD_CLOEXEC F_SETLK F_GETLK F_GETPIPE_SZ. Codex set 800 record locks in one turn |
 | `prctl` | PR_SET_NAME, PR_GET_NAME, PR_SET_PDEATHSIG; PR_SET_VMA may answer -22; PR_GET_MDWE answers 0 and PR_SET_MDWE answers -22, as Linux before 6.3 does. Claude Code passed with that answer (section 2.2) |
 | `madvise` | DONTNEED (must give zeros), FREE, DONTFORK, DOFORK, WILLNEED, NORMAL, NOHUGEPAGE, POPULATE_READ, POPULATE_WRITE (all seen in the Claude Code turn). WIPEONFORK answers -22 until it really wipes |
-| `socket` | AF_UNIX stream, with `bind`, `listen`, `accept4`, `connect`, `socketpair`; AF_INET stream to a place and to 127.0.0.1; AF_INET datagram only for `connect` and `getsockname`. Every other family answers -97 (CH-13) |
+| `socket` | AF_UNIX stream, with `bind`, `listen`, `accept4`, `connect`, `socketpair`; AF_INET stream to a place and to 127.0.0.1; AF_INET datagrams between programs of the world (first-version.md, 8.7). Every other family answers -97 (CH-13) |
 | `setsockopt` | TCP_NODELAY, SO_KEEPALIVE, TCP_KEEPIDLE, TCP_KEEPINTVL, TCP_KEEPCNT, TCP_USER_TIMEOUT answer 0; `getsockopt` SO_ERROR works |
 | `prlimit64` | RLIMIT_STACK, RLIMIT_NOFILE, RLIMIT_NPROC, RLIMIT_AS: read, and write without effect (a listed exception of rule 2) |
 | `mmap` without an address | the world kernel places the mapping top down below the stack, as Linux does. Programs and their checkers rely on where memory lands (research-2, Linux programs, recommendation, point 1). UB3 and UB8 show it |

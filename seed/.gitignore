@@ -22,3 +22,7 @@
 # seed/dev: made by fetch_dev.py from seed/npm, bash, git, Python and the
 # shared libraries that they need.
 /dev/
+
+# seed/package: made by tools/package/make.py from seed/dev, our small server
+# and the npm packages that it needs.
+/package/

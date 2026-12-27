@@ -16,6 +16,9 @@ not a place, an address: ENETUNREACH ECONNREFUSED ENETUNREACH
 a place, another port: ENETUNREACH
 IPv6: EAFNOSUPPORT
 the ends of a connection: 10.77.0.2 80 IPv4 10.77.0.254 true
+datagrams inside: FIVE FOUR ONE THREE TWO
+a datagram to a place: ECONNREFUSED [ 'datagram_to_place 0x35 1' ]
+a datagram to another address: ENETUNREACH
 wget: GET /w | connection=close host=echo.test user-agent=pilot | 0 e3b0c442 | 1
 /etc/hosts: 127.0.0.1 localhost | 10.77.0.1 registry.npmjs.org npm | 10.77.0.2 echo.test echo | 10.77.0.3 dead.test dead
 os.networkInterfaces: ERR_SYSTEM_ERROR

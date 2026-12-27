@@ -75,6 +75,7 @@ use alloc::boxed::Box;
 use alloc::collections::{BTreeMap, VecDeque};
 use alloc::vec;
 use alloc::vec::Vec;
+use core::ops::Range;
 
 pub const PAGE: u64 = 4096;
 
@@ -675,6 +676,8 @@ pub struct Memory {
     /// The start and the present end of the program's data segment (brk).
     pub brk_start: u64,
     pub brk: u64,
+    /// Where the texts of the environment lie that the program was started with.
+    pub environ: Range<u64>,
     /// Counts how often the kernel's tables of this space were emptied.
     epoch: u64,
     /// `Mems.lost` when this memory last looked.
@@ -716,6 +719,7 @@ impl Memory {
             own_pages: 0,
             brk_start: 0,
             brk: 0,
+            environ: 0..0,
             epoch: 0,
             lost_seen: w.mem.lost,
             recent: VecDeque::new(),
@@ -2084,6 +2088,7 @@ impl Memory {
         let mut child = Memory::new(w)?;
         child.brk_start = self.brk_start;
         child.brk = self.brk;
+        child.environ = self.environ.clone();
         child.peer = Some(self.space);
         // The parent may not write its pages any more without a copy.
         let mut read_only: Vec<MapEntry> = Vec::new();

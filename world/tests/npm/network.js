@@ -5,6 +5,7 @@
 'use strict';
 const http = require('http');
 const net = require('net');
+const dgram = require('dgram');
 const cp = require('child_process');
 
 const say = (...words) => console.log(...words);
@@ -30,6 +31,26 @@ function raw(host, port, text) {
     line.on('data', (d) => { all += d; });
     line.on('error', (e) => done(`error ${e.code}`));
     line.on('close', () => done(all));
+  });
+}
+
+/** Five words to a datagram server in this program, and what comes back, sorted: each send looks the name up for itself. */
+function datagrams() {
+  return new Promise((done) => {
+    const server = dgram.createSocket('udp4'), client = dgram.createSocket('udp4'), back = [];
+    server.on('message', (text, from) => server.send(text.toString().toUpperCase(), from.port, from.address));
+    client.on('message', (text) => { if (back.push(text.toString()) === 5) { client.close(); server.close(); done(back.sort().join(' ')); } });
+    server.bind(0, () => { for (const word of ['one', 'two', 'three', 'four', 'five']) client.send(word, server.address().port, 'localhost'); });
+  });
+}
+
+/** The error that a datagram to another computer gives. */
+function datagramTo(host) {
+  return new Promise((done) => {
+    const line = dgram.createSocket('udp4');
+    const failed = (e) => { line.close(); done(e.code); };
+    line.on('error', failed);
+    line.connect(53, host, (e) => { if (e) failed(e); else line.send('x'); });
   });
 }
 
@@ -73,6 +94,9 @@ function raw(host, port, text) {
       done();
     });
   });
+  say('datagrams inside:', await datagrams());
+  say('a datagram to a place:', await datagramTo('echo.test'), require('fs').readFileSync('/proc/pilot/refused', 'utf8').match(/datagram.*/g));
+  say('a datagram to another address:', await datagramTo('93.184.215.14'));
   say('wget:', cp.spawnSync('sh', ['-c', 'wget -q -O - http://echo/w; echo; wget -q -O - http://nowhere.test/; echo $?'], { encoding: 'utf8' }).stdout.trim().split('\n').join(' | '));
   say('/etc/hosts:', require('fs').readFileSync('/etc/hosts', 'utf8').trim().split('\n').join(' | '));
   let networks;

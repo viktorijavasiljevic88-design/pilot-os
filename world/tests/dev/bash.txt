@@ -1,11 +1,9 @@
 3 b c 2 b c d
 lines 3: x y z
---- /dev/fd/63
-+++ /dev/fd/62
-@@ -1,2 +1,2 @@
- 1
--2
-+3
+2c2
+< 2
+---
+> 3
 diff gives 1
 THROUGH A PIPE
 123 abc

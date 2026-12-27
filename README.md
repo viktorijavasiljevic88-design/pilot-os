@@ -12,7 +12,7 @@ What works today:
 - After each step the whole inner computer is saved on the disk, running programs included, and the agent can go back to an earlier step. If it wrecks its own system, the last good moment comes back by itself.
 - If the power goes, the system starts again where it was. In our test a Node program counts, the PC is switched off in the middle, and after the next start the program goes on and ends well, with no number lost and none twice. A web server that ran beside it goes on too, without being started again.
 - Everything the agent does is written into a record that only grows. A changed bit in it, or an older copy of the whole disk, is noticed at the next start.
-- Unchanged Node 22, npm 10, bash 5.2, git 2.43 and Python 3.12 run on our own kernel. Long test scripts for bash, git and Python print the same as on Linux. There is no network yet, so npm can only install what is already inside.
+- Unchanged Node 22, npm 10, bash 5.2, git 2.43, Python 3.12, curl 8.5, jq 1.7 and GNU make 4.3 run on our own kernel, and so do the usual commands: `ls`, `grep`, `sed`, `find`, `tar`, `ps`, `top`, `lsof`, `sqlite3`, `perl`, `rg` and about 200 more. Long test scripts for them print the same as on Linux. There is no network yet, so npm can only install what is already inside.
 - In another test the PC is switched off while a script makes 60 git commits and a Python program fills a database. After the next start both go on, and every commit and every row is there once.
 - A server inside the inner computer can be reached by the other programs there on `localhost`, as an agent does it when it tests a web program. Nobody outside can reach it.
 - In the test bench, where our Linux layer runs as a normal program on Linux: a project with React 19, TypeScript and Vite 7. `npm ci` over a network, the type check and the build give the same files as on Linux. The development server runs, and when the agent changes a file the browser gets the new page.
@@ -82,12 +82,19 @@ python3 tools/build.py node-slice      builds the image
 python3 bench/run.py W03               Node and npm at work, a power cut, and back to the moment before npm install
 ```
 
-With bash, git and Python, too (after the two `fetch` commands above; about 20 MB more of downloads):
+With bash, git, Python, curl, jq, make and the usual commands of GNU and others, too (after the two `fetch` commands above; about 40 MB more of downloads):
 
 ```
-python3 seed/fetch_dev.py              fetches bash, git and Python and checks them
+python3 seed/fetch_dev.py              fetches these programs and checks them
 python3 tools/build.py dev-slice       builds the image
-python3 bench/run.py W04               the three at work, a power cut in the middle of 60 commits, and back
+python3 bench/run.py W04               the programs at work, a power cut in the middle of 60 commits, and back
+```
+
+To try it by hand, or to connect an MCP client such as Claude Code (the texts in the folder are in Albanian for now, with a part in English for Claude Code):
+
+```
+python3 tools/package/make.py          makes out/package/pilot-os-try/, a folder with all that is needed beside QEMU and Python
+python3 tools/package/play.py out/package/pilot-os-try     plays the person: npm install, a server, two power cuts, a wrecked system, and back
 ```
 
 `npm install` over a network, in the test bench:

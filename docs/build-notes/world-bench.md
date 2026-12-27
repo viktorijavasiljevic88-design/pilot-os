@@ -37,7 +37,7 @@ The three builders who come next start from this file.
 | File or folder | What it is |
 |---|---|
 | `seed/fetch.py` | fetches BusyBox, checks it, builds `seed/busybox`, proves appendix B on Linux |
-| `seed/busybox/` | the first files of a world. In git: `root/shell-test.sh`, `etc/passwd`, `etc/group`, `etc/hosts`, `etc/nsswitch.conf`. Made by `fetch.py`, not in git: `bin/busybox`, 271 links, empty `tmp`, `var/pilot/out`, `dev`, `proc` |
+| `seed/busybox/` | the first files of a world. In git: `root/shell-test.sh`, `etc/passwd`, `etc/group`, `etc/hosts`, `etc/nsswitch.conf`, `etc/os-release`. Made by `fetch.py`, not in git: `bin/busybox`, 271 links, empty `tmp`, `var/pilot/out`, `dev`, `proc` |
 | `seed/LICENCES`, `seed/.gitignore` | every seed file with origin, licence and source to ship; what git ignores |
 | `world/Cargo.toml`, `world/Cargo.lock` | a cargo workspace of its own: `worldsys`, `worldhost` |
 | `world/worldsys/` | the world kernel: a library, the program `worldsys`, and the program `probe` |

@@ -9,6 +9,7 @@ use worldsys::testing::{self, TestWorld};
 
 const M: u64 = 0x7000_0000;
 const STREAM: u64 = 1;
+const DATAGRAM: u64 = 2;
 const NEW: u64 = u64::MAX;
 
 // ----- requests ---------------------------------------------------------------------
@@ -486,10 +487,13 @@ fn only_places_can_be_reached_and_what_is_not_built_says_so() {
         sys(&mut t, pid, "socket", [16, 3, 0, 0, 0, 0]),
         -EAFNOSUPPORT as i64
     );
-    assert_eq!(
-        sys(&mut t, pid, "socket", [2, 2, 0, 0, 0, 0]),
-        -ESOCKTNOSUPPORT as i64
-    );
+    // A raw socket, and datagrams between Unix sockets.
+    for (family, sort) in [(2, 3), (1, DATAGRAM)] {
+        assert_eq!(
+            sys(&mut t, pid, "socket", [family, sort, 0, 0, 0, 0]),
+            -ESOCKTNOSUPPORT as i64
+        );
+    }
     assert_eq!(
         sys(&mut t, pid, "socket", [2, 1, 17, 0, 0, 0]),
         -EPROTONOSUPPORT as i64
@@ -526,6 +530,7 @@ fn only_places_can_be_reached_and_what_is_not_built_says_so() {
     for line in [
         "socket_family 0x10 1",
         "socket_kind 0x2 1",
+        "socket_kind 0x3 1",
         "socket_protocol 0x11 1",
         "sockopt 0x1000d 1",
     ] {
@@ -606,6 +611,65 @@ fn a_connection_inside_the_world_lives_in_its_memory_and_the_door_hears_nothing(
     assert_eq!(read(&mut t, child, fd), Err(-ECONNRESET as i64));
     sys(&mut t, child, "close", [fd, 0, 0, 0, 0, 0]);
     assert_eq!((t.w.pipes.count(), t.w.local.count()), (0, 0));
+    assert!(t.sent().is_empty(), "nothing of all this is for the door");
+}
+
+// What programs see of it is compared with Linux: world/tests/process/datagrams.c.
+#[test]
+fn datagrams_stay_inside_and_never_use_up_the_memory_of_the_world_kernel() {
+    let (mut t, pid) = world();
+    let address = |ip: [u8; 4], port: u16| {
+        let port = port.to_be_bytes();
+        let mut to = [0u8; 16];
+        to[..8].copy_from_slice(&[2, 0, port[0], port[1], ip[0], ip[1], ip[2], ip[3]]);
+        to
+    };
+    let dgram = |t: &mut TestWorld| sys(t, pid, "socket", [2, DATAGRAM, 0, 0, 0, 0]) as u64;
+    let boxes: Vec<u64> = (0..12)
+        .map(|n| {
+            let fd = dgram(&mut t);
+            t.poke(pid, M, &address([0; 4], 5000 + n));
+            assert_eq!(sys(&mut t, pid, "bind", [fd, M, 16, 0, 0, 0]), 0);
+            fd
+        })
+        .collect();
+    let from = dgram(&mut t);
+    let send = |t: &mut TestWorld, ip: [u8; 4], port: u16, len: u64| {
+        t.poke(pid, M, &address(ip, port));
+        sys(t, pid, "sendto", [from, M + 4096, len, 0, M, 16])
+    };
+    // Every send works, as on Linux. A box takes messages until it is full, and
+    // all boxes together take no more than 1 MB.
+    let mut each = Vec::new();
+    for n in 0..12 {
+        for _ in 0..200 {
+            assert_eq!(send(&mut t, [127, 0, 0, 1], 5000 + n, 4000), 4000);
+        }
+    }
+    for fd in boxes {
+        let a = [fd, M + 4096, 4096, 0x40, 0, 0]; // MSG_DONTWAIT
+        let mut came = 0;
+        while sys(&mut t, pid, "recvfrom", a) == 4000 {
+            came += 1;
+        }
+        assert_eq!(sys(&mut t, pid, "recvfrom", a), -EAGAIN as i64);
+        each.push(came);
+        sys(&mut t, pid, "close", [fd, 0, 0, 0, 0, 0]);
+    }
+    assert_eq!(
+        each[..4],
+        [45, 45, 45, 45],
+        "212,992 bytes, each with 768 more"
+    );
+    let all: usize = each.iter().sum();
+    assert_eq!(all, (1 << 20) / 4768, "{each:?}");
+    // A place hears no datagram, and neither does the door.
+    assert_eq!(send(&mut t, [10, 77, 0, 7], 53, 3), 3);
+    assert_eq!(send(&mut t, [10, 77, 0, 8], 53, 3), -ENETUNREACH as i64);
+    let refused = worldsys::calls::refused_text(&t.w);
+    assert!(refused.contains("datagram_to_place 0x35 1\n"), "{refused}");
+    sys(&mut t, pid, "close", [from, 0, 0, 0, 0, 0]);
+    assert_eq!(t.w.posts.count(), 0);
     assert!(t.sent().is_empty(), "nothing of all this is for the door");
 }
 

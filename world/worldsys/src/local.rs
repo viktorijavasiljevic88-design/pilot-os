@@ -13,7 +13,7 @@
 //! | a place               | a connection to it (`http::Inet`)|
 //!
 //! Its file numbers, its flags and its entries in epoll sets stay as they are
-//! (`files::exchange`).
+//! (`files::exchange`). A datagram socket stays what it is; dgram.rs has it.
 //!
 //! There is no TCP here. A connection is two pipes, as for `socketpair`, and
 //! it is there as soon as `connect` has found who listens: the other end waits
@@ -35,14 +35,14 @@
 //!
 //! - The number that `listen` gets is not looked at: up to `WAIT_MOST` may wait.
 //! - `connect` never says "in progress": it is done at once, or refused.
-//! - Only streams. A closed port is free again at once.
+//! - Unix sockets are streams only. A closed port is free again at once.
 
 use crate::files::{self, Kind, Open};
 use crate::http::{self, AF_INET, AF_UNIX, OWN_ADDRESS, Options, Socket};
 use crate::linux::*;
 use crate::mem::{self, Memory};
 use crate::pipes::{self, Pair};
-use crate::{Errno, Ino, Io, Pid, Res, Tid, WAIT, World};
+use crate::{Errno, Ino, Io, Pid, Res, Tid, WAIT, World, dgram};
 use alloc::boxed::Box;
 use alloc::collections::{BTreeMap, VecDeque};
 use alloc::format;
@@ -51,9 +51,9 @@ use alloc::vec::Vec;
 /// How many connections may wait for `accept` at one socket: what Linux allows at most.
 const WAIT_MOST: usize = 4096;
 /// All addresses of the world.
-const ANY: [u8; 4] = [0; 4];
+pub(crate) const ANY: [u8; 4] = [0; 4];
 /// The ports that are given out when a program names none.
-const PORTS: core::ops::RangeInclusive<u16> = 32_768..=60_999;
+pub(crate) const PORTS: core::ops::RangeInclusive<u16> = 32_768..=60_999;
 /// The longest address that a program can give (`sockaddr_storage`), and the longest path of a Unix socket.
 const ADDRESS_MOST: usize = 128;
 const UNIX_MOST: usize = 108;
@@ -440,12 +440,12 @@ impl Socket for Lone {
 }
 
 /// Does this address belong to the world itself?
-fn is_own(ip: [u8; 4]) -> bool {
+pub(crate) fn is_own(ip: [u8; 4]) -> bool {
     ip[0] == 127 || ip == OWN_ADDRESS
 }
 
 /// Address and port out of a `sockaddr_in`.
-fn inet(a: &[u8]) -> Result<([u8; 4], u16), Errno> {
+pub(crate) fn inet(a: &[u8]) -> Result<([u8; 4], u16), Errno> {
     if a.len() < 2 {
         return Err(EINVAL);
     }
@@ -474,8 +474,8 @@ fn unix(a: &[u8]) -> Result<(Vec<u8>, Option<Vec<u8>>), Errno> {
     Ok(([path, &[0]].concat(), Some(path.to_vec())))
 }
 
-/// The address that a program gives to `bind` or `connect`.
-fn address_at(w: &mut World, t: Tid, at: u64, len: u64) -> Result<Vec<u8>, Errno> {
+/// The address that a program gives to `bind`, `connect` or `sendto`.
+pub(crate) fn address_at(w: &mut World, t: Tid, at: u64, len: u64) -> Result<Vec<u8>, Errno> {
     let len = len as u32 as usize;
     if len > ADDRESS_MOST {
         return Err(EINVAL);
@@ -486,36 +486,50 @@ fn address_at(w: &mut World, t: Tid, at: u64, len: u64) -> Result<Vec<u8>, Errno
     Ok(address)
 }
 
-/// socket: a TCP or a Unix socket, or "not supported" with the reason that fits (8.5).
+/// socket: a TCP, a UDP or a Unix socket, or "not supported" with the reason that fits (8.5).
 pub fn sys_socket(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
     let (family, name) = match a[0] as u32 {
         AF_UNIX => (AF_UNIX, Name::Unix(Vec::new())),
         _ => (AF_INET, Name::Inet(ANY, 0)),
     };
-    let flags = http::check_kind(w, a, family)?;
-    let ino = w.files.make_nameless(Kind::Socket, 0o777);
-    w.files.node_mut(ino)?.opened = 1;
-    let socket = Lone {
-        ino,
-        name,
-        number: 0,
-        listens: false,
-        options: Options::default(),
+    let (kind, flags) = http::check_kind(w, a, family)?;
+    let socket = if kind == http::SOCK_DGRAM {
+        dgram::make(w)?
+    } else {
+        let ino = w.files.make_nameless(Kind::Socket, 0o777);
+        w.files.node_mut(ino)?.opened = 1;
+        Box::new(Lone {
+            ino,
+            name,
+            number: 0,
+            listens: false,
+            options: Options::default(),
+        })
     };
-    let id = files::install(w, Box::new(socket), O_RDWR | flags & O_NONBLOCK);
+    let id = files::install(w, socket, O_RDWR | flags & O_NONBLOCK);
     pipes::give_number(w, t, id, flags & O_CLOEXEC != 0)
 }
 
 pub fn sys_bind(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
     let to = address_at(w, t, a[1], a[2])?;
-    http::with_socket(w, t, a[0], |socket, w| {
-        socket.lone().ok_or(EINVAL)?.bind(w, t, &to)
+    http::with_socket(w, t, a[0], |socket, w| match socket.dgram() {
+        Some(dgram) => dgram.bind(w, &to),
+        None => socket.lone().ok_or(EINVAL)?.bind(w, t, &to),
     })?;
     Ok(0)
 }
 
+/// Nobody comes to a datagram socket.
+fn streams_only(socket: &mut dyn Socket) -> Result<(), Errno> {
+    match socket.dgram() {
+        Some(_) => Err(EOPNOTSUPP),
+        None => Ok(()),
+    }
+}
+
 pub fn sys_listen(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
     http::with_socket(w, t, a[0], |socket, w| {
+        streams_only(socket)?;
         socket.lone().ok_or(EINVAL)?.listen(w, t)
     })?;
     Ok(0)
@@ -525,10 +539,16 @@ pub fn sys_listen(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
 pub fn sys_connect(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
     let to = address_at(w, t, a[1], a[2])?;
     let id = files::open_of(w, t, a[0] as i32)?;
-    let connected = http::socket_of(w, id, |socket, w| {
-        socket.lone().ok_or(EISCONN)?.connect(w, t, &to)
+    let connected = http::socket_of(w, id, |socket, w| match socket.dgram() {
+        Some(dgram) => dgram.connect(w, &to).map(|()| None),
+        None => {
+            let lone = socket.lone().ok_or(EISCONN)?;
+            lone.connect(w, t, &to).map(Some)
+        }
     })?;
-    files::exchange(w, id, connected);
+    if let Some(connected) = connected {
+        files::exchange(w, id, connected);
+    }
     Ok(0)
 }
 
@@ -539,6 +559,7 @@ fn accept(w: &mut World, t: Tid, a: &[u64; 6], flags: u32) -> Res {
     }
     let id = files::open_of(w, t, a[0] as i32)?;
     let (number, options) = http::socket_of(w, id, |socket, _| {
+        streams_only(socket)?;
         let lone = socket.lone().filter(|lone| lone.listens).ok_or(EINVAL)?;
         Ok((lone.number, lone.options.clone()))
     })?;

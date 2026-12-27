@@ -1,8 +1,8 @@
 #!/bin/bash
 # Python: files, processes, threads, a database, servers, locks, timers.
 cd /tmp; cat > t.py <<'END'
-import asyncio, ctypes, fcntl, hashlib, http.client, http.server, json, mmap, multiprocessing, os, pathlib, queue, select, selectors
-import shutil, signal, socket, sqlite3, stat, subprocess, sys, tempfile, threading, time, zipfile, tarfile, zlib, ssl, struct, uuid, resource, glob
+import asyncio, ctypes, fcntl, hashlib, http.client, http.server, json, mmap, multiprocessing, os, pathlib, queue, re, select, selectors
+import shutil, signal, socket, socketserver, sqlite3, stat, subprocess, sys, tempfile, threading, time, zipfile, tarfile, zlib, ssl, struct, uuid, resource, glob
 from concurrent.futures import ThreadPoolExecutor, ProcessPoolExecutor
 
 def part(name): print(f'-- {name}', flush=True)
@@ -74,6 +74,15 @@ asyncio.run(main())
 a, b = socket.socketpair(); a.sendall(b'pair'); print(b.recv(10), select.select([b], [b], [], 0)[0] == []); a.close(); print(b.recv(1)); b.close()
 try: socket.create_connection(('127.0.0.1', 1), 1)
 except OSError as e: print(type(e).__name__)
+# The server that everyone starts by hand. It asks the C library which of its own addresses comes first.
+os.mkdir('/tmp/www'); pathlib.Path('/tmp/www/page.txt').write_text('a page\n')
+q = subprocess.Popen([sys.executable, '-u', '-m', 'http.server', '0', '-d', '/tmp/www'], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+line = q.stdout.readline().decode(); port = re.search(r'port (\d+)', line)[1]; print(line.replace(port, 'PORT').strip())
+c = http.client.HTTPConnection('localhost', int(port)); c.request('GET', '/page.txt'); print(c.getresponse().read()); c.close(); q.terminate(); print(q.wait()); q.stdout.close(); shutil.rmtree('/tmp/www')
+class U(socketserver.BaseRequestHandler):
+    def handle(self): self.request[1].sendto(self.request[0].upper(), self.client_address)
+srv = socketserver.UDPServer(('localhost', 0), U); threading.Thread(target=srv.serve_forever, daemon=True).start()
+s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.settimeout(5); s.sendto(b'datagram', srv.server_address); print(s.recvfrom(100)[0]); s.close(); srv.shutdown(); srv.server_close()
 part('locks and clocks')
 with open('/tmp/l', 'w') as f, open('/tmp/l', 'w') as g:
     fcntl.flock(f, fcntl.LOCK_EX)

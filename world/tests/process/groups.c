@@ -1,7 +1,8 @@
-/* Process groups and sessions, waitid, and the calls about users.
+/* Process groups and sessions, waitid, the calls about users, and nice.
  *
  * Needs: setpgid, getpgid, getpgrp, setsid, getsid, waitid, fork, kill,
- * pipe, getresuid, setresuid, setgroups and their kin.
+ * pipe, getresuid, setresuid, setgroups and their kin, getpriority,
+ * setpriority.
  */
 #define _GNU_SOURCE
 #include <errno.h>
@@ -177,5 +178,37 @@ int main(void) {
     gid_t groups[2] = {0, 0};
     say("setgroups 0", setgroups(1, groups));
     say("setgroups too many", syscall(SYS_setgroups, 70000, groups));
+
+    puts("nice"); // the bare calls answer 20 less the number, so that nothing is below 0
+    say("at the start", syscall(SYS_getpriority, PRIO_PROCESS, 0));
+    say("setpriority 5", setpriority(PRIO_PROCESS, 0, 5));
+    child = fork();
+    if (child == 0) {
+        say("the child", syscall(SYS_getpriority, PRIO_PROCESS, getpid()));
+        say("nice 100", nice(100));
+        hear(to_child[0]);
+        _exit(0);
+    }
+    usleep(30000);
+    say("the child, asked from here", syscall(SYS_getpriority, PRIO_PROCESS, child));
+    say("the highest of the group", syscall(SYS_getpriority, PRIO_PGRP, 0));
+    say("the whole group to -3", setpriority(PRIO_PGRP, 0, -3));
+    say("the child has it, too", syscall(SYS_getpriority, PRIO_PROCESS, child));
+    say("far too low", setpriority(PRIO_PROCESS, child, -99));
+    say("is the lowest", syscall(SYS_getpriority, PRIO_PROCESS, child));
+    char stat[400] = "";
+    snprintf(stat, sizeof stat, "/proc/%d/stat", child);
+    int at = open(stat, O_RDONLY);
+    if (read(at, stat, sizeof stat - 1) < 0) say("read", -1);
+    close(at);
+    long priority = 0, number = 0;
+    sscanf(strrchr(stat, ')'), ") %*c %*d %*d %*d %*d %*d %*d %*d %*d %*d %*d %*d %*d %*d %*d %ld %ld", &priority, &number);
+    printf("  /proc says %ld and %ld\n", priority, number);
+    tell(to_child[1]);
+    waitpid(child, &status, 0);
+    say("of nobody", getpriority(PRIO_PROCESS, 999999));
+    say("set of nobody", setpriority(PRIO_PROCESS, 999999, 1));
+    say("a group of nobody", getpriority(PRIO_PGRP, 999999));
+    say("a bad kind", getpriority(7, 0));
     return 0;
 }
