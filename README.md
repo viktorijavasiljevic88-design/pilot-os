@@ -43,7 +43,7 @@ What works today:
 - A second program, `tools/check.py`, reads the disk and says whether all is right. The agent that wrote it knew only the written plan and never saw the code that makes the disk. It finds nothing wrong on the disks of our test runs, power cuts included, and it names each bit that we changed on purpose.
 - The disk and the network card can reach only the memory that the kernel has given them. In our tests a card that was told to use other memory was shut out at its first try, and a PC without this protection is refused at the start.
 
-Not there yet: the inner computers have been attacked only in small parts. An AI model has worked in one only once. The package for people was played from beginning to end on clean machines with Windows and Linux, by a program that presses the keys, but not by a person at home, and nobody has tried it on a Mac. The speed has not been compared with Linux. And the system has never started a real PC.
+Not there yet: the inner computers have been attacked only in small parts. An AI model has worked in one only once. The package for people was played from beginning to end on clean machines with Windows and Linux, by a program that presses the keys, but not by a person at home, and nobody has tried it on a Mac. The speed has been compared with Linux only on computers that are virtual themselves. That is a hint for us and no claim. And the system has never started a real PC.
 
 ## The idea
 
