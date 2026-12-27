@@ -24,9 +24,8 @@ jobs:
       - name: The programs that run inside
         run: |
           sudo python3 seed/fetch.py
-          sudo python3 seed/fetch_npm.py
-          sudo python3 seed/fetch_dev.py
-          sudo chown -R "$(id -u):$(id -g)" seed
+          python3 seed/fetch_npm.py
+          python3 seed/fetch_dev.py
       - name: The package
         run: python3 tools/package/make.py --name pilot-os-prove
       - uses: actions/cache/save@v6
