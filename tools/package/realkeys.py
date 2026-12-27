@@ -4,12 +4,14 @@
     python tools/package/realkeys.py FOLDER SHOTS
 
 play.py gives its keys to QEMU directly. Here they come as from a keyboard:
-through Windows, to the window that is in front. At the end the window is
-closed with its X, and QEMU must end by itself.
+through Windows, to the window that is in front. Then the start file for Claude
+Code runs, and Claude Code says whether it reaches the tools. At the end the
+window is closed with its X, and QEMU must end by itself.
 """
 
 import ctypes
 import shutil
+import subprocess
 import sys
 import tempfile
 import time
@@ -20,7 +22,7 @@ import play
 from PIL import ImageGrab
 
 user32 = ctypes.WinDLL("user32", use_last_error=True)
-SCAN = {"g": 0x22, "f12": 0x58, "3": 0x04, "esc": 0x01}      # the places of the keys on the keyboard
+SCAN = {"g": 0x22, "f12": 0x58, "3": 0x04, "esc": 0x01, "alt": 0x38, "v": 0x2F, "o": 0x18}      # the places of the keys on the keyboard
 UP, BY_PLACE, CLOSE = 0x0002, 0x0008, 0x0010
 
 
@@ -48,12 +50,28 @@ def windows():
     return found
 
 
-def press(key):
-    for flags in (BY_PLACE, BY_PLACE | UP):
-        one = Input(1, Key(0, SCAN[key], flags, 0, 0))
+def press(*keys):
+    """Presses these keys together: down in this order, and up the other way round."""
+    for key, up in [(key, 0) for key in keys] + [(key, UP) for key in reversed(keys)]:
+        one = Input(1, Key(0, SCAN[key], BY_PLACE | up, 0, 0))
         if user32.SendInput(1, ctypes.byref(one), ctypes.sizeof(one)) != 1:
             print(f"Windows did not take the key: error {ctypes.get_last_error()}", flush=True)
         time.sleep(0.08)
+
+
+def claude_code(folder):
+    """The start file adds the tools to Claude Code. It then starts Claude Code, which has nobody to talk to here."""
+    file = subprocess.Popen(["cmd", "/c", "lidh-claude-windows.bat"], cwd=folder, stdin=subprocess.DEVNULL,
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
+    try:
+        said = file.communicate(timeout=60)[0]
+    except subprocess.TimeoutExpired:
+        subprocess.run(["taskkill", "/F", "/T", "/PID", str(file.pid)], capture_output=True)
+        said = file.communicate()[0]
+    print("lidh-claude-windows.bat says:", said[:1500], sep="\n", flush=True)
+    done = subprocess.run("claude mcp list", shell=True, cwd=folder, stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                          errors="replace", timeout=120)
+    print("claude mcp list says:", done.stdout, done.stderr, sep="\n", flush=True)
 
 
 def strip(pc):
@@ -79,6 +97,15 @@ def main():
                 pc.sleep(2)
                 print(f"after {key}: {strip(pc)!r}", flush=True)
                 ImageGrab.grab().save(shots / f"real-{key}.png")
+            claude_code(Path(scratch) / "pc")
+            # The menu "View", and in it "Zoom Out": then the whole window fits on a small screen.
+            print("the screen:", user32.GetSystemMetrics(0), "x", user32.GetSystemMetrics(1), flush=True)
+            press("alt", "v")
+            pc.sleep(1)
+            ImageGrab.grab().save(shots / "real-menu.png")
+            press("o")
+            pc.sleep(2)
+            ImageGrab.grab().save(shots / "real-zoom-out.png")
             user32.PostMessageW(handle, CLOSE, 0, 0)
             print("closed with its X, code", pc.process.wait(timeout=60), flush=True)
         finally:

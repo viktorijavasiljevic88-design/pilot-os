@@ -63,11 +63,25 @@ jobs:
         run: sudo apt-get update -q && sudo apt-get install -yq qemu-system-x86 qemu-system-gui && qemu-system-x86_64 --version
       - name: Unpack the zip
         run: python -m zipfile -e out/package/pilot-os-prove.zip unpacked
+      - name: A screen on which the whole window fits
+        if: runner.os == 'Windows'
+        continue-on-error: true
+        run: Set-DisplayResolution -Width 1600 -Height 900 -Force; Get-DisplayResolution
       - name: Play the person, with the window
         if: runner.os != 'Linux'
         run: python -u tools/package/play.py unpacked/pilot-os-prove --window --shots shots
+      - name: Claude Code
+        if: always() && runner.os == 'Windows'
+        continue-on-error: true
+        run: npm install --global --silent @anthropic-ai/claude-code; claude --version
+      - name: The screen of a small laptop
+        if: always() && runner.os == 'Windows'
+        continue-on-error: true
+        run: Set-DisplayResolution -Width 1366 -Height 768 -Force; Get-DisplayResolution
       - name: Real keys in the real window
         if: always() && runner.os == 'Windows'
+        env:
+          CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1"
         run: python -u tools/package/realkeys.py unpacked/pilot-os-prove shots
       - name: Play the person, with the window
         if: runner.os == 'Linux'
