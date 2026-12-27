@@ -2,7 +2,7 @@
 
 An operating system for AI agents, with its own small kernel. It is not based on Linux.
 
-**Status on 27 December 2026: version 1 is almost built. Of its 24 acceptance tests, 21 pass. Three are open: T04 and T05, in which somebody attacks the system from the inside, are not written yet, and T23, the test of all tests, waits for them.** All of this in an emulator, on one machine.
+**Status on 27 December 2026: version 1 is almost built. Of its 24 acceptance tests, 21 pass. Three are open: T04 and T05, in which somebody attacks the system from the inside, are not written yet, and T23, the test of all tests, waits for them.** All of this in QEMU, a program that imitates a PC: with an imitated processor, and also with the real processor of the computer ([notes](docs/build-notes/tried.md)). It has never started a real PC.
 
 For each test that passes we also break the system on purpose, one protection at a time, and the test must notice it. So far the tests noticed each of the 50 broken builds.
 
@@ -10,10 +10,10 @@ What works today:
 
 **A whole computer for the agent**
 
-- The system starts in the emulator QEMU, a free program that imitates a PC, with its own boot program, its own kernel and the owner's screen with the stop button.
+- The system starts in the emulator QEMU with its own boot program, its own kernel and the owner's screen with the stop button. Under Linux and Windows the processor of the computer can run its programs directly. That is much faster than an imitated one.
 - The agent gets a computer of its own inside the system, and it is root there. It may change everything in it, even the running part of our system that answers its programs. If it wrecks that part, the last good moment comes back by itself.
 - Unchanged Linux programs run on our own kernel: the BusyBox shell, Node 22, npm 10, bash 5.2, git 2.43, Python 3.12, curl 8.5, jq 1.7, GNU make 4.3, and about 200 of the usual commands, such as `ls`, `grep`, `sed`, `find`, `tar`, `ps`, `top`, `lsof`, `sqlite3`, `perl` and `rg`. Long test scripts for them print the same as on Linux.
-- `npm install` works through the network. In our test it asks a server that has the saved answers of the npm registry, and each of the 4,848 files is then as on Linux.
+- `npm install` works through the network. In our test it asks a server that has the saved answers of the npm registry, and each of the 4,848 files is then as on Linux. On clean machines with Windows and Linux it has also installed packages from the real registry.
 - An MCP client on your PC, for example Claude Code, can connect and work in that inner computer: run commands, read and write files, go back. An AI model has worked in it once, for under two minutes: it wrote a small web service with tests, deleted `/bin` and `/usr/lib` on purpose, and went back with one call. The service then still ran, with its data ([notes](docs/build-notes/tried.md)).
 - A server inside the inner computer can be reached by the other programs there on `localhost`, as an agent does it when it tests a web program. Nobody outside can reach it.
 - Two inner computers can run side by side, each with an agent of its own. If one of them fills its part of the disk, or cannot be read any more, the other one goes on.
@@ -43,7 +43,7 @@ What works today:
 - A second program, `tools/check.py`, reads the disk and says whether all is right. The agent that wrote it knew only the written plan and never saw the code that makes the disk. It finds nothing wrong on the disks of our test runs, power cuts included, and it names each bit that we changed on purpose.
 - The disk and the network card can reach only the memory that the kernel has given them. In our tests a card that was told to use other memory was shut out at its first try, and a PC without this protection is refused at the start.
 
-Not there yet: the inner computers have been attacked only in small parts. An AI model has worked in one only once, and nobody has tried the system on Windows or on a Mac. The network has met only our own test servers, not the real npm registry. The speed has not been compared with Linux. And the system has never run on a real PC.
+Not there yet: the inner computers have been attacked only in small parts. An AI model has worked in one only once. The package for people was played from beginning to end on clean machines with Windows and Linux, by a program that presses the keys, but not by a person at home, and nobody has tried it on a Mac. The speed has not been compared with Linux. And the system has never started a real PC.
 
 ## The idea
 
@@ -151,6 +151,10 @@ python3 tools/package/make.py --mirror       the same package, with our server i
 python3 tools/package/play.py out/package-mirror/pilot-os-try --mirror
 ```
 
+With `--fast` it starts the PC with the other start file of the folder, so that the processor of your computer runs the programs itself (it needs `/dev/kvm`, or the Windows Hypervisor Platform).
+
+The two files in `.github/workflows/` do the same on clean machines of GitHub: `tests.yml` runs all tests and all broken builds on a real processor, and `package.yml` builds the package and plays it on Windows and Linux. A branch whose name begins with `try-tests` or `try-package` starts them.
+
 In the test bench, without QEMU (after `bench/mirror.py --record` and `world/build.py` above):
 
 ```
@@ -198,7 +202,7 @@ python3 tests/with_openshell.py ...    with OpenShell itself, see openshell/READ
 
 ## Claims
 
-This project only claims what a test has shown. The two acceptance tests about attacks from the inside are not written yet. So there are no speed or security claims. The numbers in the build notes are those of an emulator. `docs/next/claims.md` lists what we may say in public, and after which test.
+This project only claims what a test has shown. The two acceptance tests about attacks from the inside are not written yet. So there are no speed or security claims. The numbers in the build notes are those of an emulator, where they do not say something else. `docs/next/claims.md` lists what we may say in public, and after which test.
 
 Not yet checked by an outside party. Do not trust it with real secrets.
 

@@ -51,14 +51,15 @@ MENYRA ME E LEHTE: hap Claude Code ne kete dosje dhe shkruaj
    Prit shiritin e kuq (STOPPED). Shtyp G. Behet blu (RUNNING).
 
    ME SHPEJT: provo skedarin tjeter. Eshte i njejti Pilot OS, por procesorin
-   nuk e imiton askush. Ne provat tona npm ishte rreth 2 here me i shpejte ne
-   Windows, dhe rreth 5 here ne Linux.
+   nuk e imiton askush. Ne provat tona npm ishte 2 deri 3 here me i shpejte
+   ne Windows, dhe rreth 5 here ne Linux.
 
    Windows:      dopjo klik te nis-shpejt-windows.bat
    Linux:        sh nis-shpejt-linux.sh
 
    Nese kompjuteri nuk e lejon, skedari te thote cka te besh. Zgjidh njeren
-   menyre dhe rri te ajo. Ne Mac punon vetem menyra e pare.
+   menyre dhe rri te ajo. Ne Mac punon vetem menyra e pare. Ne Windows mund
+   te dale nje rresht "WHPX: Failed to set register": nuk prish pune.
 
    Rreshti i fundit i dritares duhet te shihet: "F12 = stop everything...".
    Nese del jashte ekranit (laptop i vogel), kliko View, pastaj Zoom Out.
@@ -141,21 +142,22 @@ NESE NUK PUNON
 
    Bej nje foto dhe dergoma.
    E kam provuar ne Windows Server 2025 me QEMU 11.2.0, ne nje kompjuter te
-   GitHub-it, dhe ne Linux me QEMU 8.2.2 dhe 11.1.2. Ne Windows 11 ne
-   shtepi dhe ne Mac nuk e ka provuar askush ende. Prandaj me trego si te
-   doli ty.
+   GitHub-it, dhe ne Linux me QEMU 8.2.2 dhe 11.1.2, me te dy menyrat e
+   nisjes. Ne Windows 11 ne shtepi dhe ne Mac nuk e ka provuar askush ende.
+   Prandaj me trego si te doli ty.
    Per ta hequr nga Claude Code:  claude mcp remove pilot-os
 
 
 ------------------------------------------------------------------------
 FOR CLAUDE CODE (when the user asks you to help with this folder)
 
-- nis-windows.bat / nis-linux-mac.sh start QEMU with disk.qcow2.
-  nis-shpejt-windows.bat / nis-shpejt-linux.sh start the same PC on the real
-  processor (Windows Hypervisor Platform / KVM), which is much faster. Use one
-  way for a disk and stay with it. The PC starts
+- nis-windows.bat / nis-linux-mac.sh start QEMU with disk.qcow2. The PC starts
   stopped: the user must press G in the QEMU window. Before that, and after
   F12, the agent port answers nobody; requests wait.
+- nis-shpejt-windows.bat / nis-shpejt-linux.sh start the same PC on the real
+  processor (Windows Hypervisor Platform / KVM), which is much faster. A change
+  between the two ways works, but a program that is running at that time may
+  stop, if the real processor lacks something that the emulated one has.
 - The agent port is MCP on 127.0.0.1:4555. ura.py connects standard input and
   output to it (Python standard library only).
 - Add it with:  claude mcp add pilot-os -- python3 FULL_PATH/ura.py 127.0.0.1:4555

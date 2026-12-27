@@ -67,7 +67,7 @@ When a test that carried a sentence fails later, the sentence goes away with the
 **1.1 Status.** "Pilot OS (working name) is an operating system for AI agents that is being built, with its own small kernel in Rust. It is not based on Linux. Version 1 is not finished. Of its 24 acceptance tests, 21 pass in an emulator. T04 and T05, in which somebody attacks the system from the inside, are not written yet, and T23, the test of all tests, waits for them."
 - Keep the status line true. Change it on the day it stops being true. (Last changed on 27 December 2026.)
 - The tests that pass say nothing about attacks from the inside. Do not call the system secure because of them (F11).
-- In T20 npm asks a test server with saved answers. Do not say that the real npm registry works before somebody has seen it.
+- In T20 npm asks a test server with saved answers. With the real npm registry `npm install` was seen to work on 27 December 2026, on clean machines with Windows and Linux ([tried.md](../build-notes/tried.md)). Say it like this, with the date; it is no acceptance test.
 - "Small" needs its number: "the trusted part may have at most 12,000 lines of our own code".
 
 **1.2 The goal.** "Our goal: the agent has full root in its own computer. The history, the keys, the stop key and the way out lie below root, where root cannot change them." (research-2, companies, what we can say)

@@ -20,7 +20,7 @@ missing: T02, T03, T11, T19 to T23. Written against `docs/first-version.md` (15.
 | B | T19: a shell, also with a kernel that throws away what it may; T21: sleep | done |
 | C | T20: npm through the door, the sender and the network | done |
 | D | T22: size and licences; T23: the tests can fail | done, but T23 waits for T04 and T05 |
-| E | the package for people: a test bank, two demonstrations, the registry of npm | done; Windows, macOS and the real registry were not tried |
+| E | the package for people: a test bank, two demonstrations, the registry of npm | done; tried on Windows and with the real registry later ([tried.md](tried.md)), not on a Mac |
 
 ## 1. What the tests do
 
@@ -91,8 +91,8 @@ the keys that the demonstration asks for, closes the window, starts again, and r
 - **The test bank** is `banka.py`, a small server on the PC of the person, with a certificate of its own. The image knows its key.
 - **What was played:** both demonstrations, twice each, also in the other order; a new npm project of 65 packages; and `ura.py` with an
   MCP client. All on Linux with QEMU 8.2.2, without a window.
-- **What nobody has tried:** Windows, macOS, a real AI model, and the real registry. Its certificate cannot be seen from here
-  (step-3.md, section 7).
+- **What nobody had tried then:** Windows, macOS, a real AI model, and the real registry. Its certificate cannot be seen from here
+  (step-3.md, section 7). What was tried later stands in [tried.md](tried.md).
 
 ## 5. Open
 
