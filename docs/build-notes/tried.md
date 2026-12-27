@@ -100,7 +100,10 @@ Found on the clean machines:
 - One test read a number that nobody had counted: the end of one page and the start of the next looked like one line. Now every number must lie in one page.
 - Two tests knew only processors of Intel. AMD's know one bit more in the register MXCSR. The kernel had asked the processor, as the contract says; the tests now do so, too.
 
-In all of this, no fault of the system itself came up on the real processor. The faults were in the tests, in the files around it, and in what we had written.
+- Two tests were too weak or too strict once the system was faster. T11 noticed random bytes that come twice only if they were cut in the same way as before. Now it prints more of them and looks at every 16 bytes in a row. T07 wanted a byte for each agent every half second, and on a slow port one had to wait 0.53 s, because the other one was getting a long answer. That was the port's fault, not the test's: see the next point.
+- Two weak points of the system itself came up, both about speed. The kernel set its timer far too often (section 3). And port gave one agent all bytes that were ready before the other one got any. Now they get them in turn, 256 at a time.
+
+No other fault of the system came up on the real processor. The rest was in the tests, in the files around it, and in what we had written.
 
 Found on our machine:
 
