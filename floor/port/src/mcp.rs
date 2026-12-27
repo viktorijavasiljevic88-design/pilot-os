@@ -39,12 +39,11 @@ const NO_MESSAGE: i32 = -32600; // too long, or no message of JSON-RPC 2.0
 const NO_METHOD: i32 = -32601;
 const WRONG: i32 = -32602; // wrong arguments, and also a tool that is not there
 
-/// The text of section 12, with what is true today: this build has no way
-/// out, and it keeps moments only in RAM.
+/// The text of section 12, with what is true today: this build has no way out.
 const INSTRUCTIONS: &str = "You are root in a whole computer called a world. You may change or break \
 anything in it. Every answer names a saved moment. `back` returns the whole computer to a moment, running \
-programs included. Nothing can leave this computer: this build has no network and no way out. It keeps its \
-moments only in memory; they are gone when it is switched off.";
+programs included. The moments are on the disk: after a power cut the computer goes on from the last one. \
+This build has no network yet: nothing can leave this computer, and nothing can be fetched from outside.";
 
 /// The answer to `tools/list`. A test checks that this is JSON, and that the
 /// arguments here are the ones that `Mcp::tool` reads.

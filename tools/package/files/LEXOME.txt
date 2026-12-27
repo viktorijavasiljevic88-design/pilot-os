@@ -1,0 +1,118 @@
+PILOT OS: PROVA E TRETE
+=======================
+
+Cka ka te re: brenda tani punojne Node, npm, git, Python, bash, curl, jq,
+make dhe veglat e zakonshme te Linux-it (ls, grep, ps, tar, sqlite3, perl
+dhe rreth 200 te tjera), te pandryshuara, mbi kernelin tone.
+Dhe kur iket rryma, asgje nuk humbet: programet vazhdojne vete.
+
+MENYRA ME E LEHTE: hap Claude Code ne kete dosje dhe shkruaj
+"Lexo LEXOME.txt dhe me ndihmo ta nis hap pas hapi".
+
+
+1. CFARE DUHET (vetem nje here, te gjitha falas)
+
+   QEMU
+     Windows:  winget install --exact --id SoftwareFreedomConservancy.QEMU
+     Mac:      brew install qemu
+     Linux:    sudo apt install qemu-system-x86 qemu-system-gui
+   Python 3
+     Windows:  winget install --exact --id Python.Python.3.13
+     Mac, Linux: zakonisht eshte aty
+   Rreth 2 GB kujtese (RAM) te lire dhe 1 GB vend ne disk
+
+
+2. NISE PILOT OS
+
+   Windows:      dopjo klik te nis-windows.bat
+   Mac, Linux:   sh nis-linux-mac.sh
+
+   Prit shiritin e kuq (STOPPED). Shtyp G. Behet blu (RUNNING).
+
+
+3. SHIKO DEMONSTRIMIN (rreth 2 minuta, pa Claude Code)
+
+   Windows:      dopjo klik te demo-windows.bat
+   Mac, Linux:   sh demo-linux-mac.sh
+
+   Ai instalon nje projekt me npm, nis nje server dhe numeron vizitoret.
+   Pastaj te thote ta MBYLLESH dritaren e Pilot OS, sikur iku rryma, dhe
+   ta nisesh prape. Serveri vazhdon numerimin, pa e nisur askush.
+   Ne fund e fshin krejt sistemin brenda dhe kthehet per nje cast.
+
+
+4. LIDHE CLAUDE CODE
+
+   Se pari shiriti duhet te jete blu (shtyp G). Mbylle dritaren e demonstrimit.
+   Windows:      dopjo klik te lidh-claude-windows.bat
+   Mac, Linux:   sh lidh-claude-linux-mac.sh
+
+   Hapet Claude Code. Kur te pyet per veglat "pilot-os", lejoji.
+   Thuaji per shembull:
+
+   "Perdor pilot-os. Ne /root/demo eshte nje server i vogel me Express.
+    Shtoji nje faqe qe numeron fjalet e nje teksti, provoje, dhe ruaje
+    me git. Pastaj fshi krejt dosjen dhe kthehu te hapi para fshirjes."
+
+   Shtyp F12 kur te duash: gjithcka brenda ndalet. Me G vazhdon.
+
+
+CFARE DUHET TE DISH
+
+   - Kur e mbyll dritaren, kthehet aty ku ishte. Mund te humbin me se
+     shumti rreth 10 sekondat e fundit.
+   - Per ta nisur prej fillimit: fshi disk.qcow2 dhe vars.fd, dhe nxirri
+     prape nga zip-i.
+   - Eshte i ngadalshem, sepse QEMU e imiton krejt procesorin. Nje komande
+     me Node zgjat disa sekonda.
+
+
+CFARE NUK KA ENDE
+
+   - Internet brenda. npm instalon vetem cka eshte tashme ne depon e vet:
+     Express dhe gjithcka i duhet atij.
+   - Faqja e serverit nuk hapet nga shfletuesi yt. E sheh vetem agjenti brenda.
+   - Rregullat per cka lejohet te dale. Tani per tani nuk del asgje.
+   - Askush nga jashte nuk e ka kontrolluar. Mos fut fjalekalime brenda.
+
+
+NESE NUK PUNON
+
+   Bej nje foto dhe dergoma.
+   Provuar vetem ne Linux, me QEMU 8.2.2 dhe 11.0.3. Ne Windows dhe Mac
+   nuk e kam provuar.
+   Per ta hequr nga Claude Code:  claude mcp remove pilot-os
+
+
+------------------------------------------------------------------------
+FOR CLAUDE CODE (when the user asks you to help with this folder)
+
+- nis-windows.bat / nis-linux-mac.sh start QEMU with disk.qcow2. The PC starts
+  stopped: the user must press G in the QEMU window. Before that, and after
+  F12, the agent port answers nobody; requests wait.
+- The agent port is MCP on 127.0.0.1:4555. ura.py connects standard input and
+  output to it (Python standard library only).
+- Add it with:  claude mcp add pilot-os -- python3 FULL_PATH/ura.py 127.0.0.1:4555
+  (on Windows "py" or "python" in place of "python3"), then start a new
+  session in this folder. "claude mcp list" shows whether it is connected.
+  "Failed to connect" mostly means that the PC is stopped: press G first.
+- The first call that changes something after a start of the PC is not done. It
+  tells what happened. Look, then call it again.
+- Port 4555 has no password. It is bound to 127.0.0.1; keep it that way.
+- Only one client at a time: demo.py and Claude Code cannot be connected
+  together. If QEMU says the port is in use, an old QEMU window is still open.
+- Inside, as on a small Ubuntu 24.04: bash 5.2, git 2.43, Python 3.12, Node 22,
+  npm 10, curl 8.5, jq 1.7, make 4.3, the usual GNU tools (coreutils, grep, sed,
+  awk, find, tar, diff, patch), ps, top, pgrep, pkill, lsof, netstat, ss, rg,
+  sqlite3, openssl, perl (small), zip, xz. Not inside: gcc, apt, ssh, systemd.
+- There is no network. /root/.npmrc says offline=true; the npm store holds
+  express 5 and what it needs, so "npm install express" works in a new project.
+  /root/demo is a small Express server on port 3000. Programs inside reach it on
+  localhost: curl http://localhost:3000/
+- Every step gives a saved moment; the tool "back" goes to any of them.
+- It runs in full emulation: allow 60 seconds and more for npm or node.
+- ditari.txt is the log of the system. disk.qcow2 and vars.fd hold its state
+  and are only used by QEMU. Do not change one without the other.
+- Source: @SOURCE@
+
+Programet brenda dhe licencat e tyre: dosja licencat

@@ -99,7 +99,7 @@ fn initialize_gives_the_version_the_name_and_the_instructions() {
         );
         let text = result["instructions"].as_str().unwrap();
         assert!(text.starts_with("You are root in a whole computer called a world."));
-        assert!(text.contains("Nothing can leave this computer"));
+        assert!(text.contains("nothing can leave this computer"));
     }
 }
 

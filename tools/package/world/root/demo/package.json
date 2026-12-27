@@ -1,0 +1,8 @@
+{
+  "name": "demo",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Nje server i vogel per Pilot OS",
+  "scripts": { "start": "node server.js" },
+  "dependencies": { "express": "5.1.0" }
+}
