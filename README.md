@@ -68,7 +68,7 @@ Not there yet: the inner computers have been attacked only in small parts. No AI
 6. Normal PCs and laptops.
 7. Competing with Linux, starting with computers that AI agents run.
 
-Next to these stages we try one part on its own: the way out, as an add-on for NVIDIA's OpenShell. It asks before anything leaves, and it keeps a record. That shows early whether people want it.
+Next to these stages we try one part on its own: the way out, as an add-on for NVIDIA's OpenShell. It asks before anything leaves, and it keeps a record. That shows early whether people want it. It is written, and it works with the released OpenShell in our trial: [openshell/README.md](openshell/README.md).
 
 ## Try it
 
@@ -174,6 +174,15 @@ python3 tools/floorsim/broken.py                               leaves out one pr
 python3 floor/broken.py                                        the same for the door and the sender
 ```
 
+The add-on for OpenShell (its first two commands need only Rust and Python 3):
+
+```
+cd openshell
+cargo test                             rules, amounts, the card, the record, and 400 random days
+python3 tests/broken.py                leaves out one protection at a time: the tests must notice
+python3 tests/with_openshell.py ...    with OpenShell itself, see openshell/README.md
+```
+
 ## What is in this repository
 
 - `docs/design.md`: the design in simple words.
@@ -183,6 +192,7 @@ python3 floor/broken.py                                        the same for the 
 - `docs/rivals-nvidia.md`: what NVIDIA's open-source tools and others already do, and what is left that is ours.
 - `docs/next/`: the plan for what comes after version 1. Nothing in it is a result.
 - `docs/build-notes/`: the builders' notes: what works, what does not, and open questions.
+- `openshell/`: the add-on for OpenShell. It is a program for Linux and no part of version 1.
 - The code of version 1, as far as it is written.
 
 ## Claims

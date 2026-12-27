@@ -275,7 +275,7 @@ The rules of the challenge, as a proposal for decision 7: the target is a secret
 | N16 | Signed start | N13; a company | I2 | not estimated |
 | N17 | A record that can be closed and continued in a new area | N3 | a world outlives its first record share | not designed; no plan file has it yet. The saves by the timer alone fill about 34 MB a day while a program works ([step-2.md](../build-notes/step-2.md)) |
 | N18 | Files that load from disk; worlds larger than memory | N4 | UL1 to UL5 of linux-programs.md | 700 to 1,100; the design is open |
-| N19 | The door as an add-on for OpenShell | `doorcore` of version 1 | one held send, one yes, one request in the log | 0 |
+| N19 | The door as an add-on for OpenShell: built, [../build-notes/openshell.md](../build-notes/openshell.md) | the decision function of version 1's door | one held send, one yes, one request in the log | 0 |
 
 N2 and N4 can run side by side: N2 changes only the world kernel, N4 the kernel, history and door. N7 and N9 can start as soon as version 1 has passed.
 
@@ -340,7 +340,7 @@ N2 and N4 can run side by side: N2 changes only the world kernel, N4 the kernel,
 
 **N13 to N16** are the stages 4 to 6. They get their own plan when stage 3 has passed. **N17 and N18** are named so that they are not forgotten: no file designs N17 yet, and the design of N18 is open (linux-programs.md, 3.5).
 
-**N19. The door as an add-on for OpenShell** (decided on 26 December 2026, next to the stages). Builds: a small service behind OpenShell's supervisor middleware. It refuses a request until a person has seen its exact bytes, lets the same bytes pass after the yes, keeps a record, counts amounts against a limit, and does not let the same send leave twice by accident. It uses `doorcore`, the library of version 1's door, so that work is done once. Cost: no trusted lines. Limits: the answer must come within 30 seconds, so the agent asks again after the yes; the interface is still changing; it trusts the computer below (../rivals-nvidia.md, section 4). Test: OpenShell's released version with one agent program and a test server: one held send, one yes, one request in the server's log. Drop rule (a proposal): if nobody outside the project uses it within eight weeks of its release, it is not carried further.
+**N19. The door as an add-on for OpenShell** (decided on 26 December 2026, next to the stages). Builds: a small service behind OpenShell's supervisor middleware. It refuses a request until a person has seen its exact bytes, lets the same bytes pass after the yes, keeps a record, counts amounts against a limit, and does not let the same send leave twice by accident. It uses `checks::may_send`, the function that decides in version 1's door, so that this is written once. Cost: no trusted lines. Limits: the answer must come within 30 seconds, so the agent asks again after the yes; the interface is still changing; it trusts the computer below (../rivals-nvidia.md, section 4). Test: OpenShell's released version with one agent program and a test server: one held send, one yes, one request in the server's log. **Passed on 27 December 2026** with OpenShell 0.1.12 and 0.1.14 ([../build-notes/openshell.md](../build-notes/openshell.md)). It is not released: it has no licence yet, and nobody outside has tried it. Drop rule (a proposal): if nobody outside the project uses it within eight weeks of its release, it is not carried further.
 
 ## 4. Rivals, and the gap
 

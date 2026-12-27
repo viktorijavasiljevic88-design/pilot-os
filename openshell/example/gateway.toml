@@ -1,0 +1,15 @@
+# For OpenShell's gateway. Copy this file to
+# ~/.config/openshell/gateway.d/50-pilot-door.toml, start `pilot-door serve`,
+# and then start the gateway again: it asks every middleware at its start.
+
+[openshell]
+version = 2
+
+[[openshell.supervisor.middleware]]
+name = "pilot-door"
+grpc_endpoint = "http://127.0.0.1:50061"
+# No TLS: pilot-door listens only on this computer.
+allow_insecure_transport = true
+max_payload_bytes = 4194304
+# So long OpenShell waits for a yes. Without this line it is half a second.
+timeout = "30s"

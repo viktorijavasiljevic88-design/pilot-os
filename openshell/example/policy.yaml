@@ -1,0 +1,35 @@
+# The policy of a sandbox whose agent may use one bank.
+version: 1
+
+network_policies:
+  bank:
+    name: Bank
+    endpoints:
+      - host: bank.example
+        port: 443
+        protocol: rest
+        enforcement: enforce
+        rules:
+          - allow: { method: GET, path: "/**" }
+          - allow: { method: POST, path: /pay }
+    binaries:
+      - path: "/**"
+
+network_middlewares:
+  ask-me-first:
+    name: Ask me first
+    middleware: pilot-door
+    # The last one: what comes after it could still change the request.
+    order: 1000
+    on_error: fail_closed
+    endpoints:
+      include:
+        - bank.example
+    config:
+      # A name that you give. It stands on the card.
+      place: bank
+      # A payment leaves without a question while the last 24 hours, with it,
+      # stay within the limit. Without these three lines every one waits.
+      send: free
+      amount: amount
+      day_limit: "20.00"

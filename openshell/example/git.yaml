@@ -1,0 +1,33 @@
+# The policy of a sandbox whose agent works on one repository on GitHub. It may
+# clone and fetch. You see every push before it leaves.
+version: 1
+
+network_policies:
+  github:
+    name: GitHub
+    endpoints:
+      - host: github.com
+        port: 443
+        protocol: rest
+        enforcement: enforce
+        rules:
+          # Clone it with .git at the end of the address.
+          - allow: { method: GET, path: "/OWNER/REPOSITORY.git/**" }
+          - allow: { method: POST, path: "/OWNER/REPOSITORY.git/*" }
+    binaries:
+      - path: "/**"
+
+network_middlewares:
+  ask-me-first:
+    name: Ask me first
+    middleware: pilot-door
+    # The last one: what comes after it could still change the request.
+    order: 1000
+    on_error: fail_closed
+    endpoints:
+      include:
+        - github.com
+    config:
+      place: github
+      # git asks for the history with a POST. It only reads.
+      reads: ["/git-upload-pack"]

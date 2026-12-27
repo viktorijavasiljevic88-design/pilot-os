@@ -1,5 +1,6 @@
 # Build output. Nothing in these folders is kept in the repository.
 /target/
+/openshell/target/
 /out/
 
 # The keys of the test servers. bench/keys.py makes them.

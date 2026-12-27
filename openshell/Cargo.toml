@@ -1,0 +1,56 @@
+# The door of Pilot OS as an add-on for OpenShell. A workspace of its own: its
+# libraries never come near the kernel or the floor.
+[workspace]
+
+[package]
+name = "pilot-door"
+description = "Holds what an agent in an OpenShell sandbox wants to send, until its owner has seen it"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.97"
+publish = false
+# No licence line yet: the owner of the project decides that.
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "pilot-door"
+path = "src/main.rs"
+
+[dependencies]
+# The decision itself is the one of version 1: `checks::may_send`.
+checks = { path = "../crates/checks" }
+getrandom = "=0.4.4"
+prost = "=0.14.6"
+prost-types = "=0.14.6"
+serde = { version = "=1.0.230", features = ["derive"] }
+serde_json = "=1.0.157"
+sha2 = "=0.11.3"
+tokio = { version = "=1.55.0", features = ["macros", "rt-multi-thread", "sync", "time", "net", "io-util", "signal"] }
+tokio-stream = "=0.1.19"
+tonic = { version = "=0.14.11", features = ["transport"] }
+tonic-prost = "=0.14.11"
+
+[build-dependencies]
+protox = "=0.10.0"
+tonic-prost-build = "=0.14.11"
+
+# Broken builds: each takes out exactly one protection, so that its test can
+# be seen to fail. Never for use.
+[features]
+bad_twice = []    # a yes is not used up
+bad_early = []    # a request goes on before the record is on the disk
+bad_unclear = []  # a request without an answer may be repeated without asking
+bad_escape = []   # the card prints what the agent has written as it is
+bad_amount = []   # the first of two equal fields counts as the amount
+bad_digits = []   # any four digits let a send go
+bad_hidden = []   # a send whose body nobody can see goes on
+
+[profile.dev]
+panic = "abort"
+
+[profile.release]
+panic = "abort"
+overflow-checks = true
+strip = true

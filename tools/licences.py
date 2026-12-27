@@ -9,6 +9,8 @@ that a crate of ours names must stand in the table of section 14.4, with this
 version. Each library, also one that comes with another, must have a licence
 of ALLOWED: none of them asks for anything but its text. There is one exception,
 MPL-2.0 for `ucs2` in the boot program: its source must stay open, and it is.
+The add-on for OpenShell is in no image and in no table. Of its libraries only
+the licences are looked at, and only if they are on this computer.
 
 **Seed files** (rule 5). Every file of a seed folder must fit an entry of
 seed/LICENCES. A program under the GPL or LGPL must have its source named there.
@@ -28,6 +30,7 @@ CONTRACT = "docs/first-version.md"
 BARE, UEFI = "x86_64-unknown-none", "x86_64-unknown-uefi"
 # Every program that can be in an image: its workspace, its name, its target.
 PROGRAMS = [(".", "boot", UEFI)] + [(".", name, BARE) for name in ("kernel", "history", "door", "screen", "sender", "net", "port")] + [("world", "worldsys", BARE)]
+BESIDE = ("openshell", "pilot-door", "x86_64-unknown-linux-gnu")
 ALLOWED = {"MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "ISC", "0BSD", "Zlib", "Unicode-3.0", "CDLA-Permissive-2.0"}
 EXCEPTIONS = {("boot", "ucs2"): "MPL-2.0"}
 SEEDS = ("busybox", "npm", "dev")
@@ -78,6 +81,12 @@ def table():
     return dict(re.findall(r"^\| ([a-z0-9_-]+)[^|]*\| (\d[^ |]*) \|", rows, re.M))
 
 
+def is_there(workspace):
+    """Are all libraries of this workspace on this computer?"""
+    command = ["cargo", "tree", "--offline", "--quiet"]
+    return subprocess.run(command, cwd=ROOT / workspace, capture_output=True).returncode == 0
+
+
 def libraries(workspace, program, target):
     """What cargo compiles into a program: (depth, name, version, licence). Depth 0 is the program itself. No licence: ours."""
     command = ["cargo", "tree", "--offline", "-e", "normal", "--target", target, "-p", program, "--prefix", "depth", "--no-dedupe", "--format", " {p} | {l}"]
@@ -91,11 +100,16 @@ def libraries(workspace, program, target):
 
 def look_at_libraries():
     known, wrong, found = table(), [], {}
-    for workspace, program, target in PROGRAMS:
+    programs = list(PROGRAMS)
+    if is_there(BESIDE[0]):
+        programs.append(BESIDE)
+    else:
+        print(f"the libraries of {BESIDE[1]} are not on this computer (cd {BESIDE[0]}; cargo fetch)")
+    for workspace, program, target in programs:
         ours = []       # is the crate at each depth above one of ours?
         for depth, name, version, licence in libraries(workspace, program, target):
             is_ours = not licence
-            if not is_ours and ours[depth - 1] and known.get(name) != version:
+            if not is_ours and ours[depth - 1] and known.get(name) != version and program != BESIDE[1]:
                 wrong.append(f"{program} uses {name} {version}, which is not in the table of section 14.4")
             ours[depth:] = [is_ours]
             if is_ours:
