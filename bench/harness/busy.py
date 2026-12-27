@@ -14,6 +14,8 @@ import time
 
 from .testing import Failed
 
+PAGE = 4096
+
 
 class Counter:
     """A loop of the shell that counts up in a file of its world, as a job.
@@ -33,12 +35,19 @@ class Counter:
         self.job = agent.job(loop.replace("MARK", self.mark))
 
     def look(self):
-        """How far it has counted: the greatest number behind its mark in the memory of the world."""
+        """How far it has counted: the greatest number behind its mark in the memory of the world.
+
+        Two pages that lie side by side need not belong together. A line cut
+        off at the end of one, and the rest of another line at the start of the
+        next, look like a number that nobody has counted. So every number must
+        lie in one page.
+        """
         at, length = self.pc.mem_lines()[f"world {self.world}"]
-        numbers = self._pattern.findall(self.pc.memory(at, length))
+        found = self._pattern.finditer(self.pc.memory(at, length))
+        numbers = [int(one[1]) for one in found if one.start() // PAGE == (one.end() - 1) // PAGE]
         if not numbers:
             raise Failed(f"the counter of world {self.world} is not in its memory")
-        return max(int(number) for number in numbers)
+        return max(numbers)
 
 
 def look(counters):

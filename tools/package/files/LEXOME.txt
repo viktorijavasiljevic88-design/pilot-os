@@ -5,6 +5,8 @@ Cka ka te re:
 
   - U provua ne Windows te vertete, me npm nga interneti i vertete. Te dy
     demonstrimet kaluan. Nje gabim qe dilte vetem aty eshte rregulluar.
+  - Nje menyre e re dhe e shpejte per ta nisur: procesori yt i nis vete
+    programet brenda, pa imitim.
   - Ne nje laptop me ekran te vogel, demonstrimi te thote si ta shohesh
     krejt dritaren.
   - Nje AI i vertete ka punuar brenda per here te pare. Beri nje server te
@@ -47,6 +49,16 @@ MENYRA ME E LEHTE: hap Claude Code ne kete dosje dhe shkruaj
    Mac, Linux:   sh nis-linux-mac.sh
 
    Prit shiritin e kuq (STOPPED). Shtyp G. Behet blu (RUNNING).
+
+   ME SHPEJT: provo skedarin tjeter. Eshte i njejti Pilot OS, por procesorin
+   nuk e imiton askush. Ne provat tona npm ishte rreth 2 here me i shpejte ne
+   Windows, dhe rreth 5 here ne Linux.
+
+   Windows:      dopjo klik te nis-shpejt-windows.bat
+   Linux:        sh nis-shpejt-linux.sh
+
+   Nese kompjuteri nuk e lejon, skedari te thote cka te besh. Zgjidh njeren
+   menyre dhe rri te ajo. Ne Mac punon vetem menyra e pare.
 
    Rreshti i fundit i dritares duhet te shihet: "F12 = stop everything...".
    Nese del jashte ekranit (laptop i vogel), kliko View, pastaj Zoom Out.
@@ -111,8 +123,8 @@ CFARE DUHET TE DISH
      shumti rreth 10 sekondat e fundit.
    - Per ta nisur prej fillimit: fshi disk.qcow2 dhe vars.fd, dhe nxirri
      prape nga zip-i.
-   - Eshte i ngadalshem, sepse QEMU e imiton krejt procesorin. Nje komande
-     me Node zgjat disa sekonda.
+   - Me nis-windows.bat eshte i ngadalshem, sepse QEMU e imiton krejt
+     procesorin. Nje komande me Node zgjat disa sekonda.
 
 
 CFARE NUK KA ENDE
@@ -138,7 +150,10 @@ NESE NUK PUNON
 ------------------------------------------------------------------------
 FOR CLAUDE CODE (when the user asks you to help with this folder)
 
-- nis-windows.bat / nis-linux-mac.sh start QEMU with disk.qcow2. The PC starts
+- nis-windows.bat / nis-linux-mac.sh start QEMU with disk.qcow2.
+  nis-shpejt-windows.bat / nis-shpejt-linux.sh start the same PC on the real
+  processor (Windows Hypervisor Platform / KVM), which is much faster. Use one
+  way for a disk and stay with it. The PC starts
   stopped: the user must press G in the QEMU window. Before that, and after
   F12, the agent port answers nobody; requests wait.
 - The agent port is MCP on 127.0.0.1:4555. ura.py connects standard input and
@@ -184,7 +199,8 @@ Inside:
   left stays in the record and is not sent twice.
 - If the system inside is damaged so much that "run" cannot start a shell, then
   status, read, steps and back still work: look for a moment before the damage.
-- It runs in full emulation: allow 60 seconds and more for npm or node.
+- Without nis-shpejt it runs in full emulation: allow 60 seconds and more for
+  npm or node.
 - ditari.txt is the log of the system. disk.qcow2 and vars.fd hold its state
   and are only used by QEMU. Do not change one without the other.
 - Source: @SOURCE@

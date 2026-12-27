@@ -76,6 +76,9 @@ OUTPUT_SHA256 = "3482ae9b7bffff5dadec67e50e9352f5c555d83cbf4e8616da3b9210fec04e0
 EXIT_BROKEN = 250
 
 
+NOT_TESTED = 3      # the exit code when a check fails on a computer that cannot do it
+
+
 def die(message):
     sys.exit(f"test.py: {message}")
 
@@ -115,6 +118,7 @@ class Setup:
         tmp.mkdir(parents=True, exist_ok=True)
         self.scratch = Path(tempfile.mkdtemp(prefix="test-", dir=tmp))
         self.counter = 0
+        self.shows_avx = False      # worldhost has said that this computer cannot hide AVX from the programs
 
     def new_name(self, what):
         self.counter += 1
@@ -181,6 +185,7 @@ def worldhost(setup, what, arguments, limit=60, worldsys=None, during=None, envi
         process.kill()  # the process we started, by its process id
         stdout, stderr = process.communicate()
         stderr += b"\ntest.py: worldhost did not end in time and was killed\n"
+    setup.shows_avx |= b"cannot stop the instruction CPUID" in stderr
     run = Run(process.returncode, stdout, stderr, read_report(report), time.monotonic() - started)
     if setup.verbose:
         sys.stderr.write(f"--- {what}: {' '.join(command)}\n{stderr.decode(errors='replace')}")
@@ -737,6 +742,11 @@ def main():
             say(f"test.py: the scratch folder is {setup.scratch}")
         else:
             shutil.rmtree(setup.scratch, ignore_errors=True)
+    if not ok and setup.shows_avx:
+        # Our kernel leaves AVX off, so no program uses it there. Here the programs see it and use it, and a world
+        # that is put back or shaken loses the upper halves of their registers. Node then crashes.
+        say("this computer cannot hide AVX from the programs (/proc/cpuinfo has no cpuid_fault), so this says nothing about Pilot OS")
+        sys.exit(NOT_TESTED)
     sys.exit(0 if ok else 1)
 
 
