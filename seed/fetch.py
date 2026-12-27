@@ -31,7 +31,8 @@ What it does, in this order:
 Needs: python3, and dpkg-deb or zstd to open the package. Step 3 needs root:
 it uses chroot, it makes /dev/null and the other devices of a world in the
 private copy, and where it can it gives the command a /proc of its own
-(`unshare`).
+(`unshare`). Under sudo, all that it made then belongs to the person who called,
+so that no later command needs root.
 """
 
 import argparse
@@ -444,6 +445,16 @@ def prove():
     say(f"appendix B on this Linux: exit code 0, {len(output)} bytes, SHA-256 {sha256(output)}: as the contract says")
 
 
+def give_back(*folders):
+    """Under sudo: these folders, with all in them, belong to the person who called. Else nothing."""
+    user, group = os.environ.get("SUDO_UID"), os.environ.get("SUDO_GID")
+    if os.geteuid() != 0 or user is None or group is None:
+        return
+    for folder in folders:
+        for path in [folder, *folder.rglob("*")]:
+            os.chown(path, int(user), int(group), follow_symlinks=False)
+
+
 def main():
     parser = argparse.ArgumentParser(description="Fetches BusyBox and builds seed/busybox.")
     parser.add_argument("--check", action="store_true", help="change nothing; say whether seed/busybox is complete")
@@ -457,12 +468,15 @@ def main():
             die("seed/busybox is not complete")
         say("seed/busybox is complete")
         return
-    build(checked_busybox())
-    wrong = check()
-    if wrong:
-        die("seed/busybox is wrong after building it: " + "; ".join(wrong))
-    if not args.no_prove:
-        prove()
+    try:
+        build(checked_busybox())
+        wrong = check()
+        if wrong:
+            die("seed/busybox is wrong after building it: " + "; ".join(wrong))
+        if not args.no_prove:
+            prove()
+    finally:
+        give_back(*(folder for folder in (CACHE, TREE, ROOT / "out") if folder.is_dir()))
 
 
 if __name__ == "__main__":

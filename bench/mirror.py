@@ -245,6 +245,7 @@ def record(folder):
         server.stop()
         shutil.rmtree(private, ignore_errors=True)
         shutil.rmtree(new, ignore_errors=True)
+        fetch.give_back(ROOT / "out")
 
 
 def told(folder):
