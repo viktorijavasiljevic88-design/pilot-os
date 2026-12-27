@@ -6,7 +6,8 @@
 //! mislead an agent, but it lets nothing out and changes nothing.
 //!
 //! Nothing here is trusted, and nothing here can panic: a number or a text
-//! that is missing counts as 0 or as empty.
+//! that is missing counts as 0 or as empty. `sends.rs` has the words about
+//! places and sends.
 
 use abi::kinds::{port, say, tool};
 use abi::rec::{self, KEPT_NOTHING};
@@ -18,11 +19,11 @@ use rt::Get;
 /// The most bytes of the text of an answer (12.2).
 const ANSWER_MOST: usize = 8_000;
 /// What is left of that for the words, before the last line.
-const TEXT_MOST: usize = 7_900;
+pub(crate) const TEXT_MOST: usize = 7_900;
 /// One part of an answer whose length somebody else chose: a command, a note, a list of jobs.
-const PART_MOST: usize = 1_000;
+pub(crate) const PART_MOST: usize = 1_000;
 /// The most bytes of one line of an error.
-const LINE_MOST: usize = 1_500;
+pub(crate) const LINE_MOST: usize = 1_500;
 /// The first bytes of a long output that are always shown (8.8: 2,000).
 const HEAD: usize = 2_000;
 
@@ -42,7 +43,7 @@ pub struct Reply {
 }
 
 /// The facts of a REPLY.
-struct Facts<'a> {
+pub(crate) struct Facts<'a> {
     numbers: Vec<u64>,
     texts: Vec<&'a [u8]>,
 }
@@ -59,14 +60,19 @@ pub fn read(m: &[u8]) -> Option<Reply> {
     let texts = (0..get.u16()?).map(|_| get.str(abi::MSG_MAX));
     let texts = texts.collect::<Option<_>>()?;
     get.end()?;
-    let text = Facts { numbers, texts }.words(what);
+    let facts = Facts { numbers, texts };
+    // `withdraw` can come too late. Then the door tells only how it stands.
+    let late = what == say::SEND && facts.is_too_late();
+    let (ok, text) = match late {
+        true => (false, facts.not_waiting()),
+        false => (ok != 0, facts.words(what)),
+    };
     // An error has exactly four lines and no moment (12.2).
     let last = match (ok, code_no) {
-        (0, _) => String::new(),
+        (false, _) => String::new(),
         (_, 0) => format!("[moment {moment}, no record]"),
         _ => format!("[moment {moment}, record {code_no}-{code:016x}]"),
     };
-    let ok = ok != 0;
     Some(Reply {
         id,
         ok,
@@ -89,16 +95,16 @@ impl Reply {
 }
 
 impl Facts<'_> {
-    fn n(&self, at: usize) -> u64 {
+    pub fn n(&self, at: usize) -> u64 {
         self.numbers.get(at).copied().unwrap_or(0)
     }
 
     /// The numbers from `at` on.
-    fn all(&self, at: usize) -> &[u64] {
+    pub fn all(&self, at: usize) -> &[u64] {
         self.numbers.get(at..).unwrap_or(&[])
     }
 
-    fn t(&self, at: usize) -> &[u8] {
+    pub fn t(&self, at: usize) -> &[u8] {
         self.texts.get(at).copied().unwrap_or(b"")
     }
 
@@ -108,7 +114,7 @@ impl Facts<'_> {
     }
 
     /// The four lines of every error. The first text of the facts is the name of the call.
-    fn four(&self, why: &str, changed: &str, next: &str) -> String {
+    pub fn four(&self, why: &str, changed: &str, next: &str) -> String {
         let line = |text: &str| cut(&one_line(text.as_bytes()), LINE_MOST);
         format!(
             "failed: {}\nwhy: {}\nchanged: {}\nnext: {}",
@@ -125,6 +131,13 @@ impl Facts<'_> {
             say::STEPS => self.steps(),
             say::RESULT => self.result(),
             say::BACK => self.back(),
+            say::SEND => self.about_send(),
+            say::SENDS => self.sent(),
+            say::REFUSED => self.refused(),
+            say::NO_SEND => {
+                let why = format!("this world has no send {}", self.n(0));
+                self.four(&why, NOTHING, "use sent without a number: it lists them")
+            }
             say::FAILED => {
                 let next = match self.n(0) as u8 {
                     tool::READ => "look at its folder with run, for example ls -la",
@@ -175,8 +188,20 @@ impl Facts<'_> {
             say::NEWS => {
                 let who = self.put_back();
                 let why = format!("{who} while no step ran, so this call was not done");
-                let jobs = jobs(self.all(2));
-                let changed = format!("what came after that moment is undone. {jobs}");
+                let done = match self.n(2) {
+                    0 => String::from("No step is done there."),
+                    step => {
+                        let (how, what) = (self.line(2), self.line(3));
+                        format!("The last step that is done there: step {step}, {how}: {what}.")
+                    }
+                };
+                let (sends, end) = self.sends(3, 4);
+                let left = match sends.is_empty() {
+                    true => String::new(),
+                    false => format!(" Not undone, because it has left: {}.", sends.short()),
+                };
+                let jobs = jobs(self.all(end));
+                let changed = format!("what came after that moment is undone. {done}{left} {jobs}");
                 let next = "look what is there, then call it again if you still want it";
                 self.four(&why, &changed, next)
             }
@@ -286,10 +311,16 @@ impl Facts<'_> {
             0 => String::from("no step"),
             step => format!("step {step} for {}: {}", seconds(ran), self.line(1)),
         };
+        let (places, end) = self.places(10, 2);
+        let (sends, end) = self.sends(end, 2 + self.n(10) as usize);
+        let sends = match sends.is_empty() {
+            true => String::new(),
+            false => format!("\nsends that wait or have no clear end:{}", sends.lines()),
+        };
         format!(
-            "world {}: {state}\nmoment {moment}, saved {age} s ago; newest step {newest}\nrunning now: {running}\nwaiting in line: {line}\n{}\nplaces: none. This build has no way out, so nothing can leave this computer",
+            "world {}: {state}\nmoment {moment}, saved {age} s ago; newest step {newest}\nrunning now: {running}\nwaiting in line: {line}\n{}\n{places}{sends}",
             self.n(1),
-            jobs(self.all(10)),
+            jobs(self.all(end)),
         )
     }
 
@@ -341,8 +372,10 @@ impl Facts<'_> {
             text += &format!(". The owner stopped the PC for {stopped} meanwhile");
         }
         if matches!(tool, tool::RUN | tool::JOB) {
+            let events = self.events(7, 2);
             // The whole output is in a file of the step that ran the command.
-            text += &output(out, len, TEXT_MOST - text.len(), of);
+            text += &output(out, len, TEXT_MOST - text.len() - events.len(), of);
+            text += &events;
         } else if tool == tool::READ && !out.is_empty() {
             text.push('\n');
             text += &String::from_utf8_lossy(out);
@@ -371,7 +404,7 @@ impl Facts<'_> {
         let named_here = (undone as usize)
             .min(say::NAMES_MOST)
             .min(self.all(7).len());
-        let (names, still) = self.all(7).split_at(named_here);
+        let names = &self.all(7)[..named_here];
         let more = match undone as usize - named_here {
             0 => String::new(),
             more => format!(" and {more} more"),
@@ -380,14 +413,27 @@ impl Facts<'_> {
             true => String::from("No step is undone."),
             false => format!("Undone inside the world: step {}{more}.", named(names)),
         };
-        if !self.t(0).is_empty() {
-            text += &format!("\nYour note: {}", self.line(0));
-        }
+        let (sends, end) = self.sends(7 + named_here, 2);
         text += "\n";
         text += &match heard {
             0 => String::from("The world has not said yet which jobs still run in it."),
-            _ => jobs(still),
+            _ => jobs(self.all(end)),
         };
+        for (what, sends) in [
+            ("Left and cannot be undone", sends.left()),
+            ("Still waiting", sends.waiting()),
+        ] {
+            if !sends.is_empty() {
+                text += &format!("\n{what}: {sends}.");
+            }
+        }
+        if !self.t(1).is_empty() {
+            let read = self.line(1);
+            text += &format!("\nRead so far: {read}. Going back does not change that.");
+        }
+        if !self.t(0).is_empty() {
+            text += &format!("\nYour note: {}", self.line(0));
+        }
         text
     }
 }
@@ -400,7 +446,7 @@ fn jobs(jobs: &[u64]) -> String {
 }
 
 /// At most `most` bytes of a text, and `...` if something is missing.
-fn cut(text: &str, most: usize) -> String {
+pub(crate) fn cut(text: &str, most: usize) -> String {
     if text.len() <= most {
         return String::from(text);
     }
@@ -411,7 +457,7 @@ fn cut(text: &str, most: usize) -> String {
 
 /// Any bytes as one line of text: control characters become spaces. A text
 /// that comes from a world must not look like a line of its own.
-fn one_line(bytes: &[u8]) -> String {
+pub(crate) fn one_line(bytes: &[u8]) -> String {
     let text = String::from_utf8_lossy(bytes);
     let line = text.chars().map(|c| if c.is_control() { ' ' } else { c });
     String::from(line.collect::<String>().trim())

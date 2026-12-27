@@ -235,7 +235,7 @@ mod program {
             rt::say(&format!("{name} is the agent of world {world}"));
             agents.push(Agent {
                 com,
-                mcp: Mcp::new(world),
+                mcp: Mcp::new(world, rt::now().0),
                 got,
                 to_door: VecDeque::new(),
                 patient: 0,

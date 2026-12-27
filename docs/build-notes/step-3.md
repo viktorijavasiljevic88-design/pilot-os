@@ -2,25 +2,64 @@
 
 The real door, the sender and the network: the third of the five steps in which
 the parts are joined (contract, 15.1). Written against `docs/first-version.md`.
-**This step has only begun.** Nothing can leave the PC yet.
 
 ## 0. Read this first
 
-1. **The words have left the door.** A REPLY has a number (`say`), numbers and
-   texts, and `floor/port` makes the sentences of 12.2 from them (contract,
-   section 11, the table under wire 2; `floor/port/src/words.rs`). The agent
-   reads the same words as before: the tests of the door did not change a
-   single expected text. They read a REPLY with the library of the port now.
-2. **Why.** The door is trusted and had 196 of its 1,800 lines left, without
-   rules, places and sends. The port is not trusted. A wrong word can mislead
-   an agent, but it lets nothing out, and the owner never reads it.
-3. **Lines now:** door 1,412 of 1,800; port 919 of 1,200; abi 365 with checks,
-   rt and seal 838 of 1,200.
-4. **Checked with this change:** T00, W00 to W04, T01, T07 to T10 and T24 pass on
-   new images, 10 broken builds of T01, T07, T08 and T09 are caught, and 352 tests
-   pass on the host.
+1. **The door has its rules.** It takes the requests of programs and of the agent,
+   decides about each one by section 10.2, writes the record, and remembers everything
+   from the record after a start.
+2. **Nothing can leave the PC yet.** There is no sender and no network, and the
+   screen cannot show a card, so the owner cannot say yes.
+3. So the rules are tested **on the host**: the real door and the real history on a
+   disk in memory. The worlds, the senders, the servers, the agents and the owner are
+   played by the test. Not one of the acceptance tests of step 3 has passed on the real system.
+4. Each of the 20 protections of the door has a broken build, and each is noticed by
+   its test. `python3 floor/door/tests/broken.py` shows it in three minutes.
+5. The door has 3,189 own lines now. The contract gave it 1,800. It got 1,450 of the
+   other parts, and the sum of 12,000 stays (contract, 14.1).
 
-## 1. How a reply is made
+| Piece | What | State |
+|---|---|---|
+| A | the words of an answer are written by the port, not by the door | done |
+| B | the rules, the places, the way of a request, the tools `send`, `sent`, `withdraw`, `wait` | done, on the host |
+| C | the sender: one encrypted exchange | begun, not in the repository yet |
+| D | the network program | not begun |
+| E | the screen: cards, keys, the views Waiting, Places and Record | not begun |
+| F | T06, T12 to T18, and the network parts of T07, T08 and T24 in QEMU | not begun |
+
+## 1. Where everything is
+
+| File in `floor/door/src` | What |
+|---|---|
+| `places.rs` | the body of a RULE record; what is a read; how a request is built from checked parts (10.1, 10.3); forms |
+| `doorcore.rs` | the wires; the worlds, their steps and put-backs |
+| `doorcore/learn.rs` | what the door knows from each record |
+| `doorcore/sends.rs` | the facts for `checks::may_send`: what waits, what is unclear, what a world has seen (10.6), totals, the label |
+| `doorcore/ways.rs` | the way of a request to a sender and of its answer back; who waits for word |
+| `doorcore/owner.rs` | what the owner does, and the lines of the views |
+| `doorcore/tell.rs` | the facts for the agent |
+| `main.rs` | the thin half: it waits, receives and sends |
+
+The words are in `floor/port/src/words.rs` and `sends.rs`. The HTTP answers that the
+door gives itself (403 Held, 409 Looks like and so on) are written by the world kernel,
+`world/worldsys/src/http.rs`. Neither is trusted.
+
+## 2. Three ideas that keep it small
+
+**It learns in one way only.** A record that the door writes is learned at once, by the same
+code that reads the whole record at a start. So nothing is known that would be
+forgotten, and `tests/record.rs` compares: after each step a second door that only reads the
+record must know the same.
+
+**Record first, in one place.** Until history says that a record is on the disk, it has a number
+that no real one has. `is_written` is the only question: a send leaves, a program hears the end of its
+answer, an agent hears of a send, only if the record that allows it is written. If it found
+no room, the number becomes 0 and the request ends as never left.
+
+**One flush for many.** All records that one message brings go into one LOG. When three
+requests leave together, their records go to the disk together.
+
+## 3. How a reply is made
 
 `doorcore/tell.rs` collects the facts and `To::reply()` packs them: `say`, the
 numbers, the texts. A `say` below 11 is a result, from 11 on it is an error.
@@ -31,4 +70,85 @@ random replies keep the form of 12.2: one first line, one last line, at most
 8,000 bytes, four lines for an error.
 
 An unknown `say`, or facts that are missing, never stop the port. A missing
-number counts as 0, a missing text as empty.
+number counts as 0, a missing text as empty. The port is not trusted: a wrong word can
+mislead an agent, but it lets nothing out, and the owner never reads it.
+
+## 4. How it is tested
+
+`floor/door/tests/pc/mod.rs` is the bench: a PC without hardware. What can happen at the same
+time is taken in a random order, and most tests run in 13 orders. At the end of a test
+`tools/check.py` reads the disk. It is written from the contract alone.
+
+| File in `floor/door/tests` | What |
+|---|---|
+| `sends.rs` | T12, T13, T14 and T16 in small, step by step as section 16 says them. T08: the power fails at each write in turn. Two random tests, below |
+| `limits.rs` | what is too much, too late or too long; senders, port and worlds that break; F12 at every moment; a full record; nonsense from everybody |
+| `places.rs` | requests, headers, forms, rules |
+| `doorcore.rs` | steps, breaks, put-backs, stop and go |
+| `record.rs` | after a start the door knows what it knew |
+
+- **A random agent** (`t13_an_agent_that_does_its_work_again_and_again`). It has 12 commands with
+  up to four requests, some of them equal. It goes back, the world breaks, the power fails, a sender breaks, the
+  owner says yes or no. At the end every request must have arrived as often as it stands in the list.
+- **A random day** (`t17_a_random_day`). Two agents and an owner do what they like, with
+  power cuts. Then the test reads the record alone, looks at each decision once more with rules
+  of its own, and compares the lists of the servers, of `check.py --left` and of the Record view.
+
+`SEEDS=1-1000 cargo test --release -p door --test sends` plays more of them.
+
+| What was run on the final code | Result |
+|---|---|
+| all tests of the door (31, 19, 8, 3 and 18) and of the port (15) | pass |
+| random agents, seeds 1501 to 3000 | pass, 139 s |
+| random days, seeds 601 to 1300 | pass, 273 s |
+| `python3 floor/door/tests/broken.py` | 20 of 20 noticed |
+| the 12 tests in the emulated PC that exist so far (T00, T01, T07 to T10, T24, W00 to W04), with this door | pass. W01 now also looks that nothing can leave an image without places |
+| the 10 broken builds of T01, T07, T08 and T09 | all caught |
+| the tests of the world kernel (`world/`), which now writes the answers from `OWN` | pass |
+
+Two tests were too tight and are repaired. T07 asked for 100 answers of the door in 2 s, but `status`
+has a line for each place now and is four times as long: the flood asks for short answers. And one test of the
+world kernel took the time a moment too late, so that 150 ms could look like 149.
+
+## 5. What the tests and the second reading found
+
+These were real faults or gaps, each one repaired:
+
+1. **Going back forgot too little.** The agent looks at a send with `sent`, and goes back to
+   before that look. Rule 7 then let the request pass, because the look was in the record. Now a look counts
+   only as long as the world remembers it.
+2. **A number was given twice.** The power fails while a command runs, and the command has asked for something.
+   The record knew the number of the step only from that request, and the next command got the same one. Now
+   the door writes the missing step at the first word of the world.
+3. **The agent could not know whether its last command was done** when the power failed right after its end.
+   The news after a start now names the last step that is done.
+4. **The door and history could wait for each other**, each for room on the wire. The door now takes the messages of
+   history always.
+5. **Old words of a world.** What a world had said before it was put back could be read after it. The door now
+   reads nothing from a world while history puts it back.
+6. **Old answers for a new port.** A port that was started again counted its questions from 1, and an answer
+   for the old port could fit. Now it counts from the time since the start.
+7. **Only the last place would have reached the screen.** Found by reading, in the thin half of the door, which the
+   host tests do not run. `main.rs` kept only the newest waiting message of each kind for the screen. That
+   is right for the strip and the page, and wrong for the list of places.
+
+## 6. What changed in the contract
+
+- 8.7, 10.5, 11: the door says what became of a request (`0205 OWN`), and the world kernel writes the HTTP answer.
+- 9.2: SHOWN with step 0; `tool` 0 of a step whose end nobody knows. 9.6: what happens if the floor's part has no room.
+- 10.2: rule 7 and a look that the world has forgotten; four refusals of the door itself (a request that cannot be built,
+  too many in line, no key yet, the agent's `send` for something that only reads).
+- 10.5: a send that still stands in line never leaves when nobody waits for it any more.
+- 10.7, 10.8: the news names the last step that is done, and every send that the world does not know any more.
+- 11: the facts of STATUS, BACK, NEWS and RESULT; SEND, SENDS, REFUSED, NO_SEND; an exchange in which nothing
+  moves ends after 180 s, not 120, because the sender itself gives up after 120 (13.3).
+- 12: the text for the agent at `initialize`; the four tools in detail. 13.1: the lines of the views. 14.1: the lines of code.
+
+## 7. Open
+
+- The thin half of the door has run in QEMU without senders only. In the image `test`, which has places,
+  whatever the door lets go gets no answer until pieces C and D are there. The screen does not know the
+  message PLACE yet and says so in its last row: "6 messages of the door could not be read" (piece E).
+- One record of a send takes about 400 bytes in the memory of the door, which has 32 MB. With a record
+  much larger than 64 MB this could get too much. Nothing checks it yet.
+- The rules cannot be changed while the PC runs. That is meant so in version 1.

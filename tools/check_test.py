@@ -1250,9 +1250,9 @@ class Together(Case):
                    "wrong: record %d: moment 4 of world 0 has the parent 4, which was not there" % d.no)
 
     def test_numbers_of_reads_and_sends(self):
-        self.after("wrong: record #: read 4: the number after 2 is missing", records=[READ(4, 0, 1, GET)])
+        self.after("strange: record #: read 4: the number after 2 is missing", records=[READ(4, 0, 1, GET)])
         self.after("wrong: record #: read 2: this number is not new, the last one was 2", records=[READ(2, 0, 1, GET)])
-        self.after("wrong: record #: send 7: the number after 5 is missing", records=[ASK(7, 0, 2, 1, 1, request=POST)])
+        self.after("strange: record #: send 7: the number after 5 is missing", records=[ASK(7, 0, 2, 1, 1, request=POST)])
         self.after("wrong: record #: send 1: this number is not new, the last one was 5", records=[ASK(1, 0, 2, 1, 1, request=POST)])
 
     def test_moment(self):
@@ -1306,6 +1306,7 @@ class Together(Case):
                    "wrong: record #+1: step 5 of world 0: the number after 3 is missing", records=[moment, STEP(5, 0, 1, RUN("x"))])
         # A step of which only the number is known stands alone (10.8).
         self.after(records=[STEP(4, 0, 0, b"", -2)])
+        self.after(records=[STEP(4, 0, 0, b"", -4)])
 
     def test_step(self):
         for line, step in (
@@ -1314,6 +1315,7 @@ class Together(Case):
                 ("wrong: record # (STEP): its arguments are not those of write: 1 bytes are left over",
                  STEP(4, 0, 4, s("/a") + u(1, 0) + s("") + s("text") + b"x", -3)),
                 ("wrong: record # (STEP): only its number is known, but it has arguments or the exit -2", STEP(4, 0, 0, b"x", -2)),
+                ("wrong: record # (STEP): only its number is known, but it has arguments or the exit -3", STEP(4, 0, 0, b"", -3)),
                 ("wrong: record # (STEP): a step with the exit -3 has no output, but this one has 9 bytes", STEP(4, 0, 1, RUN("x"), -3, 9)),
                 ("wrong: record # (STEP): a step with the exit -4 has no output, but this one has 9 bytes", STEP(4, 0, 1, RUN("x"), -4, 9))):
             with self.subTest(line):
@@ -1358,11 +1360,11 @@ class Together(Case):
                 ("THIN", 0, 1, THIN(1, [])), ("STEP", 255, 0, STEP(4, 0, 1, RUN("x"), -4)), ("BROKE", 1, 0, BROKE(0))):
             with self.subTest(name, who=who):
                 self.after("wrong: record # (%s) uses the share of %d, not the one of %d" % (name, who, right), who=who, records=[record])
-        for name, who, record in (("ANSWER", 0, ANSWER(1, 2, 2)), ("ANSWER", 255, ANSWER(1, 2, 2)), ("SHOWN", 0, None)):
+        for name, who, about, record in (("ANSWER", 0, 1, ANSWER(1, 2, 2)), ("ANSWER", 255, 1, ANSWER(1, 2, 2)), ("SHOWN", 255, 0, SHOWN(1, 0))):
             with self.subTest(name, who=who):
-                self.after("strange: record # (%s) uses the share of %d, but it is about world %d" % (name, who or (1 if record is None else 0),
-                                                                                                    0 if record is None else 1),
-                           who=1 if record is None else who, records=[record or SHOWN(1, 0)])
+                self.after("strange: record # (%s) uses the share of %d, but it is about world %d" % (name, who, about),
+                           who=who, records=[record])
+        self.after(who=1, records=[SHOWN(1, 0)])       # the agent of the other world has looked
         d = Disk()
         d.log(255, FORMAT(d.machine), WORLD(0, 300))
         d.save(0, 0, {5: b"five"})
@@ -1372,6 +1374,36 @@ class Together(Case):
         self.finds(d)                          # 91 of 200. How 45% is rounded is not written, so one more is accepted
         d.save(0, 2, {5: b"x"})
         self.finds(d, "wrong: world 0 uses 92 of the 200 record blocks, more than its 45%")
+
+    def test_a_start_without_room_for_the_answers(self):
+        """9.6: a world whose part of the record is full gets no ANSWER at the start any more."""
+        d = Disk()
+        d.log(255, FORMAT(d.machine), WORLD(0, 300), RULE(1))
+        d.save(0, 0, {5: b"five"})
+        d.start(1)
+        d.log(0, READ(1, 0, 1, GET))
+        for i in range(86):
+            d.save(0, 2, {5: b"x%d" % i})
+        d.start(2)
+        line = "strange: record %d: the gate opens, but 1 read or send is from before the start without an ANSWER" % d.no
+        self.finds(d, line)
+        d.save(0, 2, {5: b"x"})                # now 89 of 200 blocks. How 45% is rounded is not written
+        d.start(3)
+        self.finds(d, line)
+
+    def test_a_send_that_found_no_room(self):
+        """9.2: only then a number is missing. A large request needs 16 blocks."""
+        d = Disk()
+        d.log(255, FORMAT(d.machine), WORLD(0, 300), RULE(1))
+        d.save(0, 0, {5: b"five"})
+        d.start(1)
+        for i in range(71):
+            d.save(0, 2, {5: b"x%d" % i})
+        d.log(0, READ(3, 0, 1, GET))
+        line = "strange: record %d: read 3: the number after 0 is missing" % d.no
+        self.finds(d, line)
+        d.log(0, READ(6, 0, 1, GET))
+        self.finds(d, line)                    # now 74 of 200 blocks, so 16 are free, and one more is doubted
 
     def test_boot(self):
         for starts, older, line in (

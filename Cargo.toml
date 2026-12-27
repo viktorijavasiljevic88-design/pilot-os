@@ -44,6 +44,10 @@ serde_json = { version = "=1.0.157", default-features = false, features = ["allo
 [profile.dev]
 panic = "abort"
 
+# The tests of history and door add up millions of blocks: this makes them 5 times faster.
+[profile.dev.package.sha2]
+opt-level = 3
+
 [profile.release]
 panic = "abort"
 overflow-checks = true

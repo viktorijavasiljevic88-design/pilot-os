@@ -21,8 +21,9 @@ What works today:
 - In a simulation: more than 30,000 power cuts at random moments, and nothing that was confirmed got lost.
 - A second program, `tools/check.py`, reads the disk and says whether all is right. The agent that wrote it knew only the written plan and never saw the code that makes the disk. It finds nothing wrong on the disks of our test runs, power cuts included, and it names each bit that we changed on purpose.
 - The disk and the network card can reach only the memory that the kernel has given them. In our tests a card that was told to use other memory was shut out at its first try, and a PC without this protection is refused at the start.
+- The door, the part that decides what may leave, has its rules: what goes at once, what waits for the owner's yes, what is refused, and that nothing leaves twice when the agent goes back or the power fails. So far they are tested in a simulation, with played servers. In 1,500 random runs of an agent and 700 random days nothing left twice by accident, and nothing left without its record. When we take out one of its 20 protections on purpose, a test notices it each time.
 
-Not there yet: the network, and the rules for what may leave. The kernel has the network card ready, but no program uses it yet. The door, the part that will decide what may leave, has no rules yet. So nothing can leave this computer.
+Not there yet: the network. The kernel has the network card ready, but no program uses it yet. The screen cannot show a waiting request yet, so the owner cannot say yes. So nothing can leave this computer.
 
 ## The idea
 
@@ -125,11 +126,13 @@ The second opinion about a disk (needs only Python 3):
 python3 tools/check.py out/agent-slice/disk.img       the record, every sum, and the list of moments
 ```
 
-The disk, in a simulation (needs only Rust, and Python 3 for the second command):
+The disk and the door, in a simulation (needs only Rust, and Python 3 for all but the first command):
 
 ```
 cargo run --release -p floorsim -- cuts --runs 400 --seed 1    about 3,000 power cuts, each at a random moment
-python3 tools/floorsim/broken.py                               leaves out one protection at a time: the simulation must notice
+cargo test --release -p door                                   what may leave: rules, limits, put-backs, power cuts, random days
+python3 tools/floorsim/broken.py                               leaves out one protection of the disk at a time: the simulation must notice
+python3 floor/door/tests/broken.py                             the same for the door
 ```
 
 ## What is in this repository

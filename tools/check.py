@@ -58,6 +58,8 @@ MOST_MOMENTS = 10000           # that one world keeps (9.6)
 MOST_BODY = 60000              # bytes of a request or of a kept answer
 MOST_WAITING = 32              # requests of one world that wait for the owner (10.2)
 MOST_BREAKS = 3                # after so many in a row a world stays stopped (10.7)
+MOST_ON_THEIR_WAY = 136        # requests of both worlds: 64 that wait and 4 senders for each (section 11)
+MOST_IN_LOG = 17               # blocks of the group that one LOG makes: it is one message (section 11)
 WHY = ("first", "end of step", "timer", "before going back")
 NEWER = "THIS DISK WAS WRITTEN BY A NEWER PILOT OS"
 
@@ -729,9 +731,9 @@ class Items:
         for n in self.open.pop(state | world << 4, ()):
             self.put(n, after, world)
 
-    def number(self, *states):
-        """How many are in one of these states."""
-        return sum(self.counts[s] + self.counts[s | 16] for s in states)
+    def number(self, *states, world=None):
+        """How many are in one of these states, in one world or in both."""
+        return sum(self.counts[s | w << 4] for s in states for w in ((0, 1) if world is None else (world,)))
 
     def waiting(self, world):
         return self.counts[WAITS | (world & 1) << 4]
@@ -775,6 +777,7 @@ class Story:
         self.reads, self.sends = Items(), Items()
         self.boots, self.starts = 0, None
         self.gate = False                      # True after a GO, until the next start
+        self.used = {}                         # how many blocks the groups have so far, by `who`
 
     # Helpers
 
@@ -782,6 +785,11 @@ class Story:
         """Something does not follow from the records before it. That is only wrong if none of them is lost."""
         if self.sure:
             self.rep.wrong(text, *args)
+
+    def no_room(self, blocks):
+        """The worlds that may find no room for so many blocks more in their part of the record (9.6)."""
+        size = self.sb.rec_blocks              # how 45% is rounded is not written
+        return [w for w in range(WORLDS) if (self.used.get(w, 0) + blocks + 1) * 100 > size * 45]
 
     def lost(self):
         """Records are missing here, or cannot be read."""
@@ -823,6 +831,7 @@ class Story:
             if not self.torn:
                 self.rep.strange("the group from record block %d holds no record", group.first)
             return
+        self.used[group.who] = self.used.get(group.who, 0) + group.last - group.first + 1
         self.code = "%d-%s" % (r.no, group.sum[:8].hex())
         if self.sought and self.first <= self.sought[0] <= r.no:
             right = self.code == "%d-%s" % self.sought
@@ -860,8 +869,9 @@ class Story:
             right = FLOOR
         elif kind in ("MOMENT", "THIN", "BACK", "STEP", "READ", "ASK", "BROKE"):
             right = r.world
+        elif kind == "SHOWN" and who != FLOOR:
+            return                             # that of the agent that looks, and it may ask about a send of the other world
         elif kind in ("DECIDE", "SENDING", "ANSWER", "SHOWN"):
-            # The text does not name these, but what is not the floor's must be a world's.
             items = self.reads if kind == "ANSWER" and r.of == 1 else self.sends
             number = r.number if kind == "ANSWER" else r.send
             if self.sure and items.state(number) and who != items.world(number):
@@ -1007,7 +1017,7 @@ class Story:
         text, fault = step_text(r)
         if fault:
             self.rep.wrong("record %d (STEP): %s", r.no, fault)
-        if r.tool == 0 and (r.args or r.exit != -2):
+        if r.tool == 0 and (r.args or r.exit not in (-2, -4)):
             self.rep.wrong("record %d (STEP): only its number is known, but it has arguments or the exit %d", r.no, r.exit)
         if r.exit in (-3, -4) and r.out_len:
             self.rep.wrong("record %d (STEP): a step with the exit %d has no output, but this one has %d bytes",
@@ -1095,8 +1105,13 @@ class Story:
 
     def new(self, items, name, number, state, r):
         """A new read or send with its request."""
+        before = items.count.last
         fault = items.count.take(number)
-        if fault:
+        if fault and before < number <= before + 1 + MOST_ON_THEIR_WAY:
+            # The record of a read or a send that is missing may have found no room (9.2).
+            if not self.no_room(MOST_IN_LOG):
+                self.rep.strange("record %d: %s %d: %s", r.no, name, number, fault)
+        elif fault:
             self.rep.wrong("record %d: %s %d: %s", r.no, name, number, fault)
         if not r.request or len(r.request) > MOST_BODY:
             self.rep.wrong("record %d: %s %d has a request of %d bytes", r.no, name, number, len(r.request))
@@ -1150,7 +1165,8 @@ class Story:
 
     def on_go(self, r):
         if self.boots and not self.gate and self.sure:      # the first GO after a start
-            late = self.reads.number(LATE) + self.sends.number(LATE, OVER)
+            room = set(range(WORLDS)).difference(self.no_room(1))
+            late = sum(self.reads.number(LATE, world=w) + self.sends.number(LATE, OVER, world=w) for w in room)
             if late:
                 self.rep.strange("record %d: the gate opens, but %s from before the start without an ANSWER",
                                  r.no, "1 read or send is" if late == 1 else "%d reads and sends are" % late)

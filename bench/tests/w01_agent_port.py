@@ -1,13 +1,13 @@
 """W01 "an agent works": an MCP client on this computer is root in world 0.
 
 The image out/agent-slice/ holds the kernel, the screen, world 0 with
-BusyBox, history, the port, and a door that has no rules and no places yet, so
-there is no way out. The agent is the official Python MCP client, through
-bench/bridge.py, in a process of its own (_mcp_client.py). No AI model takes
-part. One numbered check for each point:
+BusyBox, history, the port and the door. It has no places, so there is no way
+out. The agent is the official Python MCP client, through bench/bridge.py, in
+a process of its own (_mcp_client.py). No AI model takes part. One numbered
+check for each point:
 
     1  While the PC is stopped the port gives no answer for 3 s. After the key
-       G, initialize works, and tools/list names exactly the seven tools.
+       G, initialize works, and tools/list names exactly the eleven tools.
     2  run "id -u" gives 0, a file is written and read again, every answer
        ends with its moment and the record code, and a command with exit code
        3 says so.
@@ -15,6 +15,8 @@ part. One numbered check for each point:
        over the socket: a line that is not JSON, an unknown method, wrong
        arguments and a line of 64,001 bytes give the numbers of section 12,
        and the next request works each time. Then a new client connects.
+       Nothing can leave: status names no place, send is refused, sent knows
+       nothing, and neither wait nor withdraw finds a send.
     4  back to moment N: a file written after N is gone, one from before is
        there, and a job that was running at N goes on from there.
     5  F12 during a command that takes a few seconds: nothing comes in 4 s
@@ -62,9 +64,9 @@ BUILD = "agent-slice"
 BROKEN = {"bad_mcp": 1, "bad_noreturn": 6}
 
 CHECKS = {
-    1: "stopped: the port gives no answer; after G: initialize, and exactly the seven tools",
+    1: "stopped: the port gives no answer; after G: initialize, and exactly the eleven tools",
     2: "id -u gives 0, a file is written and read, every answer ends with its moment, exit code 3 is told",
-    3: "errors: four lines for a missing file; the numbers of section 12 by hand; the next request works",
+    3: "errors: four lines for a missing file; the numbers of section 12 by hand; the next request works; nothing can leave",
     4: "back: a later file is gone, an earlier one is there, and a job that ran at that moment goes on",
     5: "F12 during a run: nothing comes while stopped, and after G the result comes",
     6: "the agent zeroes the running world kernel: the step says so, the world comes back, the next run works",
@@ -74,7 +76,7 @@ CHECKS = {
 
 BENCH = Path(__file__).resolve().parent.parent
 MCP_WANTED = "2.4.1"
-TOOLS = ["status", "run", "job", "read", "write", "steps", "back"]
+TOOLS = ["status", "run", "job", "read", "write", "steps", "back", "send", "sent", "withdraw", "wait"]
 
 # Time limits, in seconds.
 QUIET = 3.0             # check 1: so long nothing may come while stopped
@@ -226,7 +228,7 @@ def connects(t, pc, x):
         got = agent.answer(CONNECT, "initialize")
         if not got.get("connected"):
             raise Failed(f"the MCP client could not connect: {got}")
-        if got["server"] != "pilot-os 0.1.0" or "nothing can leave this computer" not in got["instructions"].lower():
+        if got["server"] != "pilot-os 0.1.0" or "Nothing leaves this computer except to the places" not in got["instructions"]:
             raise Failed(f"initialize gave the server {got['server']!r} and the instructions {got['instructions'][:200]!r}")
         agent.ask(do="list")
         listed = agent.answer(CALL, "tools/list")
@@ -287,8 +289,32 @@ def errors(t, pc, agent, python):
     if not again.answer(CONNECT, "a second client").get("connected"):
         raise Failed("a second client could not connect after the first one had gone")
     again.good("run", cmd="true")
-    t.say("four lines for a missing file; by hand: " + "; ".join(f"{code}: {text[:60]!r}" for code, text in said.items()))
+    refused = no_way_out(again)
+    t.say("four lines for a missing file; by hand: " + "; ".join(f"{code}: {text[:60]!r}" for code, text in said.items())
+          + f"; send: {refused!r}")
     return again
+
+
+def no_way_out(agent):
+    """This image has no places. Gives the reason with which `send` is refused."""
+    status, _ = agent.good("status")
+    if "\nplaces: none. So nothing can leave this computer\n" not in status + "\n":
+        raise Failed(f"status must say that there are no places, but it gave {status!r}")
+    refused, error, _ = agent.call("send", place="bank", method="POST", path="/", body="x")
+    lines = refused.split("\n")
+    if not error or lines[0] != "failed: send to bank" or lines[2] != "changed: nothing. Nothing has left":
+        raise Failed(f"send must be refused in an image without places, but it gave {refused!r}")
+    listed, _ = agent.good("sent")
+    if listed.strip() != "this world has asked to send nothing yet":
+        raise Failed(f"sent must know nothing, but it gave {listed!r}")
+    for tool in ("wait", "withdraw", "sent"):
+        text, error, _ = agent.call(tool, number=1)
+        if not error or "why: this world has no send 1\n" not in text:
+            raise Failed(f"{tool} must not find a send 1, but it gave {text!r}")
+    text, _ = agent.good("run", cmd="wget -q -O- http://news.test/")
+    if output(text)[0].startswith("exit 0, "):
+        raise Failed(f"a program must not reach a place that is not there, but it gave {text!r}")
+    return lines[1].removeprefix("why: ")
 
 
 def goes_back(t, agent):

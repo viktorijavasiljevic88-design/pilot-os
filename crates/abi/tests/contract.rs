@@ -135,8 +135,8 @@ fn section_11_message_kinds() {
         .collect();
     assert_eq!(
         wanted.len(),
-        41,
-        "the tables of section 11 no longer have 41 kinds"
+        42,
+        "the tables of section 11 no longer have 42 kinds"
     );
     // The two kinds of wire 2 stand in a sentence: "0681 `TOOL` from port ... 0601 `REPLY`".
     for name in ["TOOL", "REPLY"] {
@@ -160,34 +160,43 @@ fn section_11_message_kinds() {
     must_hold(&source("abi"), &tools, "tool numbers of section 11");
 }
 
-/// Section 11 names what a REPLY can say, why a world is stopped, and its
-/// state, each time as a number and a name in capitals: "2 STATUS".
+/// Section 11 names what a REPLY can say, why a world is stopped, its state,
+/// how it stands with a send, and what the door answers itself, each time as
+/// a number and a name in capitals: "2 STATUS".
 #[test]
 fn section_11_what_a_reply_says() {
     let contract = contract();
-    let eleven = section(&contract, "## 11. ");
-    let from = eleven.find("A REPLY has no sentences.").unwrap();
-    let to = eleven.find("**Flow control.**").unwrap();
-    let words: Vec<&str> = eleven[from..to]
-        .split([' ', ',', ':', '.', '\n'])
-        .filter(|word| !word.is_empty())
-        .collect();
-    let names = words.windows(2).filter_map(|two| {
-        let (number, name) = (two[0].parse::<u16>().ok()?, two[1]);
-        let capitals = |c: char| c.is_ascii_uppercase() || c == '_';
-        (name.len() > 3 && name.chars().all(capitals)).then_some((number, name))
-    });
-    let mut wanted: Vec<String> = names
-        .enumerate()
-        .map(|(at, (number, name))| {
-            let kind = if at < 19 { "u16" } else { "u8" };
-            format!("pubconst{name}:{kind}={number};")
-        })
-        .collect();
-    assert_eq!(wanted.len(), 19 + 5 + 5, "{wanted:?}");
+    let (eleven, source) = (section(&contract, "## 11. "), source("abi"));
+    // The numbers and names between two places, as this crate must have them.
+    let named = |from: &str, to: &str| -> Vec<String> {
+        let from = eleven.find(from).expect(from);
+        let to = from + eleven[from..].find(to).expect(to);
+        let words: Vec<&str> = eleven[from..to]
+            .split([' ', ',', ':', ';', '.', '\n'])
+            .filter(|word| !word.is_empty())
+            .collect();
+        let names = words.windows(2).filter_map(|two| {
+            let (number, name) = (two[0].parse::<u16>().ok()?, two[1]);
+            let capitals = |c: char| c.is_ascii_uppercase() || c == '_';
+            let is_name = name.len() > 3 && name.chars().all(capitals);
+            // What a REPLY says is a u16, all others are a u8.
+            let one = |kind| format!("pubconst{name}:{kind}={number};");
+            let says = source.contains(&one("u16"));
+            is_name.then(|| one(if says { "u16" } else { "u8" }))
+        });
+        names.collect()
+    };
+    let own = named("`what` in OWN:", "\n");
+    assert_eq!(own.len(), 5, "{own:?}");
+    must_hold(&source, &own, "what OWN of section 11 says");
+    let (from, to) = ("A REPLY has no sentences.", "**Flow control.**");
+    let mut wanted = named(from, to);
+    // The states of a send, what there is to say, what SEND tells, why a
+    // world is stopped, its state, and the one thing that OWN never says.
+    assert_eq!(wanted.len(), 8 + 23 + 4 + 5 + 5 + 1, "{wanted:?}");
     wanted.push(String::from("pubconstNAMES_MOST:usize=2_000;"));
-    assert!(eleven[from..to].contains("names at most 2,000"));
-    must_hold(&source("abi"), &wanted, "what a REPLY of section 11 says");
+    assert!(eleven.contains("names at most 2,000"));
+    must_hold(&source, &wanted, "what a REPLY of section 11 says");
 }
 
 #[test]
@@ -209,6 +218,7 @@ fn kinds_are_all_different() {
         world::CALL,
         world::PART,
         world::END,
+        world::OWN,
         world::HELLO,
         world::DONE,
         world::ASK,
@@ -238,7 +248,7 @@ fn kinds_are_all_different() {
         port::REPLY,
         port::TOOL,
     ];
-    assert_eq!(all.len(), 43);
+    assert_eq!(all.len(), 44);
     let mut sorted = all.to_vec();
     sorted.sort();
     sorted.dedup();

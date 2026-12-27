@@ -292,11 +292,11 @@ fn check_back(pc: &mut Pc, w: usize, to: u32, before: &BTreeSet<u32>) {
     });
     let gone: BTreeSet<u32> = before.difference(&pc.ended(w)).copied().collect();
     assert_eq!(undone, gone, "{text}");
-    let job = match pc.fake.page(w, RUNS) {
-        0 => String::from("No job runs here."),
-        step => format!("Still running here: job {step}."),
+    let jobs = match pc.fake.page(w, RUNS) {
+        0 => String::from("\nNo job runs here.\nYour note: "),
+        step => format!("\nStill running here: job {step}.\nYour note: "),
     };
-    assert!(text.ends_with(&job), "{text}");
+    assert!(text.contains(&jobs), "{text}");
 }
 
 #[test]
@@ -315,7 +315,7 @@ fn a_step_that_ran_when_the_power_failed() {
     let why = "why: Pilot OS was started again, and the world went on from its last moment on the disk: it was put back to moment 1 while no step ran, so this call was not done\n";
     assert!(text.contains(why), "{text}");
     assert!(
-        text.contains("undone. Still running here: job 1.\n"),
+        text.contains("undone. No step is done there. Still running here: job 1.\n"),
         "{text}"
     );
     // Now the agent knows it. Its next step gets a number of its own.

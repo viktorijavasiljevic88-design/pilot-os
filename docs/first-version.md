@@ -553,7 +553,7 @@ The door gives the world a list of places. Place number `i` gets address `10.77.
 The world kernel reads one HTTP request from the connection (head up to 16 KB, body by content-length or chunked, 60,000 bytes together), sends it to the door as `ASK` with the step whose command asks (a child process has the step of its parent), and passes the raw answer bytes back. The connection closes after each answer.
 
 - A request that cannot be asked is answered by the world kernel itself, as a server would do it, with one line that says why: 413 too long, 431 head too long, 400 no HTTP/1.1, 501 a transfer encoding other than `chunked`, 505 another version. It also says `100 Continue` to a program that waits for it, because the door gets whole requests only.
-- After END with result 0 the program finds the end of the connection. So it does after result 1 if bytes came before it, because then the door wrote the answer itself (10.5). In every other case it finds "connection reset".
+- After END with result 0 the program finds the end of the connection. If the door has something of its own to say about the request (`OWN`, section 11), for example that it waits for the owner, the world kernel writes a whole HTTP answer from it (10.5), unless bytes of an answer have come before. In every other case the program finds "connection reset".
 - The answer waits in world pages until the program reads it. All connections of a world share one wire, so a slow reader cannot be held back alone. If the world has no page left for an answer, that connection is reset.
 - The world has no address of its own. `getsockname` of a connection to a place shows 10.77.0.254; no place has it, because their numbers end at 63.
 
@@ -646,7 +646,7 @@ Three levels are enough for 8 GB. `WORLD.levels` says 3, so 4 levels (1 TB) can 
 
 Kinds 20 and above are kept for later versions.
 
-- Moments and steps are counted per world and never reused: moments from 0, steps from 1. Reads and sends are counted over all worlds, from 1. No number is left out.
+- Moments and steps are counted per world and never reused: moments from 0, steps from 1. Reads and sends are counted over all worlds, from 1. No number is left out, except that of a read or a send whose own record found no room (9.6): it has never left.
 - `machine` in FORMAT is the one of the superblock.
 - `why` of a moment: 0 first, 1 end of a step, 2 timer, 3 before going back. Its `step` is 0 unless `why` is 1.
 - `parent` is the moment at which the world was before the save. `parent` of moment 0 is 0. `pages_written` counts the pages that are other than in the parent; for moment 0, those that are not all zero. `regs` is one `WorldRegs` (section 8), 672 bytes.
@@ -654,8 +654,8 @@ Kinds 20 and above are kept for later versions.
 - `by`: 1 agent, 2 owner, 3 floor after a break, 4 start. `kept_as` is the moment of step 1 in 9.4, whose MOMENT is the record right before the BACK. `kept_as` = all ones if nothing had to be kept.
 - `step` of an ASK: the step whose command asked; 0 = the agent's `send` tool. `verdict`: 1 go, 2 hold, 3 answered from send `other`, 4 refused because it looks like send `other` or, with `other` = 0, because 32 requests wait already.
 - Only verdicts 1 and 2 make a new send. With 3, 4, or a 2 for send `other` that still waits, `send` is 0 and `request` is empty. Such a 2 or 4 is recorded once per step.
-- SHOWN: `sent N` showed this send to the agent; `step` = the newest step of its world at that time. `wait N` writes it too, with `step` 0: that counts for the label (10.7), not for rule 7. It is not written again while it would say the same.
-- `exit` of a STEP is the one of DONE (section 11), or one of four numbers below 0: -1 the tool did not do its work (`ok` was 0), -2 the command runs on as a job, -3 no answer in time, -4 the world broke, stopped or was put back while the step ran. No moment belongs to a step with -3 or -4. The door writes these with LOG, `who` is the world, and `out_len` is 0. So the number of such a step is not used again after the next start. `tool` is 0 if only the number of the step is known (10.8); this one stands alone too.
+- SHOWN: `sent N` showed this send to the agent of its world; `step` = the newest step of that world at that time. With `step` 0 it counts only for the label (10.7), not for rule 7: `wait` and `send` write it so, and `sent N` for the agent of the other world, which may see a send if it has asked for the same `once`. It is not written again while it would say the same.
+- `exit` of a STEP is the one of DONE (section 11), or one of four numbers below 0: -1 the tool did not do its work (`ok` was 0), -2 the command runs on as a job, -3 no answer in time, -4 the world broke, stopped or was put back while the step ran. No moment belongs to a step with -3 or -4. The door writes these with LOG, `who` is the world, and `out_len` is 0. So the number of such a step is not used again after the next start. `tool` is 0 if only the number of the step is known (10.8); this one stands alone too, has no `args`, and its `exit` is -2 or -4.
 - `times` of a BROKE: how often the world has broken since its last step that ended with a DONE, or since the agent or the owner put it back; this break counts.
 - `result`: 0 complete, 1 never left, 2 unclear.
 - `args`: the arguments as in section 11, whole. A line of the agent has at most 64,000 bytes, so they always fit. `request` has up to 60,000 bytes. `kept` holds the first 60,000 bytes of what came back, or all of it if that is less; for reads it is empty. `bytes` and `sum` cover the whole answer.
@@ -714,12 +714,12 @@ Each world has its own share of the page area, as large as its part of all world
 
 First log `THIN`. Only after that is on disk are the blocks free. A block is free only when no kept moment of **any** world reaches it. Moments may share blocks and whole tree nodes, also between worlds, and `check.py` accepts that. A shared block counts in the share of every world that reaches it. The image tool of version 1 makes no shared blocks between its worlds.
 
-**The record** never gets shorter, so it can fill up. Each world may use 45% of the record area. The rest is for what the floor and the owner do: BOOT, GO, STOP, KEY, CLEAR, the owner's DECIDE, and BACK by 2 or 4. The floor may also use what the worlds have left free. Everything else counts in the share of the world that it is about: MOMENT, THIN, STEP, BROKE, BACK by 1 or 3, READ, ASK, the agent's DECIDE, SENDING, ANSWER and SHOWN. history counts the blocks per world (`who`).
+**The record** never gets shorter, so it can fill up. Each world may use 45% of the record area. The rest is for what the floor and the owner do: BOOT, GO, STOP, KEY, CLEAR, the owner's DECIDE, and BACK by 2 or 4. The floor may also use what the worlds have left free. Everything else counts in the share of the world that it is about: MOMENT, THIN, STEP, BROKE, BACK by 1 or 3, READ, ASK, the agent's DECIDE, SENDING and ANSWER; SHOWN in that of the agent that looks. history counts the blocks per world (`who`).
 
 - At 90% of its share a world gets no new reads or sends.
 - At 100% it stops for good: its next save finds no room, and without a save it does not run. The owner can still put it back, but what it did since its last moment is then lost. An answer that finds no room counts as unclear.
 - The other world and the next start are not touched by this.
-- When the floor's part is used up too, no start works any more: BOOT finds no room. Then nothing runs, and the strip says `THE RECORD IS FULL`. The disk can still be read with `check.py`. A start takes at most 3 blocks, so the last 10% of a record of 64 MB are enough for more than 500 starts.
+- When the floor's part is used up too, no start works any more: BOOT finds no room. Then nothing runs, and the strip says `THE RECORD IS FULL`. If a GO, a STOP, a key or a decision of the owner finds no room while the PC runs, the strip says the same, and from then on nothing leaves and no step begins. The disk can still be read with `check.py`. A start takes at most 3 blocks, so the last 10% of a record of 64 MB are enough for more than 500 starts.
 
 LOGGED, SAVED, BACKED and RECORDS tell the door how full the shares of world 0 and world 1 and the floor's part are, in percent (`full`). The third number stays 0 until no more than the floor's own 10% are left. From 70% on the strip warns: `WORLD 0 HAS USED 72% OF ITS RECORD`, and for the floor's part `THE LAST PART OF THE RECORD IS 72% FULL`.
 
@@ -770,7 +770,7 @@ The places come from the image file. Version 1 cannot change them later.
 4. The `once` value was used before at this place, by any world. Same fields: this **is** send N, so give its present state or its recorded answer. Other fields: refuse, "already used by send N".
 5. This world asked for the same request bytes before, and that send still waits or its answer was not seen (10.6): this **is** send N, the oldest such one, as in rule 4. If the request comes again after a put-back (`had`, section 11), look in the list of 10.6 for the newest equal ASK of the same step with verdict 1 or 3: it **is** the send of that ASK, seen or not.
 6. The same request bytes or the same `once` value belong to a send with an unclear end: hold, "send N may already have done this".
-7. A program asks, and this world has not seen the answer of another send to the same address: same place, method and path up to `?`, but other bytes. It may be the same thing with a new date or number inside: refuse, "looks like send N", and name all such sends. Two exceptions let it pass. They all come from this same step and are in the list of 10.6. Or `sent N` has shown each of them to the agent (`SHOWN`), after its last DECIDE, SENDING or ANSWER and before this step began.
+7. A program asks, and this world has not seen the answer of another send to the same address: same place, method and path up to `?`, but other bytes. It may be the same thing with a new date or number inside: refuse, "looks like send N", and name all such sends. Two exceptions let such a send N pass. This same step has asked for it, that ASK is in the list of 10.6, and it was not refused. Or `sent N` has shown it to the agent (`SHOWN`) after its last DECIDE, SENDING or ANSWER and before this step began, and that record is in the list too: after going back the agent has to look again.
 8. Mode hold: hold, "you said: ask me first".
 9. The label (10.7) holds a place that is not in `only_after`: hold, "has read X".
 10. The total of the last 24 hours plus this amount is above the day limit: hold, "over the day limit".
@@ -779,6 +779,8 @@ The places come from the image file. Version 1 cannot change them later.
 Rules 4, 5 and 7 ignore sends that were dropped, withdrawn or never left. Rules 4 and 5 also ignore those with an unclear end. The owner can release any held send; the card shows the reason and the total before and after. Once the owner has **released** a send held by rule 6, send N no longer counts as unclear. After a drop it still does, so the next repeat is held again.
 
 At most 32 requests of each world wait for the owner at the same time; one more is refused. This refusal and the one of rule 7 are recorded, once per step (verdict 4). All others are only counted, so a world cannot fill the record with them.
+
+Four more refusals come from the door itself, and they are only counted too. A request that cannot be built (10.3) is refused before the rules are asked. If the rules have not refused, these three are: one too many that has to wait in line (section 11, "Fair shares"); one to a place whose key the owner has not typed yet; and one that only reads, if it comes from the agent's `send` tool, because the programs in the world do the reading.
 
 ### 10.3 Building the request
 
@@ -816,7 +818,7 @@ What is recorded, summed and shown is the whole request with the word `[key]` wh
 | a send goes to a sender | ASK, DECIDE if it was held, SENDING |
 | the end of an answer reaches a program, or the agent sees the result of a send | ANSWER |
 | the agent sees the result of a step | MOMENT and STEP |
-| a key or a cleared label counts; `sent` or `wait` shows a send | KEY, CLEAR, SHOWN |
+| a key or a cleared label counts; `sent N` shows a send; an agent sees what came back from a place that is not in the label | KEY, CLEAR, SHOWN |
 | the gate opens | GO |
 
 STOP is the one exception: it works at once and is recorded afterwards. Pieces of an answer go to the program as they come; only the end waits. So a cut in the middle is an unclear end.
@@ -829,11 +831,11 @@ ASK --go--------------------------> SENDING --> ANSWER complete
          \-> drop (owner) or withdrawn       \-> ANSWER unclear     (never repeated by itself)
 ```
 
-After a restart the door writes ANSWER with result 2 for every READ and SENDING that has none. The strip and `status` then say: "send 7 may have been sent". Whenever a world is put back, also at a start, every send of it that was let go but has no SENDING gets ANSWER 1 (never left), after the BACK. Held ones go on waiting.
+After a restart the door writes ANSWER with result 2 for every READ and SENDING that has none. If there is no room for it in the record, the send counts as unclear all the same. The strip and `status` then say: "send 7 may have been sent". Whenever a world is put back, also at a start, every send of it that was let go but has no SENDING gets ANSWER 1 (never left), after the BACK. The same happens to a send that still stands in line when its program ends or closes the connection: nothing leaves later that nobody waits for. Held ones go on waiting.
 
 A read that has to wait for the owner lives like a send: it gets a number of a send, and its records are ASK, DECIDE, SENDING and ANSWER with `of` 2. It has no READ.
 
-**What a program in the world sees.** The door writes these answers itself. A thing that was not done never gets a success code:
+**What a program in the world sees.** The door says what has become of the request (`OWN`, section 11), and the world kernel writes the answer from it. So these words need no trust. A thing that was not done never gets a success code:
 
 | Case | Status | Body |
 |---|---|---|
@@ -843,9 +845,9 @@ A read that has to wait for the owner lives like a send: it gets a number of a s
 | already sent | the recorded answer; if it is still on its way, the door waits for it; if it was longer than 60,000 bytes: 409 Done as send 7 | `{"done":7}` |
 | never left | 502 Never left | `{"never_left":"no connection to bank.test"}` |
 
-Many programs show only the status line, and `wget -q` or `curl -f` not even that. So the answer of the step also has one line for each send of its command that was held, refused, answered from the record, never left or ended unclear (12.2).
+Many programs show only the status line, and `wget -q` or `curl -f` not even that. So the answer of the step also has one line for each request of its command that was held, refused, answered from the record, never left, or was cut off or ended unclear (12.2). The door keeps the first 50 lines of a step, and those of the newest 50 steps that have any.
 
-When the answer comes from an older send, the agent is told: "This is send 7 from step 12. It did not leave again. To send it once more on purpose, use a new `once` value, or ask again if it has none."
+When the agent's `send` tool asks for something that is an older send, it is told: "This is send 7 from step 12. Nothing new has left. To send it once more on purpose, use a new `once` value, or ask again if it has none."
 
 Old answers are read again from the record.
 
@@ -871,9 +873,9 @@ So a command with several sends can simply run again after each yes of the owner
 ### 10.7 Totals, label, broken worlds, news
 
 - **Total** of a place = amounts of all sends that a rule or the owner let go in the last 24 hours, minus those that never left. They count from that decision on, so two payments at the same moment cannot both slip under the limit. The total counts all worlds and does not go down when a world goes back.
-- **Label** = all places with a READ, SENDING, ANSWER or SHOWN record, or an ASK answered from the record, since the last CLEAR. There is one label for both worlds, because the door cannot know whether one agent works in both. It also covers the agents outside, because they remember what they read. Going back does **not** shrink it. Only the owner clears it.
+- **Label** = all places with a READ, SENDING or ANSWER record, with a SHOWN of a send that has an ANSWER, or with an ASK answered from the record, since the last CLEAR. There is one label for both worlds, because the door cannot know whether one agent works in both. It also covers the agents outside, because they remember what they read. Going back does **not** shrink it. Only the owner clears it.
 - **Broken world:** LOOK, record BROKE, go back to the present moment (by 3), or to the one before it if the world was Broken when that one was saved (9.3). A step that was running ends with an error that says so. After three breaks without a finished step in between, the world stays stopped and the strip says so. The agent can still call `back` with an older moment.
-- **News.** When the owner, a break or a start has put back a world that had already done a step, the next `run` or `write` of its agent is not done. It answers with an error (12.2) that gives the news: the moment, which steps were running there and go on as jobs, what has left since, and what may have left. Without this an agent would start its last command a second time, next to the one that still runs. The news comes when that `run` or `write` would begin, so after the HELLO of the world: it says which jobs run on. If the agent was waiting for a step when the world broke, the error of that step already gives the news, and the next `run` works.
+- **News.** When the owner, a break or a start has put back a world that had already done a step, the next `run` or `write` of its agent is not done. It answers with an error (12.2) that gives the news: the moment, the last step that is done there, which steps were running there and go on as jobs, and every send that has left or may have left but is unknown to the world now. If the world was put back more than once since its agent heard of it, the news covers all of that. The answer to `back` gives the same facts. Without this an agent would start its last command a second time, next to the one that still runs. The news comes when that `run` or `write` would begin, so after the HELLO of the world: it says which jobs run on. If the agent was waiting for a step when the world broke, the error of that step already gives the news, and the next `run` works.
 
 ### 10.8 One step, from the agent and back
 
@@ -890,13 +892,13 @@ port -> agent:    the result
 
 `run` and `job` have the time limit that the agent gives, `read` and `write` have 10 seconds. If the world gives no answer 5 seconds after the time limit, the agent gets an error that says so and offers `back`. One step at a time per world; up to 16 more wait in line. `status`, `steps`, `sent`, `withdraw` and `wait` are answered in between. `back` also works during a step. Whenever a world is put back, by anyone, the step that runs and those in line end with an error that says so.
 
-A step has its number from its CALL on. If the power fails while it runs, the record does not know it, but the world may: then its command runs on as a job of the last moment, and HELLO names it. So if the first HELLO after a put-back names the number after the newest step that the door knows, the door writes a STEP for it at once: `tool` 0, no `args`, `exit` -2. More than one such step cannot be missing, and a world cannot make the numbers jump.
+A step has its number from its CALL on. If the power fails while it runs, it has no STEP in the record. But the world may know it: then its command runs on as a job of the last moment, and HELLO names it. Or an ASK of the record names it. So at the first HELLO after a put-back the door looks for the number after the newest step that it knows. If one of the two names it, the door writes a STEP for it at once: `tool` 0, no `args`, `exit` -2 if it runs on, else -4. So no other step gets this number, and the agent gets the news. More than one such step cannot be missing, and a world cannot make the numbers jump.
 
 ## 11. Messages
 
 Every message: `kind u16, zero u16, id u32`, then the fields one after another without gaps. Kinds are written in hex here. An answer carries the id of its question. A message with an unknown kind, a `zero` that is not 0, a missing field or bytes left over is dropped and counted; so is an answer with an unknown id. Nobody waits for an answer without going on with other work.
 
-An old id must never fit a new question. So the door counts its ids from `starts` x 65,536 on. A world that was put back drops everything until the `PLACES` that answers its `HELLO`. So the door sends a world no `CALL` before that `PLACES`. And on `HELLO` the door ends all open exchanges of that world: reads stop, sends that have left go on into the record.
+An old id must never fit a new question. So the door counts its ids from `starts` x 65,536 on. A world that was put back drops everything until the `PLACES` that answers its `HELLO`. So the door sends a world no `CALL` before that `PLACES`. And on `HELLO` the door ends all open exchanges of that world: reads stop, sends that have left go on into the record. While history puts a world back, the door takes no message from its wire. What a world has said before, it says no more after. The messages of history the door always takes, so the two never wait for each other.
 
 **Door and history, wire 1**
 
@@ -924,12 +926,15 @@ The door sends REPLAY with id 0 only once, at its start. If the disk cannot be u
 | 0202 | CALL | door | tool u8, step u32, then the arguments of that tool as in TOOL |
 | 0203 | PART | door | data str; id of the ASK |
 | 0204 | END | door | result u8; id of the ASK; the connection closes |
+| 0205 | OWN | door | what u8, send u32, text str; id of the ASK; the door answers itself (10.5), and the connection closes |
 | 0281 | HELLO | world | list of step u32: commands that still run. The door answers with PLACES |
 | 0282 | DONE | world | ok u8, exit i32, job u32, len u64, text str; id of the CALL |
 | 0283 | ASK | world | step u32, had u64, place u8, method str, path str, list of (name str, value str), body str |
 | 0284 | GONE | world | nothing; the program closed the connection of this ASK |
 
 `step` is the step whose command asks. `had` is all ones for a new request. After a put-back it is the number of answer bytes that the program already has: the door leaves these out. If it cannot, because the kept answer is shorter or there is none, it ends the exchange with result 2. It never writes words of its own into the middle of an answer.
+
+`what` in OWN: 1 HELD, 2 REFUSED, 3 LOOKS_LIKE an older send, 4 DONE already, but the answer is not kept whole, 5 NEVER_LEFT. `send` is the number of the send that it is about, or 0. `text` says why; with 3 it names all of them, `it looks like send 7, 9`. The words of the HTTP answer come from the world kernel.
 
 In DONE, `ok` is 1 if the tool did its work; if not, it is 0 and `text` says why. `exit` is the exit code of the command, or 128 plus the number of the signal that ended it. `job` is 0 if the command has ended; else it is its step, and the command runs on as that job. `len` is the length of the whole output (`run`, `job`) or of the whole file (`read`, `write`). `text` is the output as in 8.8, the bytes that `read` asked for, and empty for `write`.
 
@@ -987,12 +992,16 @@ In STRIP the list holds the worlds in the order of their numbers, at most two. `
 
 A REPLY has no sentences. `say` is the number of what there is to say. The list of u64 has the numbers for it and the list of str the texts, and `port` makes the words of 12.2 from them. So this part of the door needs no trust: a wrong word can mislead an agent, but it lets nothing out and changes nothing. The owner never reads these words. What stands on the screen comes from the door as text (wire 0). A number or a text that is missing counts as 0 or as empty, and with a `say` that it does not know the port says so. From 11 on these are errors, with `ok` 0. Their first text is always the call: `run make`.
 
+**A list of sends** in a REPLY is: how many there are; how many of them follow, the newest 50 at most; and for each of these five numbers and four texts. The numbers are the send, its state, the step that asked (0 = the tool `send`), the unclear send that it repeats (or 0), and the amount in cents. The texts are the place, method and path, the first line of what came back, and why it waits or has ended so. The first line is empty as long as the place is not in the label. State of a send: 1 WAITS for the owner, 2 LET_GO, 3 LEFT, 4 COMPLETE, 5 NEVER_LEFT, 6 UNCLEAR, 7 DROPPED, 8 WITHDRAWN.
+
 | `say` | Meaning | Numbers | Texts |
 |---|---|---|---|
-| 1 RESULT | a step has ended | tool, of, how long it ran, how long the PC was stopped meanwhile, exit, job, len; `of` is the step that ran the command (`run`, `job`) or the first byte (`read`) | the call, the output |
-| 2 STATUS | | why it is stopped or 0, world, breaks, state, moment, its age in seconds, newest step, the step that runs or 0, how long it has run, steps in line, then the jobs | the last break, the call that runs |
+| 1 RESULT | a step has ended | tool, of, how long it ran, how long the PC was stopped meanwhile, exit, job, len; then two numbers for each request of its command that did not simply go out and come back (10.5): what became of it, and its send or 0. `of` is the step that ran the command (`run`, `job`) or the first byte (`read`) | the call, the output; then two for each such request: the place, why |
+| 2 STATUS | | why it is stopped or 0, world, breaks, state, moment, its age in seconds, newest step, the step that runs or 0, how long it has run, steps in line; how many places there are, and for each: 1 if the owner has typed its key, 1 if it is in the label, its total; the list of the sends that wait or are unclear; then the jobs | the last break, the call that runs; the body of each place (10.1); the texts of the list |
 | 3 STEPS | | from, newest step | a line for each step |
-| 4 BACK | the world is at another moment | the moment, `why` and `step` of its record, `kept_as`, the moment before, 1 if the jobs are known, how many steps are undone, then the undone steps, then the jobs | the note |
+| 4 BACK | the world is at another moment | the moment, `why` and `step` of its record, `kept_as`, the moment before, 1 if the jobs are known, how many steps are undone, then the undone steps; the list of the sends that have left and are unknown to the world now, and of those that wait; then the jobs | the note, the names of the places in the label; the texts of the list |
+| 5 SEND | how it stands with one send | `how`: 0 ANSWER, 1 IN_FULL (`sent N`), 2 OLDER: what the agent has asked for is this older send, 3 TAKEN_BACK (`withdraw`); then the five numbers of the send | the call; the four texts of the send; with `how` 1 the whole request; what came back, if it is known |
+| 6 SENDS | what this world has asked to send | the list | the texts of the list |
 | 11 FAILED | the tool did not do its work | tool | the call, why |
 | 12 NO_WORLD | this PC has no such world | world | the call |
 | 13 TOO_MANY_STEPS | | how many wait in line | the call |
@@ -1000,22 +1009,26 @@ A REPLY has no sentences. `say` is the number of what there is to say. The list 
 | 15 NO_ANSWER | nothing came in time | seconds after the limit, the limit, step, last good moment | the call |
 | 16 NO_HELLO | the world has said nothing since it was put back | | the call |
 | 17 ANEW | the world has begun its talk with the door anew | | the call |
-| 18 NEWS | the world was put back while no step ran (10.7) | by, to, then the jobs | the call, the last break |
+| 18 NEWS | the world was put back while no step ran (10.7) | by, to, the last step that is done there or 0; the list of the sends that have left and are unknown to the world now; then the jobs | the call, the last break, how that step ended, its call; the texts of the list |
 | 19 STOPPED_IN_LINE, 20 STOPPED_WHILE_IT_RAN | the world stays stopped | why it is stopped, world, breaks | the call, the last break |
 | 21 BACK_IN_LINE, 22 BACK_WHILE_IT_RAN | the world was put back | by, to | the call, the last break |
 | 23 BROKE_AFTER | it broke when the step had just ended | last good moment, the moment of the step | the call |
 | 24 NOT_KEPT | the step ended, but its moment found no room or no disk | | the call, why |
 | 25 NOT_BACK | history did not go back | `why` of its FAILED, then the nearest moments | the call, why |
+| 26 REFUSED | the request of the agent does not leave | the reason, the send that it is about or 0 | the call, why |
+| 27 NO_SEND | this world has asked for no such send, or `withdraw` came from the other world | the number | the call |
 
 Why a world is stopped: 1 BROKE three times, 2 NO_WAY_BACK because its last good moment is damaged, 3 NO_ROOM in the record, 4 DAMAGED, 5 LOST: nothing runs any more. State: 1 RUNNING, 2 STARTING, 3 PAUSED, 4 BROKEN, 5 STOPPED. Times are in ns if nothing else is said. A list of undone steps or of jobs names at most 2,000. A text has at most 8,000 bytes.
 
+What became of a request, in RESULT: 1 to 5 as in OWN, 6 UNCLEAR, for a read cut off. The reason in REFUSED: 1 the place is not in the list, 2 it is closed, 3 the record has no room, 4 the place takes only its form, 5 `once` was used for something else, 11 too many wait for the owner, 12 the request or the form is not well made, 13 too many wait in line, 14 the key is missing, 15 it only reads. If `how` is TAKEN_BACK and the state is not WITHDRAWN, `withdraw` came too late, and `port` makes an error of it.
+
 **Flow control.** The door takes the next PART from a sender only when the world's wire has room. The sender then stops reading from net, and net stops reading from the network.
 
-**Fair shares.** One world uses at most three of the four senders at the same time; 64 more of its requests wait in line. If a world takes no data for 120 s, the door ends that exchange. On GONE a read is stopped; a send that has left goes on, and its answer goes into the record.
+**Fair shares.** One world uses at most three of the four senders at the same time. 64 more of its requests may wait: for a sender, or for word about an older send; one more is refused, and so is one more call of `send`, `sent`, `wait` or `withdraw`. If nothing moves in an exchange for 180 s, because the world takes no data or the sender says nothing, the door ends it with result 2. No time counts while the PC is stopped. On GONE a read is stopped; a send that has left goes on, and its answer goes into the record.
 
 ## 12. Agent protocol
 
-MCP over a serial port: COM3 is the agent of world 0, COM4 the agent of world 1. Not COM2: the firmware of the PC uses COM1 and COM2 as its console until the boot program runs. What an agent sends there early would be keys for the menus of the firmware, which is below the floor, and its first line would be lost. The firmware leaves COM3 and COM4 alone, so there the bytes of an early agent wait until port reads them. COM2 is connected to nothing (15.3). A serial port that this PC does not have is left out. The ids of the `TOOL` messages of the two agents never overlap: odd ones for world 0, even ones for world 1. So a `REPLY` finds its agent, although it does not name the world. JSON-RPC 2.0 in UTF-8, one message per line, up to 64,000 bytes per line without its end. `port` keeps nothing that matters: after a restart the next request just works.
+MCP over a serial port: COM3 is the agent of world 0, COM4 the agent of world 1. Not COM2: the firmware of the PC uses COM1 and COM2 as its console until the boot program runs. What an agent sends there early would be keys for the menus of the firmware, which is below the floor, and its first line would be lost. The firmware leaves COM3 and COM4 alone, so there the bytes of an early agent wait until port reads them. COM2 is connected to nothing (15.3). A serial port that this PC does not have is left out. The ids of the `TOOL` messages of the two agents never overlap: odd ones for world 0, even ones for world 1. So a `REPLY` finds its agent, although it does not name the world. JSON-RPC 2.0 in UTF-8, one message per line, up to 64,000 bytes per line without its end. `port` keeps nothing that matters: after a restart the next request just works. It counts the ids of its `TOOL` messages from twice the milliseconds since the start on. So a `port` that was started again uses no id of the one before it, and drops the answers that were meant for that one.
 
 | Request | Answer |
 |---|---|
@@ -1027,25 +1040,25 @@ MCP over a serial port: COM3 is the agent of world 0, COM4 the agent of world 1.
 | `server/discover` and everything else | error -32601. Newer clients ask this first and then use `initialize` (checked) |
 | not JSON / wrong arguments or an unknown tool / line too long | error -32700 / -32602 / -32600; the rest of the line is skipped |
 
-Instructions text: *"You are root in a whole computer called a world. You may change or break anything in it. Every answer names a saved moment. `back` returns the whole computer to a moment, running programs included. Nothing leaves this computer except to the listed places, by their rules. What has left cannot be taken back."*
+Instructions text: *"You are root in a whole computer called a world. You may change or break anything in it. Every answer names a saved moment. `back` returns the whole computer to a moment, running programs included. The moments are on the disk: after a power cut the computer goes on from the last one. Nothing leaves this computer except to the places that `status` lists, by their rules. Programs reach a place by its name, for example `wget http://news.test/`. What has left cannot be taken back."*
 
 ### 12.1 Tools
 
 | Tool | Arguments (? = may be left out) | What it does |
 |---|---|---|
-| `status` | | state, moment, step, jobs, places with rules, waiting sends, totals of the last 24 hours, what has been read |
+| `status` | | state, moment, step, jobs; the places with their rules and what each one wants; totals of the last 24 hours; what has been read; the sends that wait or are unclear |
 | `run` | `cmd`, `seconds`? 1 to 600, 60 if left out, `dir`? | runs a shell command as root |
-| `job` | `job`, `seconds`? as for `run`, `stop`? | waits more for a program that is still running, gives the result of one that has ended, or stops it |
+| `job` | `job`, `seconds`? 0 to 600, 60 if left out, `stop`? | waits more for a program that is still running (0 only looks), gives the result of one that has ended, or stops it |
 | `read` | `path`, `from`?, `most`? up to 8,000 | reads a file: at most 7,700 bytes in one answer, which then says where to read on |
 | `write` | `path`, `text`, `old`? | writes a file, and makes the folders on the way to it that are missing; with `old`, replaces that text, which must occur exactly once |
 | `steps` | `from`? (the newest if left out), `count`? up to 50, 20 if left out | what was done, with moments |
 | `back` | `to`, `note` | puts the whole world back to moment `to` |
-| `send` | `place`, and `fields` for a form or `method`, `path`, `headers`?, `body`? | asks to send something out |
+| `send` | `place`, and `fields` for a form or `method`, `path`, `headers`?, `body`? | asks to send something out. What may go goes at once, and the tool waits up to 60 seconds for the answer. What has to wait for the owner is only named, with its number for `wait` |
 | `sent` | `number`? | what left, what waits, what came back; with a number: this send in full |
-| `withdraw` | `number` | takes back a send that still waits |
-| `wait` | `number`, `seconds`? up to 600 | waits until the owner has decided and the answer is there |
+| `withdraw` | `number` | takes back a send that still waits; only the agent of the world that asked first can do it |
+| `wait` | `number`, `seconds`? 0 to 600, 60 if left out | waits until the owner has decided and the answer is there |
 
-`run`, `job`, `read` and `write` are done by the world, because root owns them. All others are done by the floor and work in a wrecked world too. They show and touch only the steps and sends of their own world; totals and what has been read count for both.
+`run`, `job`, `read` and `write` are done by the world, because root owns them. All others are done by the floor and work in a wrecked world too. They show and touch only the steps of their own world and the sends that it has asked for; totals and what has been read count for both.
 
 ### 12.2 Answers
 
@@ -1057,7 +1070,7 @@ exit 0, 1.2 s, 16 bytes
 [moment 58, record 1240-9ab3c0d15e77f204]
 ```
 
-A step whose command wanted to send something says what became of it, one line for each (10.5):
+A step whose command wanted something from outside says what became of it, if it did not simply go out and come back, one line for each request (10.5):
 
 ```
 exit 1, 0.4 s, 96 bytes
@@ -1071,23 +1084,24 @@ held: send 7 to news. Use wait with 7, then run the same command again.
 
 ```
 You are at moment 41 (end of step 9). The state before is kept as moment 58.
-Steps 10 to 14 are undone inside the world. Still running here: job 5.
-Left and cannot be undone: send 7 to bank, 12.34. Answer: HTTP/1.1 200 OK
-Still waiting: send 8 to bank, 5.00.
+Undone inside the world: step 10 to 14.
+Still running here: job 5.
+Left and cannot be undone: send 7 to bank, 12.34 (answered: HTTP/1.1 200 OK).
+Still waiting: send 8 to bank, 5.00 (waits for the owner: over the day limit).
 Read so far: npm, news. Going back does not change that.
 Your note: the build broke after the second patch
 [moment 41, record 1243-55e0a2b7c91d3348]
 ```
 
-The door shows only the first line of an answer from outside, as plain text. It never reads more meaning into it.
+Lists show only the first line of an answer from outside, as plain text. `send`, `wait` and `sent N` give the answer itself, as much of it as fits. The door never reads any meaning into it.
 
 Every error has exactly these four lines and `isError` true:
 
 ```
 failed: send to bank
-why: the field "amount" must look like 12.34, but it is "12,34"
-changed: nothing
-next: send again with amount "12.34"
+why: the field "amount" must look like 12.34 and be at most 1000.00, but it is "12,34"
+changed: nothing. Nothing has left
+next: ask status what the place wants, and send again with the right values
 ```
 
 ### 12.3 A real model later
@@ -1107,7 +1121,7 @@ next: send again with amount "12.34"
 | 0 | 0 to 7, 8 to 17, 18 to 29 | `PILOT`, `RUNNING` or `STOPPED`, `start 2` |
 | 0 | 30 to 78, 79 to 127 | `world 0 running step 12 moment 57 saved 3 s ago`, the same for world 1 |
 | 1 | 0 to 31, 32 to 47 | `record 1234-7f3a9c21d0b4e6f8`, `waiting 1` |
-| 1 | 48 to 79, 80 to 127 | totals of the last 24 hours, warning or `F12 stops everything` |
+| 1 | 48 to 79, 80 to 127 | totals of the last 24 hours at the places whose form has an amount, `bank 12.34 of 100.00`; warning or `F12 stops everything` |
 | 2 to 46 | | the view |
 | 47 | | the keys that work here |
 
@@ -1129,25 +1143,28 @@ Row 47 holds the keys from column 0, then the text of the last SAID. At its righ
 
 G does not open the gate by itself. The view sends WANTGO with the `stops` that came with the key. The door writes the GO record and gives this number back in GOOK (10.4). Then `View::msg` gives `Do::Go` with it, and the program calls GO. If F12 was pressed after that G, the door answers nothing, and the kernel would refuse the number.
 
-"Was done" is the list of steps: command, exit code, number of changed pages. The floor does not know the files of a world, so it cannot list them.
+The door writes the lines of the views, each as plain text in fixed columns, the newest line first; the places stand in the order of their numbers. A step: `step 12`, `moment 57`, how it ended, the command. A send: `send 7`, the place, the amount, how it stands, method and path, then why it waits or the first line that came back. A place: its name, `host:port`, the rules for reading and sending, `KEY IS MISSING` if it needs one and has none, and whether it is in the label. In the Record view each line begins with what it is: `in` for a read, with the number of bytes that came, `done` for a step, `out` for a send. The floor does not know the files of a world, so it cannot list what a step has changed.
 
 **A card** shows place, host, reason, amount with the total of the last 24 hours before and after, the name of the key, what has been read, and all bytes of the request. Every card gets 4 new random digits. Typing them sends `RELEASE` with the sum of the bytes on the card; the door refuses if the sum is not the one it recorded. A wrong digit gives new digits. `N` drops the send.
 
 ### 13.2 Keys
 
-The owner types a key on the Places view (US keyboard layout, shown as `*`). The screen seals it at once: ChaCha20-Poly1305, key = `PilotKey`, fresh random 12-byte nonce, bound text = `pilot-key-1`, place number, host, port, `trust`, `pin` (from `PLACE`). The screen shows these while the owner types, because this is where the key will go. The result is nonce, then sealed bytes and tag. The door records it and can neither read it nor use it for another server. Only a sender opens it.
+The owner types a key on the Places view (US keyboard layout, shown as `*`): 8 to 256 characters from 0x21 to 0x7E. The screen takes no shorter one, because it could not be found again in an answer (13.3). It seals it at once: ChaCha20-Poly1305, key = `PilotKey`, fresh random 12-byte nonce, bound text = `pilot-key-1`, place number, host, port, `trust`, `pin` (from `PLACE`). The screen shows these while the owner types, because this is where the key will go. The result is nonce, then sealed bytes and tag. The door records it and can neither read it nor use it for another server. Only a sender opens it.
 
 The bound text is these bytes, one after another: `pilot-key-1` (11 bytes), the place number (1 byte), the host (its bytes, without a length), the port (2 bytes, little-endian), `trust` (1 byte), `pin` (32 bytes). Only the host has no fixed length, so two servers never give the same text. The tag has 16 bytes.
 
 ### 13.3 Sender
 
-One exchange, then the door resets it before the next. TLS 1.3 only. Certificates: public web roots (`webpki-roots`), or the pinned key; with a pin the name and dates are not checked. The request carries `connection: close`, so the answer ends when the server closes cleanly. **The sender does not read HTTP at all**; it only passes bytes.
+One exchange, then the door resets it before the next. TLS 1.3 only; nothing of an earlier connection is used again. Certificates: public web roots (`webpki-roots`), or the pinned key; with a pin the name and dates are not checked. The request carries `connection: close`, so the answer ends when the server closes cleanly, which in TLS is a message of its own (`close_notify`). **The sender does not read HTTP at all**; it only passes bytes.
 
-- Connection or handshake fails: `never left`.
-- Request handed over, but no clean end: `unclear`.
-- 20 s for connect and handshake, 120 s without a byte, then it gives up.
+- The sealed key does not open, or connection or handshake fails: `never left`.
+- Request handed over, but no clean end, or not one byte of an answer: `unclear`.
+- 20 s for connect and handshake, 120 s without a byte, then it gives up. It waits a second at a time and counts these waits. So a time in which the PC was stopped counts as one second at most.
+- `text` in END says why, in words of the sender's own. It holds nothing that the server has chosen. Only why there is no connection comes from net: up to 100 characters of it, behind `no connection to HOST:`.
 
-`Scrub` replaces the key in everything that comes back with `[key hidden]`, also across parts. It finds the whole key in hex and in base64 at all three offsets. It also finds it character by character, where each one may be as typed, percent-coded, or a JSON or HTML escape (`\/`, `\u002f`, `&#47;`, `&#x2F;`). This catches echoes. A server could still return the key in another form, for example packed although it was asked not to; that is why a key works for one server only.
+The messages to and from net carry the id of the JOB. One with another id belongs to a connection from before and is dropped.
+
+`Scrub` replaces the key in everything that comes back with `[key hidden]`, also across parts. It finds the whole key as typed, in hex and in base64 at all three offsets and with both alphabets. Each character of these may stand there as it is, percent-coded, or as a JSON or HTML escape (`\/`, `\u002f`, `&#47;`, `&#x2F;`). At the end of the answer it also hides 8 or more characters with which the key begins. This catches echoes. A server could still return the key in another form, for example packed although it was asked not to; that is why a key works for one server only.
 
 `getrandom` gets its bytes from the RANDOM call. The compile settings are in 14.4. `rustls-rustcrypto` is a pre-release. Use no real key with it before someone has reviewed it.
 
@@ -1171,11 +1188,11 @@ Every program with real decisions is two pieces: a **library without any kernel 
 | `boot` | section 4 up to the jump | abi | prints `BootInfo` in QEMU |
 | `kernel` | sections 5, 6, 7 | abi, checks | `testworld` and the attack kit in QEMU |
 | `floor/history` | main loop, disk driver (one queue, one request at a time; reads 256 KB ahead, joins neighbouring writes); it reaches world memory only through its one `Pages` implementation | histfmt, rt | floorsim; QEMU |
-| `floor/door` | `doorcore` | checks, histfmt (only `Rec`, `Put` and `Get`), rt | floorsim; with the library of history on a disk in memory |
+| `floor/door` | `doorcore`; `places` (the rules of the owner and the requests, 10.1 and 10.3) | checks, histfmt (only `Rec`, `Put` and `Get`), rt | with the library of history on a disk in memory: single cases, random agents, random days (15.5); every broken build of the door fails there too (15.8) |
 | `floor/screen` | `view`, keyboard table, font | seal, rt | floorsim draws the screens as text |
 | `floor/sender` | `sendcore` | seal, rt | on the host against `bench/servers.py` |
 | `floor/net` | card, TCP/IP, names | rt | QEMU with a small test sender |
-| `floor/port` | `mcp`, `words` (the sentences of 12.2), serial ports | rt | the official Python client through floorsim |
+| `floor/port` | `mcp`, `words` and `sends` (the sentences of 12.2), serial ports | rt | the official Python client through floorsim |
 | `world/worldsys` | the world kernel | abi | worldhost (15.4): real programs on day one |
 | `tools/image` | makes `disk.img` from a JSON file | histfmt | `check.py` |
 | `tools/check.py` | the checker of 9.7 | nothing | damaged disks |
@@ -1190,7 +1207,7 @@ Every program with real decisions is two pieces: a **library without any kernel 
 
 **The root workspace.** The root `Cargo.toml` names every library of 14.4 once, with its version and settings; a crate takes one with `name = { workspace = true }`. A folder under `crates/`, `floor/` or `tools/` is a member as soon as it holds a `Cargo.toml` and a `src` folder. Write `Cargo.toml` before `src`: a folder with `src` and without `Cargo.toml` stops cargo for everybody. Each folder pattern in the root file must match at least one crate, or cargo stops too. So a new top folder gets its pattern in the root file together with its first crate. Three folders are workspaces of their own, with their own `Cargo.lock`: `world/` (worldsys and worldhost, for the host and the bare target), `kernel/testprogs/` (small programs for the kernel's own tests) and `bench/selftest/`. They stand in no pattern of the root file.
 
-**Most own lines** (not blank, not comment, not test): boot 700, kernel 4,100, history with histfmt 2,000, door 1,800, screen 1,200, sender 1,000, abi with checks, rt and seal 1,200. That is **12,000** for the trusted floor. (On 26 December 2026 history got 200 lines of the kernel. The disk library alone has 1,155, and with the driver of the disk and the main loop all of it is a little below 2,000. LIST and MOMENTS went away before that: the door knows all moments from the record.) net 1,000, port 1,200. worldsys has no limit, because nothing depends on it being right. Library lines are counted and published separately. Today they are at most 261,098 for the trusted floor: 220,456 in the sender, almost all of it encryption, and none in the kernel. If a part needs more, move work out of the floor before raising a number.
+**Most own lines** (not blank, not comment, not test): boot 700, kernel 3,250, history with histfmt 2,000, door 3,250, screen 1,150, sender 750, abi with checks, rt and seal 900. That is **12,000** for the trusted floor. (On 27 December 2026, when the door was written, it got 1,450 lines of the others: 850 of the kernel, 300 of the shared crates, 250 of the sender and 50 of the screen. The rules of section 10 are longer in code than they look here: a third of the door only learns from the record, so that a start changes nothing. The sum stays the same. On 26 December history had got 200 lines of the kernel.) net 1,000, port 1,500. worldsys has no limit, because nothing depends on it being right. Library lines are counted and published separately. Today they are at most 261,098 for the trusted floor: 220,456 in the sender, almost all of it encryption, and none in the kernel. If a part needs more, move work out of the floor before raising a number.
 
 ### 14.2 Interfaces of the floor
 
@@ -1291,7 +1308,7 @@ pub mod doorcore {  // floor/door: everything the door decides, without any kern
         pub fn begin(&mut self, now: (u64, u64), starts: u64, pages: &[u32], out: &mut Vec<Out>);   // once, after the last replay; pages = world_pages of StartInfo
         pub fn looked(&mut self, world: u8, state: u32);   // LOOK of a world that is not Broken
         pub fn on(&mut self, now: (u64, u64), i: In, out: &mut Vec<Out>);
-        pub fn reads_from(&self) -> u64;               // wires it can take a message from now
+        pub fn reads_from(&self, full: u64) -> u64;    // wires it can take a message from now; full = those that take none from it now
         pub fn wake_at(&self) -> u64;
     }
 }
@@ -1313,14 +1330,19 @@ pub mod seal {      // crates/seal: keys at rest, used by screen and sender
     pub fn open(machine_key: &[u8; 32], to: &To, sealed: &[u8]) -> Option<Vec<u8>>;
 }
 pub mod sendcore {  // floor/sender: one encrypted exchange
-    pub struct Gone;
+    pub struct Gone;                                   // nothing comes any more, or not in time
     pub trait Line {
         fn put(&mut self, b: &[u8]) -> Result<(), Gone>;
-        fn get(&mut self, to: &mut Vec<u8>) -> Result<bool, Gone>;               // false = the other side closed
+        fn get(&mut self, to: &mut Vec<u8>) -> Result<bool, Gone>;               // adds what has come; false = the other side closed
     }
-    pub struct Job<'a> { pub host: &'a str, pub pin: Option<[u8; 32]>, pub head: &'a [u8], pub key_line: &'a [u8], pub key: Option<&'a [u8]>, pub body: &'a [u8] }
-    pub enum End { Complete, NeverLeft(String), Unclear(String) }
-    pub fn exchange(line: &mut dyn Line, job: &Job, now_1970: u64, part: &mut dyn FnMut(&[u8])) -> End;
+    pub enum Trust<'a> { Web(&'a [TrustAnchor<'static>]), Pin([u8; 32]) }        // who may have signed the certificate, or the one key
+    pub struct Job<'a> { pub host: &'a str, pub port: u16, pub addr: &'a [u8], pub trust: Trust<'a>, pub head: &'a [u8], pub key_line: &'a [u8], pub key: Vec<u8>, pub body: &'a [u8] }
+    impl Job<'_> { pub fn read<'a>(m: Get<'a>, machine_key: &[u8; 32], web: &'a [TrustAnchor<'static>]) -> Result<Job<'a>, String>; }   // the fields of JOB; Err = never left
+    pub struct Safe { tls: UnbufferedClientConnection }                          // the encrypted connection to the right server; nothing of the request has left yet
+    impl Safe {
+        pub fn connect(line: &mut dyn Line, job: &Job, now_1970: u64) -> Result<Safe, String>;                      // Err = never left
+        pub fn exchange(self, line: &mut dyn Line, job: &Job, part: &mut dyn FnMut(&[u8])) -> Result<(), String>;   // Err = unclear
+    }
     pub struct Scrub { key_forms: Vec<Vec<u8>> }
     impl Scrub {
         pub fn new(key: &[u8]) -> Scrub;
@@ -1332,7 +1354,7 @@ pub mod mcp {       // floor/port: JSON text on one side, door messages on the o
     pub enum Do { ToAgent(Vec<u8>), ToDoor(Vec<u8>) }
     pub struct Mcp { world: u8 }
     impl Mcp {
-        pub fn new(world: u8) -> Mcp;
+        pub fn new(world: u8, now: u64) -> Mcp;        // now = time since the start: its ids count from there (12)
         pub fn from_agent(&mut self, bytes: &[u8], out: &mut Vec<Do>);
         pub fn from_door(&mut self, m: &[u8], out: &mut Vec<Do>);
     }
@@ -1393,13 +1415,14 @@ Files of `worldsys`: `core.rs` (main loop, threads, signals; Rust's own library 
 | Library | Version | Licence | Used by |
 |---|---|---|---|
 | uefi (brings ucs2 0.3.3, MPL-2.0) | 0.42.0 | MIT OR Apache-2.0 | boot |
-| sha2 | 0.11.3 | MIT OR Apache-2.0 | boot, histfmt, sendcore |
+| sha2 | 0.11.3 | MIT OR Apache-2.0 | boot, histfmt, door, sendcore |
 | chacha20poly1305 | 0.11.0 | Apache-2.0 OR MIT | seal |
 | linked_list_allocator | 0.10.6 | Apache-2.0 OR MIT | rt, worldsys |
 | spleen-font, feature `s8x16` | 0.2.0 | MIT; the letter shapes in it BSD-2-Clause | tools/fontdump |
 | rustls, no features | 0.23.49 | Apache-2.0 OR ISC OR MIT | sender |
 | rustls-rustcrypto, feature `alloc` | 0.1.0-pre.0 | Apache-2.0 OR MIT | sender |
 | webpki-roots | 1.0.12 | CDLA-Permissive-2.0 | sender |
+| getrandom | 0.4.4 | MIT OR Apache-2.0 | sender, only for the type of its error: `rustls-rustcrypto` brings it |
 | smoltcp, features `alloc medium-ethernet proto-ipv4 socket-tcp socket-dns socket-dhcpv4` | 0.14.0 | 0BSD | net |
 | virtio-drivers, feature `alloc` | 0.14.0 | MIT | net |
 | serde_json, feature `alloc` | 1.0.157 | MIT OR Apache-2.0 | port |
@@ -1485,6 +1508,8 @@ cargo test                                  all libraries, on the host
 cargo run --release -p floorsim -- cuts --runs 400 --seed 1
 cargo run --release -p floorsim -- damage --runs 20 --seed 1
 python3 tools/floorsim/broken.py            the broken builds that floorsim must notice
+python3 floor/door/tests/broken.py          the broken builds that the door's own tests must notice
+SEEDS=1-1000 cargo test --release -p door --test sends    many random agents and days
 target/release/image --look DISK            the moments and the record of a disk
 python3 world/build.py                      worldsys and worldhost
 python3 world/test.py W19 N20 diff          a shell, Node and npm in worldhost, compared with Linux
@@ -1571,7 +1596,7 @@ A workbench tool on ordinary Linux, never part of Pilot OS. It plays the nine ca
 
 One ordinary program with the libraries of door, history, screen and port. Its disk keeps every block written since the last flush in a list. A simulated power cut keeps a random part of that list, in random order, one of them half written. Then it opens the disk again and checks: the disk opens; every confirmed record is there; every kept moment has the right memory; nothing was sent that is not in the record.
 
-It also plays random days against the rules of 10.2 to 10.7: commands with several sends, also equal ones; saves in the middle; power cuts; cut lines; a full waiting list; going back; new random bytes in each request. Nothing may leave twice, except when the owner released it again or the agent was shown the older send first.
+The random days against the rules of 10.2 to 10.7 are tests of the door (`floor/door/tests`), with the real door, the real history and a disk in memory: commands with several sends, also equal ones; saves in the middle; power cuts; cut lines; a full waiting list; going back; new random bytes in each request. Nothing may leave twice, except when the owner released it again or the agent was shown the older send first. What can happen at the same time is tried in many random orders.
 
 Its two fake worlds start from one shared image, and thinning runs between the cuts. A block that is freed too early in one world then shows as wrong memory in the other.
 

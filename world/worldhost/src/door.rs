@@ -339,6 +339,7 @@ impl Door {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use abi::kinds::fate;
 
     fn hello(steps: &[u32]) -> Vec<u8> {
         let mut m = Put::new(kind::HELLO, 9).u16(steps.len() as u16);
@@ -482,13 +483,9 @@ mod tests {
         to_door.send(&Put::new(0x7777, 1).done());
         to_door.send(&Put::new(kind::HELLO, 1).u16(5).done()); // says 5 steps, holds none
         door.poll(&mut to_door, &mut to_world, &mut news);
-        let part = to_world.recv().unwrap();
-        let (what, id, mut get) = Get::open(&part).unwrap();
-        assert_eq!((what, id), (kind::PART, 77));
-        assert!(get.str(1000).unwrap().starts_with(b"HTTP/1.1 403 Refused"));
-        let end = to_world.recv().unwrap();
-        let (what, id, mut get) = Get::open(&end).unwrap();
-        assert_eq!((what, id, get.u8()), (kind::END, 77, Some(0)));
+        let own = Put::new(kind::OWN, 77).u8(fate::REFUSED).u32(0);
+        let own = own.str(b"there is no such place").done();
+        assert_eq!((to_world.recv(), to_world.recv()), (Some(own), None));
         assert_eq!(door.dropped, 4);
         assert!(matches!(&news[0], News::Asked { step: 1, what } if what == "GET /"));
     }

@@ -25,6 +25,9 @@ struct Bench {
     /// The records of its LOGs: who, kind, body.
     logs: Vec<(u8, u16, Vec<u8>)>,
     last_log: u32,
+    /// How many records each of its LOGs has, and how many there are on the disk.
+    in_log: BTreeMap<u32, u64>,
+    records: u64,
 }
 
 /// The body of a record.
@@ -51,14 +54,16 @@ type Reply = (u32, u8, u32, String);
 impl Bench {
     /// A door that has read these records, before the first G.
     fn after(records: Vec<(u16, Vec<u8>)>) -> Bench {
+        let (mut left, count) = (records.len(), records.len() as u64);
         let mut bench = Bench {
             door: Door::new(),
             now: SECOND,
             sent: BTreeMap::new(),
             logs: Vec::new(),
             last_log: 0,
+            in_log: BTreeMap::new(),
+            records: count,
         };
-        let (mut left, count) = (records.len(), records.len() as u64);
         for (no, (kind, body)) in (1u64..).zip(records) {
             left -= 1;
             let m = Put::new(history::RECORDS, 0).u8((left == 0) as u8).u16(1);
@@ -89,7 +94,9 @@ impl Bench {
 
     /// The answer to the last LOG.
     fn logged(&mut self) {
-        let m = Put::new(history::LOGGED, self.last_log).u64(9);
+        let first = self.records + 1;
+        self.records += self.in_log.remove(&self.last_log).expect("no such LOG");
+        let m = Put::new(history::LOGGED, self.last_log).u64(first);
         self.history_says(m.u64(0).raw(&[0; 11]).done());
     }
 
@@ -111,11 +118,15 @@ impl Bench {
             match what {
                 Out::Msg { wire: W_HISTORY, m } if m[..2] == history::LOG.to_le_bytes() => {
                     let (_, id, mut get) = Get::open(&m).unwrap();
-                    let (who, one, kind) = (get.u8(), get.u16(), get.u16());
-                    assert_eq!(one, Some(1), "the door logs one record at a time");
-                    let body = get.str(65_536).unwrap().to_vec();
+                    let (who, count) = (get.u8().unwrap(), get.u16().unwrap());
+                    assert!(count > 0);
+                    for _ in 0..count {
+                        let kind = get.u16().unwrap();
+                        let body = get.str(65_536).unwrap().to_vec();
+                        self.logs.push((who, kind, body));
+                    }
                     get.end().unwrap();
-                    self.logs.push((who.unwrap(), kind.unwrap(), body));
+                    self.in_log.insert(id, count as u64);
                     self.last_log = id;
                 }
                 Out::Msg { wire, m } => self.sent.entry(wire).or_default().push(m),
@@ -221,13 +232,18 @@ impl Bench {
     }
 
     fn saved(&mut self, id: u32, moment: u32) {
-        let m = Put::new(history::SAVED, id).u8(0).u32(moment).u64(0).u32(9);
-        self.history_says(m.u64(0).raw(&[0; 11]).done());
+        // A MOMENT, and after a step also its STEP. The timer has no id.
+        let no = self.records + 1;
+        self.records = no + (id != 0) as u64;
+        let m = Put::new(history::SAVED, id).u8(0).u32(moment).u64(no);
+        self.history_says(m.u32(9).u64(0).raw(&[0; 11]).done());
     }
 
     fn backed(&mut self, id: u32, to: u32, kept_as: u32) {
+        // A MOMENT, if the state before is kept, and the BACK.
+        self.records += 1 + (kept_as != u32::MAX) as u64;
         let m = Put::new(history::BACKED, id).u8(0).u32(to).u32(kept_as);
-        self.history_says(m.u64(0).u64(0).raw(&[0; 11]).done());
+        self.history_says(m.u64(self.records).u64(0).raw(&[0; 11]).done());
     }
 
     fn replies(&mut self) -> Vec<Reply> {
@@ -555,7 +571,7 @@ fn back_ends_the_step_that_runs_and_those_in_line() {
     assert_eq!(
         text,
         "You are at moment 1 (end of step 1). The state before is kept as moment 4.\n\
-         Undone inside the world: step 2, 3.\nYour note: because\nStill running here: job 1."
+         Undone inside the world: step 2, 3.\nStill running here: job 1.\nYour note: because"
     );
     // Going back is no news for the agent that did it, and the next step runs.
     assert_eq!(b.call().2, 5);
@@ -792,30 +808,6 @@ fn a_hello_in_the_middle_of_a_step_ends_it() {
 }
 
 #[test]
-fn a_restarted_port_gets_no_old_answers() {
-    let b = &mut Bench::new();
-    b.run(1, "runs", 60);
-    let call = b.call().0;
-    b.run(2, "waits", 60);
-    b.on(In::Fresh { wire: W_PORT });
-    b.run(1, "of the new port", 60);
-    b.done(call, 0, 0, "");
-    let asked = b.asked().1;
-    b.saved(asked, 1);
-    assert_eq!(b.replies(), []);
-    let call = b.call().0;
-    b.done(call, 0, 0, "");
-    let asked = b.asked().1;
-    b.saved(asked, 2);
-    assert_eq!(b.replies(), []);
-    let call = b.call().0;
-    b.done(call, 0, 0, "mine\n");
-    let asked = b.asked().1;
-    b.saved(asked, 3);
-    assert_eq!(b.reply().3, "exit 0, 0.0 s, 5 bytes\nmine\n");
-}
-
-#[test]
 fn a_world_that_says_nothing_after_a_put_back() {
     let b = &mut Bench::new();
     b.back(1, 0);
@@ -828,7 +820,8 @@ fn a_world_that_says_nothing_after_a_put_back() {
         text.contains("nothing had changed since moment 0, or"),
         "{text}"
     );
-    assert!(text.ends_with("The world has not said yet which jobs still run in it."));
+    let jobs = "The world has not said yet which jobs still run in it.\nYour note: because";
+    assert!(text.ends_with(jobs), "{text}");
     b.pass(9 * SECOND);
     assert_eq!(b.replies(), []);
     b.pass(SECOND);

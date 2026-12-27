@@ -12,7 +12,9 @@
 //! kernel takes the bytes that the program writes, reads one HTTP request out
 //! of them (`parse`), and sends it to the door as one ASK. The door answers
 //! with PART (bytes of the answer) and END. The bytes go to the program as
-//! they are. After END the program finds the end of the connection.
+//! they are. After END the program finds the end of the connection. What the
+//! door says itself about a request, for example that it waits for the owner,
+//! comes as OWN; the HTTP answer of 10.5 is made from it here (`words_of`).
 //!
 //! Every other address fails at once with "network unreachable". A name that
 //! is no place is not in `/etc/hosts`, so the C library does not find it.
@@ -62,10 +64,11 @@ use crate::local::{self, Lone, Name};
 use crate::mem::{self, Memory};
 use crate::msg::{Get, Put};
 use crate::{Errno, Ino, Io, OpenId, Pid, Res, Tid, WAIT, World, calls, dgram, pipes};
-use abi::kinds::world as kind;
+use abi::kinds::{fate, world as kind};
 use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
 use alloc::format;
+use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
@@ -414,14 +417,67 @@ fn answer_self(w: &mut World, number: u32, what: Parsed) {
     };
     crate::log!("http: a request was not asked: {status}: {why}");
     let text = format!("Pilot OS: {why}.\n");
+    give(w, number, status, "text/plain", &text);
+}
+
+/// A whole answer that no server has written, and the end of the connection.
+fn give(w: &mut World, number: u32, status: &str, kind: &str, body: &str) {
+    let length = body.len();
     let answer = format!(
-        "HTTP/1.1 {status}\r\ncontent-type: text/plain\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{text}",
-        text.len()
+        "HTTP/1.1 {status}\r\ncontent-type: {kind}\r\ncontent-length: {length}\r\nconnection: close\r\n\r\n{body}"
     );
     bring(w, number, answer.as_bytes());
     if let Some(c) = w.http.connections.get_mut(&number) {
         c.ended = true;
     }
+}
+
+/// What the door says itself about a request (OWN), as the status and the
+/// JSON body that a program gets (10.5). A thing that was not done never gets
+/// a success code. `None`: the door says something that nobody knows here.
+fn words_of(what: u8, send: u32, text: &str) -> Option<(String, String)> {
+    let mut quoted = String::new();
+    for c in text.chars() {
+        match c {
+            '"' | '\\' => quoted.extend(['\\', c]),
+            c if c.is_control() => quoted.push(' '),
+            c => quoted.push(c),
+        }
+    }
+    let again = "then run the same command again.";
+    Some(match what {
+        fate::HELD => (
+            format!("403 Held as send {send}"),
+            format!(
+                r#"{{"held":{send},"say":"Waiting for the owner. Use the wait tool with number {send}, {again}"}}"#
+            ),
+        ),
+        fate::REFUSED => (
+            String::from("403 Refused"),
+            format!(r#"{{"refused":"{quoted}"}}"#),
+        ),
+        fate::LOOKS_LIKE => {
+            // The text names all of them: "it looks like send 7, 9".
+            let names = text.chars().filter(|c| c.is_ascii_digit() || *c == ',');
+            let (all, say) = (
+                names.collect::<String>(),
+                "Look at it with the sent tool. If you want to send something else, run the command again.",
+            );
+            (
+                format!("409 Looks like send {send}"),
+                format!(r#"{{"looks_like":[{all}],"say":"{say}"}}"#),
+            )
+        }
+        fate::DONE => (
+            format!("409 Done as send {send}"),
+            format!(r#"{{"done":{send}}}"#),
+        ),
+        fate::NEVER_LEFT => (
+            String::from("502 Never left"),
+            format!(r#"{{"never_left":"{quoted}"}}"#),
+        ),
+        _ => return None,
+    })
 }
 
 /// Bytes of an answer for the program. If the world has no page left for
@@ -444,7 +500,7 @@ fn bring(w: &mut World, number: u32, bytes: &[u8]) {
     }
 }
 
-/// PART or END for one of our ASKs. `None` = no ASK with this id is open: the message is dropped.
+/// PART, END or OWN for one of our ASKs. `None` = no ASK with this id is open: the message is dropped.
 pub fn message(w: &mut World, what: u16, id: u32, mut get: Get) -> Option<()> {
     let number = *w
         .http
@@ -459,17 +515,25 @@ pub fn message(w: &mut World, what: u16, id: u32, mut get: Get) -> Option<()> {
         bring(w, number, &bytes);
         return Some(());
     }
+    let mut own = None;
     let result = get.u8()?;
+    if what == kind::OWN {
+        let (send, text) = (get.u32()?, get.str(abi::MSG_MAX)?);
+        own = words_of(result, send, &String::from_utf8_lossy(text));
+    }
     get.end()?;
     let c = w.http.connections.get_mut(&number)?;
-    (c.id, c.ended, c.request) = (0, true, None);
-    c.moves += 1;
-    // 0 = complete, 1 = never left, 2 = unclear (8.7). When a request never
-    // left, the door writes the answer itself (10.5, a 502); then that answer
-    // ends well. A cut line, and an end without any answer, is "connection reset".
-    let good = result == 0 || (result == 1 && c.got > 0);
-    if !good {
-        c.error = ECONNRESET;
+    (c.id, c.request) = (0, None);
+    // Words of the door never stand in the middle of an answer. An answer that
+    // is not complete is "connection reset" (8.7).
+    match own.filter(|_| c.got == 0) {
+        Some((status, body)) => give(w, number, &status, "application/json", &body),
+        None => {
+            (c.ended, c.moves) = (true, c.moves + 1);
+            if what == kind::OWN || result != 0 {
+                c.error = ECONNRESET;
+            }
+        }
     }
     Some(())
 }

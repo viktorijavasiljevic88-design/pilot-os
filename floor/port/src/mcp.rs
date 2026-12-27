@@ -13,9 +13,6 @@
 //!
 //! Nothing here is trusted: neither the bytes of the agent nor those of the
 //! door can make this code panic. That is what tests/mcp.rs tries.
-//!
-//! WHAT IS LEFT OUT. The tools for sending (`send`, `sent`, `withdraw`,
-//! `wait`) are not in the list, because there is no real door that could send.
 
 use crate::words;
 use abi::WORLDS;
@@ -39,22 +36,27 @@ const NO_MESSAGE: i32 = -32600; // too long, or no message of JSON-RPC 2.0
 const NO_METHOD: i32 = -32601;
 const WRONG: i32 = -32602; // wrong arguments, and also a tool that is not there
 
-/// The text of section 12, with what is true today: this build has no way out.
+/// The text of section 12.
 const INSTRUCTIONS: &str = "You are root in a whole computer called a world. You may change or break \
 anything in it. Every answer names a saved moment. `back` returns the whole computer to a moment, running \
 programs included. The moments are on the disk: after a power cut the computer goes on from the last one. \
-This build has no network yet: nothing can leave this computer, and nothing can be fetched from outside.";
+Nothing leaves this computer except to the places that `status` lists, by their rules. Programs reach a \
+place by its name, for example `wget http://news.test/`. What has left cannot be taken back.";
 
 /// The answer to `tools/list`. A test checks that this is JSON, and that the
 /// arguments here are the ones that `Mcp::tool` reads.
 const TOOLS: &str = r#"{"tools":[
-{"name":"status","description":"Shows the world: its state, its present moment, the step that runs, steps that wait, and jobs. Works also when the world is wrecked.","inputSchema":{"type":"object","properties":{},"additionalProperties":false}},
+{"name":"status","description":"Shows the world: its state, its present moment, the step that runs, steps that wait, and jobs; the places outside with their rules, what has been read there, and what waits to be sent. Works also when the world is wrecked.","inputSchema":{"type":"object","properties":{},"additionalProperties":false}},
 {"name":"run","description":"Runs a shell command as root in the world, with bash if the world has it, else with BusyBox sh. Output and errors come as one text. If it is not done after `seconds`, it goes on as a job: use `job` with its number.","inputSchema":{"type":"object","properties":{"cmd":{"type":"string","description":"The command, as for bash -c."},"seconds":{"type":"integer","minimum":1,"maximum":600,"description":"How long to wait for it. 60 if left out."},"dir":{"type":"string","description":"The folder to start in. /root if left out."}},"required":["cmd"],"additionalProperties":false}},
 {"name":"job","description":"Waits more for a command that still runs, gives the result of one that has ended, or stops one.","inputSchema":{"type":"object","properties":{"job":{"type":"integer","minimum":1,"description":"The number of the job: the step that started it."},"seconds":{"type":"integer","minimum":0,"maximum":600,"description":"How long to wait more. 60 if left out, 0 only looks."},"stop":{"type":"boolean","description":"true stops it, with all programs that it started."}},"required":["job"],"additionalProperties":false}},
 {"name":"read","description":"Reads a file. The answer says how many bytes it has and which ones it shows.","inputSchema":{"type":"object","properties":{"path":{"type":"string"},"from":{"type":"integer","minimum":0,"description":"The first byte to show. 0 if left out."},"most":{"type":"integer","minimum":1,"maximum":8000,"description":"How many bytes at most. 8000 if left out."}},"required":["path"],"additionalProperties":false}},
 {"name":"write","description":"Writes a file. Makes it, and the folders on the way to it, if they are not there. With `old` it replaces that text in the file, which must occur exactly once.","inputSchema":{"type":"object","properties":{"path":{"type":"string"},"text":{"type":"string","description":"The new text."},"old":{"type":"string","description":"The text to replace. The whole file is written if this is left out."}},"required":["path","text"],"additionalProperties":false}},
 {"name":"steps","description":"Lists what was done in this world: step, moment, how it ended, command.","inputSchema":{"type":"object","properties":{"from":{"type":"integer","minimum":1,"description":"The first step to list. The newest steps if left out."},"count":{"type":"integer","minimum":1,"maximum":50,"description":"How many lines. 20 if left out."}},"additionalProperties":false}},
-{"name":"back","description":"Puts the whole world back to a moment: files, memory and running programs. The state before is kept as a new moment. Works also when the world is wrecked or a step still runs.","inputSchema":{"type":"object","properties":{"to":{"type":"integer","minimum":0,"description":"The number of the moment."},"note":{"type":"string","description":"Why, for the list of steps."}},"required":["to","note"],"additionalProperties":false}}
+{"name":"back","description":"Puts the whole world back to a moment: files, memory and running programs. The state before is kept as a new moment. Works also when the world is wrecked or a step still runs.","inputSchema":{"type":"object","properties":{"to":{"type":"integer","minimum":0,"description":"The number of the moment."},"note":{"type":"string","description":"Why, for the list of steps."}},"required":["to","note"],"additionalProperties":false}},
+{"name":"send","description":"Asks to send something to one of the places that `status` lists. If the place takes a form, give `fields`; else `method`, `path`, `headers` and `body`. What the rules allow leaves at once, and you get the answer. Everything else waits for the owner: the answer gives its number for `wait`. To read from a place use a program in the world instead, for example wget.","inputSchema":{"type":"object","properties":{"place":{"type":"string","description":"The name of the place."},"fields":{"type":"object","additionalProperties":{"type":"string"},"description":"All fields of its form, each as a text: {\"amount\":\"12.34\"}."},"method":{"type":"string","description":"For a place without a form, for example POST."},"path":{"type":"string","description":"The path at the server, from / on."},"headers":{"type":"object","additionalProperties":{"type":"string"}},"body":{"type":"string"}},"required":["place"],"additionalProperties":false}},
+{"name":"sent","description":"Lists what this world has asked to send: what left, what waits, what came back. With `number` it shows this one in full, with the whole request and the answer.","inputSchema":{"type":"object","properties":{"number":{"type":"integer","minimum":1,"description":"The number of the send."}},"additionalProperties":false}},
+{"name":"withdraw","description":"Takes back a send that still waits for the owner.","inputSchema":{"type":"object","properties":{"number":{"type":"integer","minimum":1}},"required":["number"],"additionalProperties":false}},
+{"name":"wait","description":"Waits until the owner has decided about a send and its answer is there.","inputSchema":{"type":"object","properties":{"number":{"type":"integer","minimum":1},"seconds":{"type":"integer","minimum":0,"maximum":600,"description":"How long to wait. 60 if left out."}},"required":["number"],"additionalProperties":false}}
 ]}"#;
 
 /// What the program must do.
@@ -77,19 +79,22 @@ pub struct Mcp {
     skip: bool,
     /// The id of the next TOOL. The agents of the worlds count in steps of
     /// `WORLDS`, each from its own start, so no two of them ever have the
-    /// same id: the REPLY of the door names no world.
+    /// same id: the REPLY of the door names no world. The start grows with
+    /// the time, so a port that was started again uses no id of the one before.
     next_id: u32,
     /// The requests that wait for the door: the id of the TOOL, and the id that the agent gave.
     open: BTreeMap<u32, Value>,
 }
 
 impl Mcp {
-    pub fn new(world: u8) -> Mcp {
+    /// `now`: the time since the PC was started, in ns.
+    pub fn new(world: u8, now: u64) -> Mcp {
+        let steps = (now / 1_000_000) as u32; // nobody asks more often than once in a ms
         Mcp {
             world,
             line: Vec::new(),
             skip: false,
-            next_id: 1 + world as u32,
+            next_id: steps.wrapping_mul(WORLDS).wrapping_add(1 + world as u32),
             open: BTreeMap::new(),
         }
     }
@@ -285,6 +290,44 @@ impl Mcp {
                 let note = args.must(args.text("note")?, "note")?;
                 put(tool::BACK).u32(to as u32).str(note.as_bytes())
             }
+            "send" => {
+                args.only(&["place", "fields", "method", "path", "headers", "body"])?;
+                let place = args.must(args.text("place")?, "place")?;
+                let m = put(tool::SEND).str(place.as_bytes());
+                let plain = ["method", "path", "headers", "body"];
+                match args.texts("fields")? {
+                    Some(_) if plain.iter().any(|name| args.get(name).is_some()) => {
+                        let why = "give either \"fields\", or \"method\", \"path\", \"headers\" and \"body\"";
+                        return Err(args.wrong(why));
+                    }
+                    Some(fields) => pairs(m.u8(1), &fields),
+                    None => {
+                        let method = args.must(args.text("method")?, "method")?;
+                        let path = args.must(args.text("path")?, "path")?;
+                        let headers = args.texts("headers")?.unwrap_or_default();
+                        let body = args.text("body")?.unwrap_or("");
+                        let m = m.u8(0).str(method.as_bytes()).str(path.as_bytes());
+                        pairs(m, &headers).str(body.as_bytes())
+                    }
+                }
+            }
+            "sent" => {
+                args.only(&["number"])?;
+                // 0 = the newest ones.
+                let send = args.number("number", 1, u32::MAX as u64)?.unwrap_or(0);
+                put(tool::SENT).u32(send as u32)
+            }
+            "withdraw" => {
+                args.only(&["number"])?;
+                let send = args.must(args.number("number", 1, u32::MAX as u64)?, "number")?;
+                put(tool::WITHDRAW).u32(send as u32)
+            }
+            "wait" => {
+                args.only(&["number", "seconds"])?;
+                let send = args.must(args.number("number", 1, u32::MAX as u64)?, "number")?;
+                let seconds = args.number("seconds", 0, 600)?.unwrap_or(60);
+                put(tool::WAIT).u32(send as u32).u32(seconds as u32)
+            }
             _ => {
                 let why = format!("there is no tool {}", short(name));
                 return Err(Wrong(WRONG, why));
@@ -331,6 +374,19 @@ impl<'a> Args<'a> {
         }
     }
 
+    /// An object whose values are texts.
+    fn texts(&self, name: &str) -> Result<Option<Vec<(&'a str, &'a str)>>, Wrong> {
+        let why = format!("\"{name}\" must be an object, and each value in it a text");
+        let all = match self.get(name) {
+            None => return Ok(None),
+            Some(Value::Object(all)) => all.iter(),
+            Some(_) => return Err(self.wrong(&why)),
+        };
+        let one = |(name, value): (&'a String, &'a Value)| Some((&name[..], value.as_str()?));
+        let all: Option<Vec<_>> = all.map(one).collect();
+        all.map(Some).ok_or_else(|| self.wrong(&why))
+    }
+
     fn yes(&self, name: &str) -> Result<Option<bool>, Wrong> {
         match self.get(name) {
             None => Ok(None),
@@ -356,6 +412,12 @@ impl<'a> Args<'a> {
             ))),
         }
     }
+}
+
+/// A list of (name str, value str).
+fn pairs(m: Put, pairs: &[(&str, &str)]) -> Put {
+    let one = |m: Put, (name, value): &(&str, &str)| m.str(name.as_bytes()).str(value.as_bytes());
+    pairs.iter().fold(m.u16(pairs.len() as u16), one)
 }
 
 fn initialize(params: &Map<String, Value>) -> String {

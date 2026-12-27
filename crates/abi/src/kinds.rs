@@ -24,6 +24,15 @@ pub mod world {
     pub const CALL: u16 = 0x0202;     pub const DONE: u16 = 0x0282;
     pub const PART: u16 = 0x0203;     pub const ASK: u16 = 0x0283;
     pub const END: u16 = 0x0204;      pub const GONE: u16 = 0x0284;
+    pub const OWN: u16 = 0x0205;
+}
+
+/// What became of a request that the door answers itself (10.5): in OWN, and
+/// under the result of the step whose command asked.
+pub mod fate {
+    pub const HELD: u8 = 1;           pub const REFUSED: u8 = 2;
+    pub const LOOKS_LIKE: u8 = 3;     pub const DONE: u8 = 4;
+    pub const NEVER_LEFT: u8 = 5;     pub const UNCLEAR: u8 = 6;
 }
 
 /// Door and sender, wires 5 to 8.
@@ -61,6 +70,7 @@ pub mod say {
     // The answers of a tool that has done its work.
     pub const RESULT: u16 = 1;           pub const STATUS: u16 = 2;
     pub const STEPS: u16 = 3;            pub const BACK: u16 = 4;
+    pub const SEND: u16 = 5;             pub const SENDS: u16 = 6;
     // Errors.
     pub const FAILED: u16 = 11;          pub const NO_WORLD: u16 = 12;
     pub const TOO_MANY_STEPS: u16 = 13;  pub const TOO_MANY_BACKS: u16 = 14;
@@ -69,7 +79,8 @@ pub mod say {
     pub const STOPPED_IN_LINE: u16 = 19; pub const STOPPED_WHILE_IT_RAN: u16 = 20;
     pub const BACK_IN_LINE: u16 = 21;    pub const BACK_WHILE_IT_RAN: u16 = 22;
     pub const BROKE_AFTER: u16 = 23;     pub const NOT_KEPT: u16 = 24;
-    pub const NOT_BACK: u16 = 25;
+    pub const NOT_BACK: u16 = 25;        pub const REFUSED: u16 = 26;
+    pub const NO_SEND: u16 = 27;
     /// Why nothing runs in a world: the first number of the two STOPPED and of STATUS.
     pub const BROKE: u8 = 1;             pub const NO_WAY_BACK: u8 = 2;
     pub const NO_ROOM: u8 = 3;           pub const DAMAGED: u8 = 4;
@@ -78,6 +89,15 @@ pub mod say {
     pub const RUNNING: u8 = 1;           pub const STARTING: u8 = 2;
     pub const PAUSED: u8 = 3;            pub const BROKEN: u8 = 4;
     pub const STOPPED: u8 = 5;
+    /// What SEND tells of a send: its answer; its request too; that what was
+    /// asked for now is this older send; or how it stands with it after `withdraw`.
+    pub const ANSWER: u8 = 0;            pub const IN_FULL: u8 = 1;
+    pub const OLDER: u8 = 2;             pub const TAKEN_BACK: u8 = 3;
+    /// How it stands with a send.
+    pub const WAITS: u8 = 1;             pub const LET_GO: u8 = 2;
+    pub const LEFT: u8 = 3;              pub const COMPLETE: u8 = 4;
+    pub const NEVER_LEFT: u8 = 5;        pub const UNCLEAR: u8 = 6;
+    pub const DROPPED: u8 = 7;           pub const WITHDRAWN: u8 = 8;
     /// At most so many steps or jobs are named in one REPLY.
     pub const NAMES_MOST: usize = 2_000;
 }

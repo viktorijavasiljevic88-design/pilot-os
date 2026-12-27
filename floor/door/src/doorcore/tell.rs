@@ -1,22 +1,20 @@
-//! The answers to `status`, `steps` and a finished step (contract, 12.2), and
-//! what the owner reads: the strip and the list of steps (13.1).
+//! The facts for the agent (contract, section 11, the table of REPLY, and
+//! 12.2): the answers to a finished step, `status`, `steps` and the tools for
+//! sends. Their words are in `floor/port/src/words.rs`.
 
 use super::learn::{Known, Line};
-use super::{BREAKS_MOST, Door, SECOND, Step};
-use abi::kinds::{say, screen, tool};
-use abi::{LOOK_BROKEN, LOOK_PAUSED, W_SCREEN, rec};
+use super::sends::{Sent, State};
+use super::ways::{Ear, Tell};
+use super::{BREAKS_MOST, Door, SECOND, Say, Step};
+use abi::kinds::{say, tool};
+use abi::{LOOK_BROKEN, LOOK_PAUSED, rec};
 use alloc::format;
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
-use rt::Put;
 
-/// How many lines of the list of steps fit on the screen (rows 2 to 46).
-const PAGE_LINES: usize = 45;
-/// The most lines that `steps` gives (12.1).
-const STEPS_MOST: usize = 50;
-/// From so many percent on the strip says how full the record is (9.6).
-const WARN_AT: u8 = 70;
+/// The most lines that `steps` gives, and the most sends that one answer names (12.1).
+const LINES_MOST: usize = 50;
 
 /// How a step ended, for the list, from the `exit` of its record (9.2).
 pub(super) fn how(tool: u8, exit: i32) -> String {
@@ -31,32 +29,38 @@ pub(super) fn how(tool: u8, exit: i32) -> String {
 }
 
 impl Door {
-    /// The answer to a finished step (12.2).
-    pub(super) fn result(&mut self, step: &Step, moment: u32) {
+    /// The answer to a finished step (12.2), with what became of its sends (10.5).
+    pub(super) fn result(&mut self, w: usize, step: &Step, moment: u32) {
         let Some(done) = &step.done else {
             return;
         };
-        let (what, facts) = match done.ok {
-            false => (say::FAILED, vec![step.tool as u64]),
-            true => {
-                let mut args = histfmt::Get(&step.args);
-                // The step that ran the command, or the first byte that `read` wants.
-                let of = match step.tool {
-                    tool::RUN => step.number as u64,
-                    tool::JOB => args.u32().unwrap_or(0) as u64,
-                    _ => args.str().and_then(|_| args.u64()).unwrap_or(0),
-                };
-                let took = self.now.0.saturating_sub(step.began + step.stopped);
-                let (exit, job) = (done.exit as i64 as u64, done.job as u64);
-                let tool = step.tool as u64;
-                (
-                    say::RESULT,
-                    vec![tool, of, took, step.stopped, exit, job, done.len],
-                )
-            }
+        let mut args = histfmt::Get(&step.args);
+        // The step that ran the command, or the first byte that `read` wants.
+        let of = match step.tool {
+            tool::RUN => step.number as u64,
+            tool::JOB => args.u32().unwrap_or(0) as u64,
+            _ => args.str().and_then(|_| args.u64()).unwrap_or(0),
         };
+        let (what, tool) = (step.what.clone(), step.tool as u64);
+        let mut texts = vec![what, done.text.clone()];
+        if !done.ok {
+            return self
+                .to
+                .reply(step.from, moment, say::FAILED, &[tool], &texts);
+        }
+        let (exit, job) = (done.exit as i64 as u64, done.job as u64);
+        let took = self.clock().saturating_sub(step.began);
+        let stopped = self.stopped_for - step.stopped;
+        let mut facts = vec![tool, of, took, stopped, exit, job, done.len];
+        if matches!(step.tool, tool::RUN | tool::JOB) {
+            let events = self.worlds[w].events.remove(&(of as u32));
+            for (what, number, place, why) in events.unwrap_or_default() {
+                facts.extend([what as u64, number as u64]);
+                texts.extend([place, why]);
+            }
+        }
         self.to
-            .reply(step.from, moment, what, &facts, &[&step.what, &done.text]);
+            .reply(step.from, moment, say::RESULT, &facts, &texts);
     }
 
     /// Why nothing can run in this world: the number of the reason, the world
@@ -71,7 +75,7 @@ impl Door {
         Some((facts, Vec::from(text.as_bytes())))
     }
 
-    pub(super) fn status(&mut self, w: usize, from: Option<u32>) {
+    pub(super) fn status(&mut self, w: usize, from: u32) {
         let (world, known) = (&self.worlds[w], &self.worlds[w].known);
         let stopped = self.stopped(w);
         let state = match world.look {
@@ -87,110 +91,92 @@ impl Door {
         let age = self.now.1.saturating_sub(saved) / SECOND; // in whole seconds
         let (mut step, mut ran, mut what): (_, _, &[u8]) = (0, 0, b"");
         if let Some(doing) = &world.doing {
-            let since = doing.began + doing.stopped;
-            (step, ran, what) = (doing.number, self.now.0.saturating_sub(since), &doing.what);
+            let ran_for = self.clock().saturating_sub(doing.began);
+            (step, ran, what) = (doing.number, ran_for, &doing.what);
         }
         let (moment, newest) = (known.moment as u64, known.step as u64);
         let (step, line) = (step as u64, world.line.len() as u64);
-        let state = state as u64;
-        let facts = vec![
-            why, w as u64, breaks, state, moment, age, newest, step, ran, line,
-        ];
-        let (facts, moment) = (world.with_jobs(facts), known.moment);
+        let mut say = Say::default();
+        say.facts
+            .extend([why, w as u64, breaks, state as u64, moment, age]);
+        // The places with their rules, and what has happened there.
+        let places = self.places.len() as u64;
+        say.facts.extend([newest, step, ran, line, places]);
+        say.texts.extend([text, what.to_vec()]);
+        for place in self.places.values() {
+            let read = self.has_read(w) >> place.number & 1;
+            let (key, total) = (place.sealed.is_some() as u64, self.total(place.number, w));
+            say.facts.extend([key, read, total]);
+            say.texts.push(place.body.clone());
+        }
+        let open = |send: &Sent| send.state == State::Waits || send.is_unclear();
+        let open = self.numbers(|send| send.world as usize == w && open(send));
+        self.list_sends(w, &open, &mut say);
+        self.worlds[w].name_jobs(&mut say);
+        let moment = self.worlds[w].known.moment;
         self.to
-            .reply(from, moment, say::STATUS, &facts, &[&text, what]);
+            .reply(from, moment, say::STATUS, &say.facts, &say.texts);
     }
 
-    /// The most important thing that the strip has no field for (section 11).
-    fn alert(&self) -> String {
-        if let Some(text) = &self.lost {
-            return text.clone();
-        }
-        let here = || self.worlds.iter().filter(|world| world.here);
-        for world in here() {
-            let text = match world.stopped {
-                None => continue,
-                Some(say::DAMAGED) => "IS DAMAGED",
-                Some(say::NO_ROOM) => "IS STOPPED: ITS RECORD IS FULL",
-                Some(say::BROKE) => "BROKE 3 TIMES: IT STAYS STOPPED",
-                Some(_) => "IS STOPPED: IT CANNOT GO BACK",
-            };
-            return format!("WORLD {} {text}", world.number);
-        }
-        for world in here() {
-            if let Some(bad) = world.known.damaged {
-                let (number, now) = (world.number, world.known.moment);
-                return format!("WORLD {number} IS AT {now}: MOMENT {bad} IS DAMAGED");
-            }
-        }
-        for (part, full) in self.full.iter().enumerate().rev() {
-            match part {
-                _ if *full < WARN_AT => {}
-                2 => return format!("THE LAST PART OF THE RECORD IS {full}% FULL"),
-                w => return format!("WORLD {w} HAS USED {full}% OF ITS RECORD"),
-            }
-        }
-        String::new()
+    /// The numbers of the sends for which this is true.
+    fn numbers(&self, which: impl Fn(&Sent) -> bool) -> Vec<u32> {
+        let sends = self.sends.iter().filter(|(_, send)| which(send));
+        sends.map(|(number, _)| *number).collect()
     }
 
-    /// Sends STRIP and PAGE to the screen if they say something new.
-    pub(super) fn show(&mut self) {
-        let here = self.worlds.iter().rposition(|world| world.here);
-        let worlds = &self.worlds[..here.map_or(0, |last| last + 1)];
-        let mut m = Put::new(screen::STRIP, 0)
-            .u64(self.starts)
-            .u8(self.older)
-            .u64(self.to.code.0)
-            .raw(&self.to.code.1)
-            .u16(0) // waiting: no send can wait
-            .u16(worlds.len() as u16);
-        for world in worlds {
-            let known = &world.known;
-            let time = known.moments.get(&known.moment).map_or(0, |at| at.time);
-            m = m.u8(world.look as u8).u32(known.step);
-            m = m.u32(known.moment).u64(time);
-        }
-        let strip = m.str(b"").str(self.alert().as_bytes()).done();
-        if strip != self.strip {
-            self.strip = strip.clone();
-            let (wire, m) = (W_SCREEN, strip);
-            self.to.out.push(super::Out::Msg { wire, m });
-        }
-        if let Some(first) = self.shows {
-            let page = self.steps_page(first);
-            if page != self.page {
-                self.page = page.clone();
-                let (wire, m) = (W_SCREEN, page);
-                self.to.out.push(super::Out::Msg { wire, m });
-            }
-        }
+    /// One send: five numbers and four texts.
+    pub(super) fn about(&self, w: usize, number: u32, say: &mut Say) {
+        let send = &self.sends[&number];
+        let step = send.asks.first().map_or(0, |ask| ask.step);
+        let numbers = [number, send.state as u32, step, send.repeats];
+        say.facts.extend(numbers.map(u64::from));
+        say.facts.push(send.amount);
+        // Words from outside only as long as the label says that they were read (10.7).
+        let read = self.has_read(w) >> send.place & 1 == 1;
+        let first = if read { send.first.clone() } else { Vec::new() };
+        let (name, why) = (self.name(send.place), send.why.as_bytes());
+        let texts = [name.into(), send.title.clone(), first, why.into()];
+        say.texts.extend(texts);
     }
 
-    /// PAGE of view 1. The newest line comes first, so line 0 is always the newest.
-    fn steps_page(&self, first: u32) -> Vec<u8> {
-        let mut lines = Vec::new();
-        let mut total = 0u32;
-        for world in &self.worlds {
-            let (lost, list) = (world.known.lost, &world.known.list);
-            total = total.saturating_add(lost).saturating_add(list.len() as u32);
-            lines.extend(list.iter().rev().map(|line| (world.number, line)));
-        }
-        let shown = lines.into_iter().skip(first as usize).take(PAGE_LINES);
-        let shown: Vec<_> = shown.collect();
-        let m = Put::new(screen::PAGE, 0).u8(1).u32(first).u32(total);
-        let m = m.u16(shown.len() as u16);
-        let one = |m: Put, (world, line): &(u8, &Line)| {
-            let key = line.moment.unwrap_or(u32::MAX);
-            m.u8(*world).u32(key).str(&line.shown())
+    /// How many there are, and the newest of them.
+    pub(super) fn list_sends(&self, w: usize, numbers: &[u32], say: &mut Say) {
+        let shown = &numbers[numbers.len().saturating_sub(LINES_MOST)..];
+        let (all, shown_here) = (numbers.len() as u64, shown.len() as u64);
+        say.facts.extend([all, shown_here]);
+        shown.iter().for_each(|number| self.about(w, *number, say));
+    }
+
+    /// `sent` without a number: the newest sends of this world.
+    pub(super) fn sent(&mut self, w: usize, from: u32) {
+        let (mine, mut say) = (self.numbers(|send| send.is_of(w)), Say::default());
+        self.list_sends(w, &mine, &mut say);
+        let moment = self.worlds[w].known.moment;
+        self.to
+            .reply(from, moment, say::SENDS, &say.facts, &say.texts);
+    }
+
+    /// The answer of `send`, `wait`, `withdraw` and `sent N`. `tell.texts`: the
+    /// request if it is asked for (`say::IN_FULL`), and the answer from outside if there is one.
+    pub(super) fn show_send(&mut self, tell: Tell, number: u32, how: u8) {
+        let Ear::Agent(from, call, _) = tell.ear else {
+            return;
         };
-        shown.iter().fold(m, one).done()
+        let mut say = Say::default();
+        say.facts.push(how as u64);
+        say.texts.push(call);
+        self.about(tell.by.world, number, &mut say);
+        say.texts.extend(tell.texts);
+        let moment = self.worlds[tell.by.world].known.moment;
+        self.to
+            .reply(from, moment, say::SEND, &say.facts, &say.texts);
     }
 }
 
 impl Known {
     /// The answer to the tool `steps`: from the oldest line to the newest.
     pub fn steps(&self, from: u32, count: usize) -> Vec<Vec<u8>> {
-        let count = count.min(STEPS_MOST);
+        let count = count.min(LINES_MOST);
         let first = match from {
             0 => self.list.len().saturating_sub(count),
             // Lines without a step (breaks, put-backs) stand between the steps.
@@ -206,7 +192,7 @@ impl Known {
 
 impl Line {
     /// Fixed columns, so that the owner can read the list from top to bottom.
-    fn shown(&self) -> Vec<u8> {
+    pub fn shown(&self) -> Vec<u8> {
         let step = match self.step {
             0 => String::from("-"),
             step => format!("step {step}"),

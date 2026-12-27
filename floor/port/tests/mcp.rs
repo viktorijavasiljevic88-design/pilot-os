@@ -64,7 +64,7 @@ fn nth(world: u32, n: u32) -> u32 {
 fn reply(id: u32, code_no: u64, what: u16, facts: &[u64], texts: &[&[u8]]) -> Vec<u8> {
     let code = [0x9a, 0xb3, 0xc0, 0xd1, 0x5e, 0x77, 0xf2, 0x04];
     let m = Put::new(kind::REPLY, id)
-        .u8((what <= say::BACK) as u8)
+        .u8((what <= say::SENDS) as u8)
         .u32(58)
         .u64(code_no)
         .raw(&code)
@@ -93,7 +93,7 @@ fn answered(mcp: &mut Mcp, m: &[u8]) -> Vec<Value> {
 
 #[test]
 fn initialize_gives_the_version_the_name_and_the_instructions() {
-    let mcp = &mut Mcp::new(0);
+    let mcp = &mut Mcp::new(0, 0);
     for (asked, given) in [
         ("2025-11-25", "2025-11-25"),
         ("2025-06-18", "2025-06-18"),
@@ -115,13 +115,15 @@ fn initialize_gives_the_version_the_name_and_the_instructions() {
         );
         let text = result["instructions"].as_str().unwrap();
         assert!(text.starts_with("You are root in a whole computer called a world."));
-        assert!(text.contains("nothing can leave this computer"));
+        let only = "Nothing leaves this computer except to the places that `status` lists, by their rules.";
+        assert!(text.contains(only));
+        assert!(text.ends_with("What has left cannot be taken back."));
     }
 }
 
 #[test]
 fn the_id_comes_back() {
-    let mcp = &mut Mcp::new(0);
+    let mcp = &mut Mcp::new(0, 0);
     for id in [
         json!(0),
         json!(7),
@@ -139,7 +141,7 @@ fn the_id_comes_back() {
 
 #[test]
 fn notifications_and_answers_of_the_agent_get_nothing() {
-    let mcp = &mut Mcp::new(0);
+    let mcp = &mut Mcp::new(0, 0);
     for line in [
         r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#,
         r#"{"jsonrpc":"2.0","method":"notifications/unheard-of","params":[1]}"#,
@@ -154,9 +156,9 @@ fn notifications_and_answers_of_the_agent_get_nothing() {
 }
 
 #[test]
-fn the_list_names_the_seven_tools_that_work_today() {
+fn the_list_names_the_eleven_tools() {
     let got = ask(
-        &mut Mcp::new(0),
+        &mut Mcp::new(0, 0),
         r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#,
     );
     let tools = got["result"]["tools"].as_array().unwrap();
@@ -166,7 +168,10 @@ fn the_list_names_the_seven_tools_that_work_today() {
         .collect();
     assert_eq!(
         names,
-        ["status", "run", "job", "read", "write", "steps", "back"]
+        [
+            "status", "run", "job", "read", "write", "steps", "back", "send", "sent", "withdraw",
+            "wait"
+        ]
     );
     assert!(got["result"].get("nextCursor").is_none());
     for tool in tools {
@@ -268,8 +273,72 @@ fn calls_become_messages_for_the_door() {
             tool::BACK,
             Put::new(0, 0).u32(0).str(b"n"),
         ),
+        (
+            "send",
+            json!({"place": "bank", "fields": {"to": "alice", "amount": "12.34"}}),
+            tool::SEND,
+            Put::new(0, 0)
+                .str(b"bank")
+                .u8(1)
+                .u16(2)
+                .str(b"amount")
+                .str(b"12.34")
+                .str(b"to")
+                .str(b"alice"),
+        ),
+        (
+            "send",
+            json!({"place": "news", "method": "POST", "path": "/a?b", "headers": {"X-A": "b"}, "body": "é"}),
+            tool::SEND,
+            Put::new(0, 0)
+                .str(b"news")
+                .u8(0)
+                .str(b"POST")
+                .str(b"/a?b")
+                .u16(1)
+                .str(b"X-A")
+                .str(b"b")
+                .str("é".as_bytes()),
+        ),
+        (
+            "send",
+            json!({"place": "news", "method": "DELETE", "path": "/a", "fields": null}),
+            tool::SEND,
+            Put::new(0, 0)
+                .str(b"news")
+                .u8(0)
+                .str(b"DELETE")
+                .str(b"/a")
+                .u16(0)
+                .str(b""),
+        ),
+        ("sent", json!({}), tool::SENT, Put::new(0, 0).u32(0)),
+        (
+            "sent",
+            json!({"number": 7}),
+            tool::SENT,
+            Put::new(0, 0).u32(7),
+        ),
+        (
+            "withdraw",
+            json!({"number": 7}),
+            tool::WITHDRAW,
+            Put::new(0, 0).u32(7),
+        ),
+        (
+            "wait",
+            json!({"number": 7}),
+            tool::WAIT,
+            Put::new(0, 0).u32(7).u32(60),
+        ),
+        (
+            "wait",
+            json!({"number": 7, "seconds": 0}),
+            tool::WAIT,
+            Put::new(0, 0).u32(7).u32(0),
+        ),
     ];
-    let mcp = &mut Mcp::new(1);
+    let mcp = &mut Mcp::new(1, 0);
     for (number, (name, arguments, tool, fields)) in cases.into_iter().enumerate() {
         let id = nth(1, number as u32);
         let got = tool_of(mcp, &call(100 + id, name, arguments));
@@ -283,7 +352,7 @@ fn calls_become_messages_for_the_door() {
 
 #[test]
 fn the_error_numbers_of_section_12() {
-    let mcp = &mut Mcp::new(0);
+    let mcp = &mut Mcp::new(0, 0);
     for (line, wanted) in [
         ("hello", -32700),
         (r#"{"jsonrpc":"2.0","id":1,"method":"ping""#, -32700),
@@ -332,6 +401,27 @@ fn the_error_numbers_of_section_12() {
         ("steps", json!({"count": 51})),
         ("back", json!({"to": 3})),
         ("back", json!({"note": "x"})),
+        ("send", json!({"fields": {}})),
+        (
+            "send",
+            json!({"place": "bank", "fields": {"amount": 12.34}}),
+        ),
+        ("send", json!({"place": "bank", "fields": ["amount"]})),
+        ("send", json!({"place": "bank", "fields": {}, "path": "/"})),
+        ("send", json!({"place": "news", "method": "POST"})),
+        ("send", json!({"place": "news", "path": "/"})),
+        (
+            "send",
+            json!({"place": "news", "method": "POST", "path": "/", "headers": "X-A: b"}),
+        ),
+        (
+            "send",
+            json!({"place": "news", "method": "POST", "path": "/", "body": {}}),
+        ),
+        ("sent", json!({"number": 0})),
+        ("withdraw", json!({})),
+        ("wait", json!({"number": 1, "seconds": 601})),
+        ("wait", json!({"seconds": 1})),
     ] {
         let got = ask(mcp, &call(9, name, arguments.clone()));
         assert_eq!(code(&got), -32602, "{name} {arguments}");
@@ -349,7 +439,7 @@ fn a_line_of_64_000_bytes_works_and_one_more_does_not() {
         let empty = call(1, "run", json!({"cmd": ""}));
         call(1, "run", json!({"cmd": "x".repeat(len - empty.len())}))
     };
-    let mcp = &mut Mcp::new(0);
+    let mcp = &mut Mcp::new(0, 0);
     assert_eq!(line(64_000).len(), 64_000);
     let m = tool_of(mcp, &line(64_000));
     assert!(m.len() > 63_900 && m.len() <= abi::MSG_MAX);
@@ -374,7 +464,7 @@ fn a_line_of_64_000_bytes_works_and_one_more_does_not() {
 
 #[test]
 fn a_reply_becomes_the_result() {
-    let mcp = &mut Mcp::new(0);
+    let mcp = &mut Mcp::new(0, 0);
     let ids = [0, 1, 2].map(|n| nth(0, n)); // what the door sees
     tool_of(mcp, &call(41, "status", json!({})));
     tool_of(mcp, &call(42, "run", json!({"cmd": "x"})));
@@ -419,7 +509,7 @@ fn a_reply_becomes_the_result() {
 
 #[test]
 fn a_text_that_is_not_utf_8_or_too_long_still_becomes_an_answer() {
-    let mcp = &mut Mcp::new(0);
+    let mcp = &mut Mcp::new(0, 0);
     for (number, text) in [
         &b"\xff\x00\x1b[2J \"\\ ok"[..],
         &[0xff; 9_000],
@@ -446,7 +536,7 @@ fn a_text_that_is_not_utf_8_or_too_long_still_becomes_an_answer() {
 
 #[test]
 fn a_new_client_does_not_get_the_answers_of_the_old_one() {
-    let mcp = &mut Mcp::new(0);
+    let mcp = &mut Mcp::new(0, 0);
     tool_of(mcp, &call(3, "run", json!({"cmd": "sleep 60"})));
     ask(
         mcp,
@@ -471,7 +561,7 @@ fn a_new_client_does_not_get_the_answers_of_the_old_one() {
 /// and only the one that has asked may answer its client.
 #[test]
 fn an_answer_reaches_only_the_agent_that_has_asked() {
-    let mut agents = [Mcp::new(0), Mcp::new(1)];
+    let mut agents = [Mcp::new(0, 0), Mcp::new(1, 0)];
     let mut open = Vec::new();
     for round in 0..50 {
         // The world 1 asks more often.
@@ -488,6 +578,36 @@ fn an_answer_reaches_only_the_agent_that_has_asked() {
         assert_eq!((mine.len(), other.len()), (1, 0));
         assert_eq!(mine[0]["id"], id);
     }
+}
+
+/// The door does not know that the port was started again, and answers the
+/// old questions. Nobody gets these answers.
+#[test]
+fn a_port_that_was_started_again_gets_no_old_answers() {
+    for world in [0, 1] {
+        let before = &mut Mcp::new(world, 7_000_000);
+        // More questions in a ms than any serial port can carry.
+        let ask = |mcp: &mut Mcp, id| {
+            let m = tool_of(mcp, &call(id, "status", json!({})));
+            u32::from_le_bytes(m[4..8].try_into().unwrap())
+        };
+        let old: Vec<u32> = (0..3).map(|id| ask(before, id)).collect();
+        let after = &mut Mcp::new(world, 10_000_000);
+        let new: Vec<u32> = (0..3).map(|id| ask(after, id)).collect();
+        for id in old {
+            assert_eq!(answered(after, &one_step(id, b"x")), Vec::<Value>::new());
+        }
+        assert!(
+            new.iter()
+                .all(|id| id % WORLDS == (1 + world as u32) % WORLDS)
+        );
+        for id in new {
+            assert_eq!(answered(after, &one_step(id, b"x")).len(), 1);
+        }
+    }
+    // After many days the numbers begin again, and nothing breaks.
+    let mcp = &mut Mcp::new(1, u64::MAX);
+    tool_of(mcp, &call(1, "status", json!({})));
 }
 
 /// Small, fast, and the same numbers for the same seed (xorshift64*).
@@ -540,7 +660,7 @@ fn random_bytes_never_make_it_panic() {
         b"\"params\"",
     ];
     for _ in 0..300 {
-        let mcp = &mut Mcp::new(0);
+        let mcp = &mut Mcp::new(0, 0);
         let mut out = Vec::new();
         for _ in 0..30 {
             let mut bytes = match random.below(4) {

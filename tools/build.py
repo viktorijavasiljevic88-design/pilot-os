@@ -27,8 +27,8 @@
     python3 tools/build.py agent-slice [--bad NAME]
         The image out/agent-slice/: the same world, and an MCP client on this
         computer can work in it as root, through COM3 (bench/bridge.py). What
-        it did is on the disk and is there after the next start. The door has
-        no rules and no places yet, so nothing can leave.
+        it did is on the disk and is there after the next start. It has no
+        places, so nothing can leave.
 
     python3 tools/build.py node-slice [--bad NAME]
         The image out/node-slice/: the same with a world of 1 GB in which
@@ -44,8 +44,9 @@
     python3 tools/build.py test [--bad NAME]
         The image out/test/ of the acceptance tests (contract, section 16):
         two worlds with BusyBox, each with an agent port of its own, and the
-        places of images/test.json. The door does not look at the places yet.
-        Makes the keys of the test servers (bench/keys.py) if they are missing.
+        places of images/test.json. There are no senders and no network yet,
+        so whatever the door lets go gets no answer. Makes the keys of the
+        test servers (bench/keys.py) if they are missing.
 
     python3 tools/build.py full [--bad NAME]
         The image out/full/ of the acceptance test T24: two worlds, and a

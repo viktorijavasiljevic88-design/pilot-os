@@ -6,18 +6,16 @@ edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 
-# TODAY A PART OF THE DOOR IS MISSING: it has no rules and no places, and
-# nothing can leave through it. An agent can work in world 0 through it, and
-# everything it does is in the record. The whole one also gets `checks`.
-#
 # Two pieces, as section 14.1 asks:
 #   src/lib.rs    the library `doorcore`. It makes no kernel call and is
 #                 tested on an ordinary computer (tests/).
 #   src/main.rs   the thin program: waits, looks, receives, sends.
 [dependencies]
 abi = { workspace = true }
+checks = { workspace = true }
 histfmt = { path = "../../crates/histfmt" }  # only `Rec`, `Put` and `Get`: the fields of a record
 rt = { workspace = true }
+sha2 = { workspace = true }                  # the sums of requests and answers in the record
 
 # tests/record.rs plays the door against the real history on a disk in memory.
 # The port has the words for the facts that the door gives.
@@ -29,3 +27,21 @@ port = { path = "../port" }
 [features]
 bad_noreturn = []   # the door ignores that a world broke (T03; test W01, check 6)
 bad_late_go = []    # F12 does not take back a G whose record is on its way (T07; the kernel has the other half)
+bad_send_first = [] # a sender starts before the record is on the disk (T08)
+bad_hold = []       # a request that must wait leaves at once (T12)
+bad_halfway = []    # an answer counts as seen although its command was stopped half way (T12)
+bad_header = []     # names of headers are compared as they were written (T12)
+bad_reads = []      # the part of a path after `?` can make a POST a read (T12)
+bad_repeat = ["checks/bad_repeat"]  # rules 4 and 5 are left out (T13)
+bad_like = ["checks/bad_like"]      # rule 7 is left out (T13)
+bad_again = []      # an open send of a world that was put back counts as a new one (T13)
+bad_retry = []      # what was on its way at a start is sent again (T13)
+bad_drop = []       # a drop settles an unclear send (T13)
+bad_news = []       # the first `run` after a put-back is done at once (T13)
+bad_total = []      # each world has a total of its own (T14)
+bad_total_late = [] # a payment counts only when a sender has it (T14)
+bad_encoding = []   # a packed or cut answer may come from a place with a key (T15)
+bad_label = []      # going back puts the label back (T16)
+bad_label_world = []  # each world has a label of its own (T16)
+bad_label_old = []  # an answer from the record does not count as read (T16)
+bad_unlogged = []   # HEAD requests are not in the record (T17)

@@ -1,14 +1,8 @@
 //! Floor program 2, the door: the thin half.
 //!
-//! NOT THE WHOLE DOOR YET: it has NO RULES AND NO PLACES. The whole one
-//! (contract, section 10) decides what may leave. Nothing can leave through
-//! this one: there is no sender behind it, and no world hears of a place.
-//! What is here is the way of a step from an agent and back (10.8), and the
-//! record of everything that was done.
-//!
 //! This program waits, looks, receives, asks the library `door::doorcore`,
-//! and sends. Only at its start it waits for one answer, the whole record.
-//! After that it serves all its wires.
+//! and sends. What may leave is decided there. Only at its start this program
+//! waits for one answer, the whole record. After that it serves all its wires.
 #![cfg_attr(target_os = "none", no_std, no_main)]
 
 #[cfg(target_os = "none")]
@@ -22,10 +16,10 @@ fn main() {}
 mod program {
     extern crate alloc;
 
-    use abi::kinds::history;
+    use abi::kinds::{history, screen};
     use abi::{
-        BROKE, FULL, GATE, GATE_OPEN, LOOK, LOOK_BROKEN, LOOK_GATE, NO_LIMIT, UNTIL, W_HISTORY,
-        W_PORT, W_SCREEN, WIRES, WORLDS, WorldLook, fresh, msg, room,
+        BROKE, FULL, GATE, GATE_OPEN, LOOK, LOOK_BROKEN, LOOK_GATE, NO_LIMIT, SENDER, UNTIL,
+        W_HISTORY, W_SCREEN, W_SENDER, WORLDS, WorldLook, fresh, msg, room,
     };
     use alloc::collections::VecDeque;
     use alloc::format;
@@ -35,6 +29,8 @@ mod program {
 
     /// So many messages of one wire at most, before the others are looked at.
     const AT_ONCE: usize = 32;
+    /// The wires of the door: 0 to 8.
+    const WIRES: u32 = W_SENDER + 4;
 
     /// LOOK at a world or at the gate.
     fn look_at(what: u64) -> WorldLook {
@@ -61,7 +57,6 @@ mod program {
     }
 
     pub fn main() -> ! {
-        rt::say("this door has no rules and no places yet: nothing can leave through it.");
         let info = rt::info();
         let mut program = Program {
             door: Door::new(),
@@ -83,26 +78,28 @@ mod program {
         rt::say("the record is read");
         let mut message = Vec::new();
         loop {
-            let wires = program.door.reads_from();
-            let mut mask = GATE | BROKE | fresh(W_PORT) | UNTIL;
-            for wire in 0..WIRES {
-                if wires & msg(wire) != 0 {
-                    let empty = program.waits[wire as usize].is_empty();
-                    mask |= if empty { msg(wire) } else { room(wire) };
-                }
+            let mut mask = GATE | BROKE | UNTIL | program.reads_from();
+            (W_SENDER..WIRES).for_each(|wire| mask |= fresh(wire));
+            for (wire, waits) in program.waits.iter().enumerate() {
+                mask |= if waits.is_empty() {
+                    0
+                } else {
+                    room(wire as u32)
+                };
             }
             let news = rt::wait(mask, program.door.wake_at());
             if news & GATE != 0 {
                 program.look_at_gate();
             }
-            if news & fresh(W_PORT) != 0 {
-                program.on(In::Fresh { wire: W_PORT });
+            for wire in (W_SENDER..WIRES).filter(|wire| news & fresh(*wire) != 0) {
+                program.on(In::Fresh { wire });
             }
             program.look_at_worlds();
             program.on(In::Time);
-            for wire in (0..WIRES).filter(|wire| wires & msg(*wire) != 0) {
+            for wire in 0..WIRES {
                 for _ in 0..AT_ONCE {
-                    if !program.waits[wire as usize].is_empty()
+                    // Each message can change what the door takes next.
+                    if program.reads_from() & msg(wire) == 0
                         || rt::recv(wire, &mut message).is_err()
                     {
                         break;
@@ -149,6 +146,21 @@ mod program {
             }
         }
 
+        /// The wires that a message is taken from now.
+        fn reads_from(&self) -> u64 {
+            let mut full = 0;
+            for (wire, waits) in self.waits.iter().enumerate() {
+                full |= if waits.is_empty() {
+                    0
+                } else {
+                    msg(wire as u32)
+                };
+            }
+            // History only answers. Its answers are taken always, so the two
+            // never wait for each other.
+            self.door.reads_from(full) & (!full | msg(W_HISTORY))
+        }
+
         fn on(&mut self, i: In) {
             self.door.on(rt::now(), i, &mut self.out);
             self.send();
@@ -176,16 +188,21 @@ mod program {
                 match what {
                     Out::Msg { wire, m } => {
                         let waits = &mut self.waits[wire as usize];
-                        if wire == W_SCREEN {
-                            // Only the newest STRIP and the newest PAGE count.
+                        // Only the newest STRIP and the newest PAGE or CARD
+                        // count. All other messages arrive, each PLACE too.
+                        let one = [screen::STRIP, screen::PAGE, screen::CARD];
+                        let is = |kind: &u16| m.starts_with(&kind.to_le_bytes());
+                        if wire == W_SCREEN && one.iter().any(is) {
                             waits.retain(|older| older.get(..2) != m.get(..2));
                         }
                         waits.push_back(m);
                     }
                     Out::Reset { program } => {
                         // SAFETY: the call takes a number and touches no memory of this program.
-                        let (result, _) = unsafe { rt::call(abi::RESET, program as u64, 0, 0) };
-                        rt::say(&format!("RESET of program {program}: {}", result as i64));
+                        unsafe { rt::call(abi::RESET, program as u64, 0, 0) };
+                        // Its wire says `fresh` now. That is no news: only
+                        // when it breaks by itself, its work has no clear end.
+                        rt::wait(fresh(W_SENDER + (program - SENDER) as u32), 0);
                     }
                 }
             }

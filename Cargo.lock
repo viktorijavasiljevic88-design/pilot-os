@@ -141,10 +141,12 @@ name = "door"
 version = "0.1.0"
 dependencies = [
  "abi",
+ "checks",
  "histfmt",
  "history",
  "port",
  "rt",
+ "sha2",
 ]
 
 [[package]]

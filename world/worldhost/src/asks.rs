@@ -8,14 +8,14 @@
 //! - the door writes the request itself, from checked parts only (10.3);
 //! - at most three requests of a world are on their way, the others wait in line;
 //! - the answer comes in pieces (PART), only while the world's wire has room, then END;
-//! - "never left" is answered with 502, a refused request with 403 (10.5);
+//! - what never left and what is refused is told with OWN (10.5);
 //! - GONE stops a read; a send that has left goes on, and its answer is kept;
 //! - a send that is asked again after a put-back (`had`) does not leave a
 //!   second time: the kept answer goes on where the world stopped.
 
 use crate::msg::{Get, Put};
 use crate::wire::Queue;
-use abi::kinds::world as kind;
+use abi::kinds::{fate, world as kind};
 use std::io::{ErrorKind, Read, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::time::Duration;
@@ -57,6 +57,8 @@ struct Exchange {
     passed: usize,
     /// The result for END, once the exchange is over.
     over: Option<u8>,
+    /// Instead of an answer: what the door says itself, for OWN.
+    own: Option<(u8, String)>,
 }
 
 #[derive(Default)]
@@ -161,15 +163,6 @@ fn build(ask: &Ask, host: &str) -> Result<Vec<u8>, &'static str> {
     Ok(bytes)
 }
 
-/// An answer that the door writes itself (10.5).
-fn own_answer(status: &str, body: &str) -> Vec<u8> {
-    format!(
-        "HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
-        body.len()
-    )
-    .into_bytes()
-}
-
 /// True if the answer is as long as its head says. An answer that does not say it ends with its line.
 fn is_whole(answer: &[u8]) -> bool {
     let Some(head_end) = answer.windows(4).position(|w| w == b"\r\n\r\n") else {
@@ -196,9 +189,8 @@ impl Exchange {
             match line {
                 Ok(line) => self.line = Some(line),
                 Err(_) => {
-                    let body = format!("{{\"never_left\":\"no connection to {}\"}}", self.host);
-                    self.came = own_answer("502 Never left", &body);
-                    self.over = Some(NEVER_LEFT);
+                    let why = format!("no connection to {}", self.host);
+                    (self.own, self.over) = (Some((fate::NEVER_LEFT, why)), Some(NEVER_LEFT));
                     return;
                 }
             }
@@ -264,6 +256,7 @@ impl Asks {
             came: Vec::new(),
             passed: 0,
             over: None,
+            own: None,
         };
         let place = self.places.iter().find(|p| p.number == ask.place);
         let built = match place {
@@ -277,8 +270,8 @@ impl Asks {
         match built {
             Ok(request) => new.request = request,
             Err(why) => {
-                new.came = own_answer("403 Refused", &format!("{{\"refused\":\"{why}\"}}"));
-                new.over = Some(COMPLETE);
+                new.own = Some((fate::REFUSED, why.into()));
+                new.over = Some(NEVER_LEFT);
             }
         }
         if ask.had != NEW {
@@ -328,6 +321,14 @@ impl Asks {
                 x.work();
             }
             if x.id == 0 {
+                continue;
+            }
+            if let Some((what, text)) = &x.own
+                && to_world.has_room()
+            {
+                let m = Put::new(kind::OWN, x.id).u8(*what).u32(0);
+                to_world.send(&m.str(text.as_bytes()).done());
+                x.id = 0;
                 continue;
             }
             while x.passed < x.came.len() && to_world.has_room() {
@@ -382,7 +383,8 @@ mod tests {
         asks.ask(id, get).unwrap();
     }
 
-    /// Lets the door work until END has come: (all bytes of the PARTs, the result).
+    /// Lets the door work until END or OWN has come: (all bytes of the PARTs
+    /// or the text of OWN, the result of END or what OWN says).
     fn answer(asks: &mut Asks, id: u32) -> (Vec<u8>, u8) {
         let (mut queue, mut bytes) = (Queue::new(), Vec::new());
         for _ in 0..2000 {
@@ -392,6 +394,13 @@ mod tests {
                 assert_eq!(of, id);
                 if what == kind::END {
                     return (bytes, get.u8().unwrap());
+                }
+                if what == kind::OWN {
+                    let (says, 0) = (get.u8().unwrap(), get.u32().unwrap()) else {
+                        panic!("this door knows no numbers of sends");
+                    };
+                    assert!(bytes.is_empty() && !asks.busy());
+                    return (get.str(usize::MAX).unwrap().to_vec(), says);
                 }
                 bytes.extend_from_slice(get.str(usize::MAX).unwrap());
             }
@@ -481,17 +490,18 @@ mod tests {
             exchanges: Vec::new(),
         };
         send(&mut asks, 3, &ask(NEW, "GET", "no-slash", &[], b""));
-        let (bytes, result) = answer(&mut asks, 3);
-        assert!(bytes.starts_with(b"HTTP/1.1 403 Refused\r\n") && result == COMPLETE);
+        let refused = |why: &str| (why.as_bytes().to_vec(), fate::REFUSED);
+        assert_eq!(answer(&mut asks, 3), refused("the path cannot be sent"));
         send(
             &mut asks,
             4,
             &ask(NEW, "GET", "/", &[("bad name", "x")], b""),
         );
-        assert!(answer(&mut asks, 4).0.starts_with(b"HTTP/1.1 403 "));
+        assert_eq!(answer(&mut asks, 4), refused("a header cannot be sent"));
         send(&mut asks, 5, &ask(NEW, "GET", "/", &[], b""));
-        let (bytes, result) = answer(&mut asks, 5);
-        assert!(bytes.starts_with(b"HTTP/1.1 502 Never left\r\n") && result == NEVER_LEFT);
+        let never = (b"no connection to dead.test".to_vec(), fate::NEVER_LEFT);
+        assert_eq!(answer(&mut asks, 5), never);
+        assert!(asks.exchanges.is_empty());
         // A cut answer has an unclear end.
         assert!(is_whole(b"HTTP/1.1 200 OK\r\n\r\nanything"));
         assert!(!is_whole(b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\nab"));

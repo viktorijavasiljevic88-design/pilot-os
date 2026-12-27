@@ -61,7 +61,7 @@ class Flood:
 
     WHAT = {
         "world": (2, (("run", {"cmd": "true"}), ("run", {"cmd": "cat /proc/uptime"}))),
-        "door": (6, (("status", {}), ("steps", {"count": 50}))),
+        "door": (6, (("sent", {}), ("steps", {"count": 1}))),   # short answers, so there are many
     }
 
     def __init__(self, caller):

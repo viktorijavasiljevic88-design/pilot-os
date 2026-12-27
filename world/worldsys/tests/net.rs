@@ -1,7 +1,7 @@
 //! The network seen from inside (8.7), pairs of sockets, and long writes, on
 //! an ordinary computer: the test plays the Linux programs and the door.
 
-use abi::kinds::world as kind;
+use abi::kinds::{fate, world as kind};
 use worldsys::http::{Parsed, Request, parse};
 use worldsys::linux::*;
 use worldsys::msg::{Get, Put};
@@ -328,11 +328,12 @@ fn closing_before_the_end_says_gone_and_a_cut_line_is_a_reset() {
     let sent = t.sent();
     let (what, gone, rest) = Get::open(&sent[0]).unwrap();
     assert_eq!((what, gone, rest.end()), (kind::GONE, id, Some(())));
-    // The three ends of section 11, without and with bytes before them.
+    // The ends of section 11, without and with bytes before them.
     for (result, bytes, last) in [
         (0, &b""[..], Ok(Vec::new())),
+        (0, b"HTTP/1.1 200 OK\r\n\r\n", Ok(Vec::new())),
         (1, b"", Err(-ECONNRESET as i64)),
-        (1, b"HTTP/1.1 502 Never left\r\n\r\n", Ok(Vec::new())),
+        (2, b"", Err(-ECONNRESET as i64)),
         (2, b"half", Err(-ECONNRESET as i64)),
     ] {
         let fd = socket(&mut t, pid);
@@ -363,6 +364,87 @@ fn closing_before_the_end_says_gone_and_a_cut_line_is_a_reset() {
         );
         sys(&mut t, pid, "close", [fd, 0, 0, 0, 0, 0]);
         assert!(t.sent().is_empty(), "no GONE after the end");
+    }
+}
+
+/// 10.5: what the door says about a request itself, as an HTTP answer.
+#[test]
+fn the_words_of_the_door_become_an_answer() {
+    let (mut t, pid) = world();
+    let get = b"GET / HTTP/1.1\r\n\r\n";
+    let own = |id, what, number, text: &str| {
+        let m = Put::new(kind::OWN, id).u8(what).u32(number);
+        m.str(text.as_bytes()).done()
+    };
+    let cases = [
+        (
+            (fate::HELD, 7, ""),
+            "403 Held as send 7",
+            r#"{"held":7,"say":"Waiting for the owner. Use the wait tool with number 7, then run the same command again."}"#,
+        ),
+        (
+            (fate::REFUSED, 0, "a \"b\" \\ \r\nc"),
+            "403 Refused",
+            r#"{"refused":"a \"b\" \\   c"}"#,
+        ),
+        (
+            (fate::LOOKS_LIKE, 7, "it looks like send 7, 9"),
+            "409 Looks like send 7",
+            r#"{"looks_like":[7,9],"say":"Look at it with the sent tool. If you want to send something else, run the command again."}"#,
+        ),
+        (
+            (fate::DONE, 12, ""),
+            "409 Done as send 12",
+            r#"{"done":12}"#,
+        ),
+        (
+            (fate::NEVER_LEFT, 3, "no connection to bank.test"),
+            "502 Never left",
+            r#"{"never_left":"no connection to bank.test"}"#,
+        ),
+    ];
+    for ((what, number, text), status, body) in cases {
+        let fd = socket(&mut t, pid);
+        connect(&mut t, pid, fd, [10, 77, 0, 1], 80);
+        write(&mut t, pid, fd, get);
+        let id = asked(&mut t).0;
+        // A message that is cut changes nothing.
+        let m = own(id, what, number, text);
+        t.deliver(m[..m.len() - 1].to_vec());
+        assert_eq!(poll(&mut t, pid, fd), POLLOUT);
+        t.deliver(m);
+        let length = body.len();
+        let whole = format!(
+            "HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {length}\r\nconnection: close\r\n\r\n{body}"
+        );
+        let mut got = Vec::new();
+        while let Ok(more) = read(&mut t, pid, fd) {
+            if more.is_empty() {
+                break;
+            }
+            got.extend(more);
+        }
+        assert_eq!(String::from_utf8(got).unwrap(), whole);
+        sys(&mut t, pid, "close", [fd, 0, 0, 0, 0, 0]);
+        assert!(t.sent().is_empty(), "no GONE after the end");
+    }
+    // Words of the door never stand in the middle of an answer. Nor does it
+    // help a program if nobody knows what they mean.
+    for (what, before) in [(fate::DONE, &b"HTTP/1.1 2"[..]), (99, b"")] {
+        let fd = socket(&mut t, pid);
+        connect(&mut t, pid, fd, [10, 77, 0, 1], 80);
+        write(&mut t, pid, fd, get);
+        let id = asked(&mut t).0;
+        if !before.is_empty() {
+            t.deliver(part(id, before));
+        }
+        t.deliver(own(id, what, 1, ""));
+        if !before.is_empty() {
+            assert_eq!(read(&mut t, pid, fd), Ok(before.to_vec()));
+        }
+        assert_eq!(read(&mut t, pid, fd), Err(-ECONNRESET as i64));
+        sys(&mut t, pid, "close", [fd, 0, 0, 0, 0, 0]);
+        assert!(t.sent().is_empty());
     }
 }
 

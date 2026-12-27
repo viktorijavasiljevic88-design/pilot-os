@@ -12,9 +12,10 @@ and says so, and it is smaller. The rest of section 8 is still open: `record.md`
    client that can start a program can use it, for example Claude Code: section 2.
    `python3 bench/run.py W01` passes: 7 checks in 20 s, with the official
    Python client (mcp 2.4.1).
-2. The agent has seven tools: `status`, `run`, `job`, `read`, `write`, `steps`,
-   `back`. Each step gets a moment. If the agent wrecks its own computer, the
-   world comes back by itself, in about 40 ms here.
+2. The agent has eleven tools: `status`, `run`, `job`, `read`, `write`, `steps`,
+   `back`, and since 27 December 2026 also `send`, `sent`, `withdraw`, `wait` for
+   what goes out (`step-3.md`). Each step gets a moment. If the agent wrecks its
+   own computer, the world comes back by itself, in about 40 ms here.
 3. **History and the door are still stand-ins and say so.** No disk, no record,
    no rules, no places. Nothing can leave the computer. All moments are lost
    when the PC is switched off.

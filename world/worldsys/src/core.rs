@@ -1285,7 +1285,7 @@ fn message(w: &mut World, m: &[u8]) {
             Some(())
         })(),
         kind::CALL => hand::call(w, id, get),
-        kind::PART | kind::END => http::message(w, what, id, get),
+        kind::PART | kind::END | kind::OWN => http::message(w, what, id, get),
         _ => None,
     };
     if used.is_none() {
