@@ -1,0 +1,50 @@
+[2J[01;01H[=3h[2J[01;01H[2J[01;01H[=3h[2J[01;01H[2J[01;01H[=3h[2J[01;01H[2J[01;01H[=3h[2J[01;01H[2J[01;01H[=3h[2J[01;01HBdsDxe: loading Boot0001 "UEFI Misc Device" from PciRoot(0x0)/Pci(0x2,0x0)
+BdsDxe: starting Boot0001 "UEFI Misc Device" from PciRoot(0x0)/Pci(0x2,0x0)
+boot: start 3, 2001 MB of free memory in 8 pieces
+boot: file kernel at 0x7e4e2000, 106496 bytes
+boot: file screen at 0x7df99750, 104304 bytes
+boot: file history at 0x7dfb2ec0, 165240 bytes
+boot: file door at 0x7dfdb438, 347192 bytes
+boot: file sender at 0x7e030070, 1702208 bytes
+boot: file net at 0x7e1cf9b0, 140984 bytes
+boot: file port at 0x7e1f2068, 260272 bytes
+boot: screen memory at 0x80000000, 1024 x 768, 1024 points per line, format 1
+boot: IOMMU at 0xfed90000, I/O APIC at 0xfec00000, keyboard pin 1, flags 0
+Pilot OS kernel. Broken builds: none
+start 3
+floor_sum dae54921d238f2b2c77fe878cbef8ba741b423fb237fbf05ceca36048b6ce356
+MEM kernel 0x7e4e2000 0x1a000
+MEM wire0 0x50d000 0x41000
+MEM wire1 0x54e000 0x41000
+MEM wire2 0x58f000 0x41000
+MEM wire3 0x5d0000 0x41000
+MEM wire4 0x611000 0x41000
+MEM wire5 0x652000 0x41000
+MEM wire6 0x693000 0x41000
+MEM wire7 0x6d4000 0x41000
+MEM wire8 0x715000 0x41000
+MEM wire9 0x756000 0x41000
+MEM wire10 0x797000 0x41000
+MEM wire11 0x1b80000 0x41000
+MEM wire12 0x1bc1000 0x41000
+MEM screen 0x1c02000 0x426000
+MEM history 0x2028000 0x4061000
+MEM door 0x608f000 0x2086000
+MEM sender 0 0x812b000 0x989000
+MEM sender 1 0x8abe000 0x989000
+MEM sender 2 0x9451000 0x989000
+MEM sender 3 0x9de4000 0x989000
+MEM net 0xa777000 0x105c000
+MEM port 0xb7e5000 0x875000
+MEM pool history 0x104000 0x400000
+MEM pool net 0x1780000 0x400000
+MEM world 0 0xc064000 0x40000000
+no world 1 in this build
+kernel ready, 777 MB of memory left
+screen: first picture drawn: 1024 x 768 points, start 3
+screen: the gate is closed
+history: world 0: it is at moment 24
+door: the record is read
+screen: the gate is open
+port: COM3 is the agent of world 0
+port: there is no COM4: no agent for world 1
