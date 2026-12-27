@@ -776,8 +776,7 @@ On 24 December 2026, on the build machine: 4 shared processors, no `/dev/kvm`, l
 **Not settled:**
 
 - The real cost of an ENTER round trip, of a first write, of a flush and of a save. Nothing was ever measured outside the emulator.
-- Whether version 1 starts under KVM as it is, and with which QEMU settings.
-- Whether GitHub's free machines give `/dev/kvm` to QEMU.
+- (Settled on 27 December 2026: version 1 starts under KVM as it is, with `-machine q35,accel=kvm,kernel-irqchip=on -cpu host,-pcid,-x2apic`, and GitHub's free machines give `/dev/kvm` to QEMU. See [tried.md](../build-notes/tried.md), section 3.)
 - How many trusted lines version 1 leaves free (N0b of road.md).
 - Who runs in a copy when the agent program lives inside the world. Proposal: everything runs on, except the program that asked for the copy. This belongs to question Q1 of road.md.
 - Which runtimes repeat random values in a copy (W7). And whether a page with a counter, which a C library could read before it uses its own random state again, would help. Nothing about this was checked in this session.

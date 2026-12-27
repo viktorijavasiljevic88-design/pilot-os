@@ -381,6 +381,7 @@ The kernel writes the MSI-X tables itself. It never maps the page that holds suc
 2. After them take turns: senders, net, port, worlds. **Only while the gate is open.** The kernel keeps an account for each of them, of the processor time in its turns. The next turn goes to the one with the least, and lasts at most 10 ms. Sleep is not saved up: whoever wakes up is at most 10 ms behind the others. But it need not wait for its turn: if it has less on its account than the one that runs, it takes over as soon as that one has had 1 ms of its turn. So a question of an agent does not wait until a busy world has used up its time, and nobody gets more than its share.
 3. A world also needs to be Running with `now < lease` (`checks::may_run`). If only the lease is missing, history gets `want(world)`, once for each lease. RUN and PUT start that anew.
 4. Nothing to do: `sti; hlt`, with the timer set to the next wanted time, or off.
+5. The timer is set only if it would ring after the wanted time, or if it has rung. In a virtual machine each write to it stops the PC for a moment, and the way back to ring 3 comes twice in every call of a Linux program. So the timer may ring too early, once: then these rules are asked again.
 
 For rule 1 the 10 ms are counted over all turns of a program since its last WAIT, and a WAIT that returns at once starts them anew. A trusted program that takes turns is still not held by the gate.
 
