@@ -34,7 +34,8 @@ def small_screen():
         return
     import ctypes
     ctypes.windll.user32.SetProcessDPIAware()       # else Windows gives the height in points of its own
-    if ctypes.windll.user32.GetSystemMetrics(1) < 880:
+    # The window is 825 points high, and Windows does not put it at the very top.
+    if ctypes.windll.user32.GetSystemMetrics(1) < 1000:
         say("Ekrani yt eshte i vogel. Ne dritaren e Pilot OS kliko View, pastaj Zoom Out, qe te shihet e tera.")
 
 
