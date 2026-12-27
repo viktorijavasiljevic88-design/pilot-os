@@ -1,62 +1,108 @@
-# Looks at GitHub's machines before the package is tried on them: does QEMU come
-# as LEXOME.txt says, and how old is it? The result goes to the branch look-OS.
-name: Look at the machines
+# Builds the package from the public code on a clean machine, as README.md says.
+# Then plays the person who tries it, on Windows, on two kinds of Mac and on
+# Linux: with the QEMU that LEXOME.txt names, and with the real registry of npm.
+# The package itself is not given out. The results are the log and pictures.
+name: Try the package
 on:
   push:
     branches: [try-package]
 permissions:
-  contents: write
+  contents: read
+concurrency:
+  group: try-package
+  cancel-in-progress: true
 jobs:
-  look:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - name: What README.md asks for
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq qemu-system-x86 qemu-utils ovmf mtools python3-pil
+      - name: The programs that run inside
+        run: |
+          sudo python3 seed/fetch.py
+          sudo python3 seed/fetch_npm.py
+          sudo python3 seed/fetch_dev.py
+          sudo chown -R "$(id -u):$(id -g)" seed
+      - name: The package
+        run: python3 tools/package/make.py --name pilot-os-prove
+      - uses: actions/cache/save@v6
+        with:
+          path: out/package/pilot-os-prove.zip
+          key: package-${{ github.run_id }}
+          enableCrossOsArchive: true
+
+  try:
+    needs: build
     strategy:
       fail-fast: false
       matrix:
         os: [windows-2025, macos-15, macos-15-intel, ubuntu-24.04]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
-      - name: Windows
+      - uses: actions/cache/restore@v6
+        with:
+          path: out/package/pilot-os-prove.zip
+          key: package-${{ github.run_id }}
+          enableCrossOsArchive: true
+          fail-on-cache-miss: true
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - run: python -m pip install --quiet pillow
+      - name: QEMU on Windows, as LEXOME.txt says
         if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          mkdir result
-          & {
-            systeminfo | Select-String "OS Name|OS Version|System Model|Total Physical"
-            "--- winget"; (Get-Command winget -ErrorAction SilentlyContinue).Source; winget --version
-            "--- as LEXOME.txt says"
-            winget install --exact --id SoftwareFreedomConservancy.QEMU --accept-source-agreements --accept-package-agreements
-            "exit code $LASTEXITCODE"
-            winget install --exact --id Python.Python.3.13 --accept-source-agreements --accept-package-agreements
-            "exit code $LASTEXITCODE"
-            "--- QEMU"; Get-ChildItem "$env:ProgramFiles\qemu\qemu-system-x86_64*.exe"; & "$env:ProgramFiles\qemu\qemu-system-x86_64.exe" --version; & "$env:ProgramFiles\qemu\qemu-system-x86_64.exe" -accel help; & "$env:ProgramFiles\qemu\qemu-system-x86_64.exe" -display help
-            "--- Python"; Get-Command py, python -ErrorAction SilentlyContinue | Format-Table Name, Source; py -3 --version; python --version
-            "--- the desktop"; query session; Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.Screen]::AllScreens | Format-List
-            chcp
-          } *>&1 | Out-String -Width 200 | Tee-Object -FilePath result/look.txt
-          exit 0
-      - name: macOS
+        run: winget install --exact --id SoftwareFreedomConservancy.QEMU --accept-source-agreements --accept-package-agreements --disable-interactivity
+      - name: QEMU on a Mac, as LEXOME.txt says
         if: runner.os == 'macOS'
-        run: |
-          mkdir result
-          { sw_vers; uname -m; sysctl -n machdep.cpu.brand_string hw.ncpu hw.memsize
-            echo "--- as LEXOME.txt says"; HOMEBREW_NO_AUTO_UPDATE=1 brew install qemu 2>&1 | tail -15
-            echo "--- QEMU"; qemu-system-x86_64 --version; qemu-system-x86_64 -accel help; qemu-system-x86_64 -display help
-            echo "--- Python"; which python3; python3 --version
-            echo "--- the desktop"; screencapture -x result/desktop.png; ls -la result; launchctl managername
-          } 2>&1 | tee result/look.txt
-      - name: Linux
+        run: brew install --quiet qemu && qemu-system-x86_64 --version
+      - name: QEMU on Linux, as LEXOME.txt says
         if: runner.os == 'Linux'
-        run: |
-          mkdir result
-          { uname -a; nproc; free -m; ls -la /dev/kvm
-            echo "--- as LEXOME.txt says"; sudo apt-get update -q | tail -1; sudo apt-get install -yq qemu-system-x86 qemu-system-gui 2>&1 | tail -3
-            echo "--- QEMU"; qemu-system-x86_64 --version; echo "--- Python"; python3 --version
-          } 2>&1 | tee result/look.txt
-      - name: Keep the result
+        run: sudo apt-get update -q && sudo apt-get install -yq qemu-system-x86 qemu-system-gui && qemu-system-x86_64 --version
+      - name: Unpack the zip
+        run: python -m zipfile -e out/package/pilot-os-prove.zip unpacked
+      - name: Play the person, with the window
+        if: runner.os != 'Linux'
+        run: python -u tools/package/play.py unpacked/pilot-os-prove --window --shots shots
+      - name: Play the person, with the window
+        if: runner.os == 'Linux'
+        run: xvfb-run -a -s "-screen 0 1400x1000x24" python -u tools/package/play.py unpacked/pilot-os-prove --window --shots shots
+      - uses: actions/upload-artifact@v7
         if: always()
-        shell: bash
-        run: |
-          cd result && git init -q -b "look-${{ matrix.os }}" && git add -A
-          git -c user.name=github-actions -c user.email=41898282+github-actions[bot]@users.noreply.github.com commit -qm "What ${{ matrix.os }} has"
-          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" "look-${{ matrix.os }}"
+        with:
+          name: seen-${{ matrix.os }}
+          path: shots
+          retention-days: 14
+
+  # The same PC on the real processor of the machine, not imitated. Nobody has tried this before.
+  kvm:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/cache/restore@v6
+        with:
+          path: out/package/pilot-os-prove.zip
+          key: package-${{ github.run_id }}
+          enableCrossOsArchive: true
+          fail-on-cache-miss: true
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - run: python -m pip install --quiet pillow
+      - run: sudo apt-get update -q && sudo apt-get install -yq qemu-system-x86 && sudo chmod a+rw /dev/kvm && lscpu | head -20
+      - run: python -m zipfile -e out/package/pilot-os-prove.zip unpacked
+      - run: python -u tools/package/play.py unpacked/pilot-os-prove --shots shots --qemu "-machine accel=kvm -cpu host,-pcid,-x2apic"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: seen-kvm
+          path: shots
+          retention-days: 14
