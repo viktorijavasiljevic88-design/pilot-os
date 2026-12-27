@@ -1,7 +1,7 @@
 //! What the owner sees and decides (contract, section 11, "Door and screen",
 //! and 13.1): the strip, the lists, the card of a send that waits, and the keys.
 
-use super::learn::{Line, Read};
+use super::learn::{Line, RUNS, Read};
 use super::sends::{Sent, State, is_written};
 use super::{Back, Door, Out};
 use crate::places::{Place, money};
@@ -14,8 +14,8 @@ use alloc::vec::Vec;
 use checks::Mode;
 use rt::{Get, Put};
 
-/// How many lines of a list fit on the screen (rows 2 to 46).
-const PAGE_LINES: usize = 45;
+/// How many lines of a list fit on the screen (rows 4 to 45).
+const PAGE_LINES: usize = 42;
 /// From so many percent on the strip says how full the record is (9.6).
 const WARN_AT: u8 = 70;
 
@@ -87,7 +87,6 @@ impl Door {
                 let text = format!("the key for {} is kept", place.name);
                 let body = histfmt::Put::new().u8(number).str(sealed).done();
                 self.log(WHO_FLOOR, rec::KEY, body);
-                self.show_places();
                 self.said(&text);
             }
             screen::CLEAR => {
@@ -122,11 +121,17 @@ impl Door {
             .send(W_SCREEN, Put::new(screen::SAID, 0).str(text.as_bytes()));
     }
 
-    /// PLACE for each place: at the start and when a key was typed.
+    /// PLACE for each place that needs a key: the screen seals the key for it.
     pub(super) fn show_places(&mut self) {
-        for place in self.places.values() {
-            let m = Put::new(screen::PLACE, 0).raw(&place.body);
-            self.to.send(W_SCREEN, m.u8(place.sealed.is_some() as u8));
+        for place in self
+            .places
+            .values()
+            .filter(|place| !place.key_header.is_empty())
+        {
+            let m = Put::new(screen::PLACE, 0).u8(place.number);
+            let m = m.str(place.name.as_bytes()).str(place.host.as_bytes());
+            self.to
+                .send(W_SCREEN, m.u16(place.port).u8(place.trust).raw(&place.pin));
         }
     }
 
@@ -218,16 +223,22 @@ impl Door {
         let mut lines: Vec<(u8, u32, Vec<u8>)> = Vec::new();
         let total = match shows.view {
             1 => {
-                let known = self.worlds.iter().map(|world| (world.number, &world.known));
-                let all = known
-                    .clone()
-                    .flat_map(|(w, known)| known.list.iter().rev().map(move |line| (w, line)));
-                let one =
-                    |(w, line): (u8, &Line)| (w, line.moment.unwrap_or(u32::MAX), line.shown());
-                lines.extend(all.skip(first).take(PAGE_LINES).map(one));
-                known.fold(0, |total, (_, known)| {
-                    known.lost.saturating_add(total + known.list.len() as u32)
-                })
+                let mut all = Vec::new();
+                for world in &self.worlds {
+                    let mut no = 0;
+                    for line in &world.known.list {
+                        // A step that runs stands on top. What is not in the
+                        // record stands behind the line before it.
+                        let at = if line.how == RUNS { u64::MAX } else { line.no };
+                        no = no.max(at);
+                        all.push((no, world.number, line));
+                    }
+                }
+                all.sort_by_key(|(no, ..)| *no);
+                for (_, w, line) in all.iter().rev().skip(first).take(PAGE_LINES) {
+                    lines.push((*w, line.moment.unwrap_or(u32::MAX), line.shown()));
+                }
+                all.len() as u32
             }
             2 => {
                 if let Some(card) = self.card(key) {
@@ -250,7 +261,7 @@ impl Door {
                 let out = out
                     .map(|(number, send)| (send.asks[0].no, send.world, Entry::Out(*number, send)));
                 let done = self.worlds.iter().flat_map(|world| {
-                    let steps = world.known.list.iter();
+                    let steps = world.known.list.iter().filter(|line| line.step > 0);
                     steps.map(|line| (line.no, world.number, Entry::Done(line)))
                 });
                 let read = self.came_in.iter();

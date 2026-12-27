@@ -32,13 +32,9 @@ const WAITING: Field = (1, 32, 47);
 const TOTALS: Field = (1, 48, 79);
 const WARNING: Field = (1, 80, 127);
 
-/// What the door said about one world.
-struct World {
-    state: u8,
-    step: u32,
-    moment: u32,
-    saved_at: u64,
-}
+/// What the door said about one world: its state, step and moment, and when
+/// that moment was saved.
+type World = (u8, u32, u32, u64);
 
 /// The fields of the newest STRIP message (section 11).
 pub struct Strip {
@@ -64,37 +60,22 @@ impl Strip {
 /// `older` that section 9.5 does not know. Such a message is dropped and
 /// counted as a whole (section 11).
 pub fn read(mut get: Get) -> Option<Strip> {
-    let starts = get.u64()?;
-    let older = get.u8()?;
-    let code_no = get.u64()?;
-    let code = get.raw(8)?.try_into().ok()?;
-    let waiting = get.u16()?;
-    let count = get.u16()?;
-    if u32::from(count) > WORLDS {
-        return None;
-    }
-    let mut worlds = Vec::new();
-    for _ in 0..count {
-        worlds.push(World {
-            state: get.u8()?,
-            step: get.u32()?,
-            moment: get.u32()?,
-            saved_at: get.u64()?,
-        });
-    }
-    let totals = get.str(MSG_MAX)?.to_vec();
-    let alert = get.str(MSG_MAX)?.to_vec();
+    let world = |get: &mut Get| Some((get.u8()?, get.u32()?, get.u32()?, get.u64()?));
+    let strip = Strip {
+        starts: get.u64()?,
+        older: get.u8()?,
+        code_no: get.u64()?,
+        code: get.raw(8)?.try_into().ok()?,
+        waiting: get.u16()?,
+        worlds: (0..get.u16()?)
+            .map(|_| world(&mut get))
+            .collect::<Option<_>>()?,
+        totals: get.str(MSG_MAX)?.to_vec(),
+        alert: get.str(MSG_MAX)?.to_vec(),
+    };
     get.end()?;
-    (older <= OLDER_OTHER_PC).then_some(Strip {
-        starts,
-        older,
-        code_no,
-        code,
-        waiting,
-        worlds,
-        totals,
-        alert,
-    })
+    let fits = strip.worlds.len() <= WORLDS as usize && strip.older <= OLDER_OTHER_PC;
+    fits.then_some(strip)
 }
 
 /// Draws rows 0 and 1. `starts` is the count the kernel gave: it shows
@@ -113,11 +94,8 @@ pub fn draw(to: &mut Grid, open: bool, starts: u64, strip: Option<&Strip>, now: 
     };
     put(to, START, format!("start {}", strip.starts).as_bytes());
     for (number, (world, field)) in strip.worlds.iter().zip(WORLD).enumerate() {
-        put(
-            to,
-            field,
-            world_text(number, world, field, now.1).as_bytes(),
-        );
+        let text = world_text(number, world, field, now.1);
+        put(to, field, text.as_bytes());
     }
     // The record code of 9.1: the number of the last record and the first 16
     // hex digits of the sum of the last record block.
@@ -152,20 +130,21 @@ fn put(to: &mut Grid, (row, first, last): Field, text: &[u8]) {
 ///   in the step and in the moment, and it does not fit. Then the step is
 ///   left out; the Steps view will have it.
 fn world_text(number: usize, world: &World, (_, first, last): Field, now_1970: u64) -> String {
-    let state = match u32::from(world.state) {
+    let &(state, step, moment, saved_at) = world;
+    let name = match u32::from(state) {
         LOOK_EMPTY => "empty".into(),
         LOOK_PAUSED => "paused".into(),
         LOOK_RUNNING => "running".into(),
         LOOK_BROKEN => "broken".into(),
         other => format!("state {other}"),
     };
-    let age = now_1970.checked_sub(world.saved_at).map_or("?".into(), ago);
-    let head = format!("world {number} {state}");
-    if u32::from(world.state) == LOOK_EMPTY {
+    let age = now_1970.checked_sub(saved_at).map_or("?".into(), ago);
+    let head = format!("world {number} {name}");
+    if u32::from(state) == LOOK_EMPTY {
         return head;
     }
-    let tail = format!("moment {} saved {age} ago", world.moment);
-    let full = format!("{head} step {} {tail}", world.step);
+    let tail = format!("moment {moment} saved {age} ago");
+    let full = format!("{head} step {step} {tail}");
     // An age takes up to four columns in its first minute (`59 s`). Counting
     // four always keeps the step from coming and going as the seconds pass.
     if full.len() + 4usize.saturating_sub(age.len()) <= last - first {

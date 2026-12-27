@@ -17,8 +17,7 @@ publish.workspace = true
 # for 3 rows high), so only tools/fontdump uses it, and only for its bytes.
 # See docs/build-notes/foundation.md.
 #
-# `seal` is here for the typing of keys (section 13.2). That part is not built
-# yet, so nothing uses the crate so far.
+# `seal` is here for the typing of keys (section 13.2).
 [dependencies]
 abi = { workspace = true }
 rt = { workspace = true }

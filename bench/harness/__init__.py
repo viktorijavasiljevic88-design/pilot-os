@@ -12,6 +12,7 @@ keys, reads the screen from screenshots, and stops the PC by its process id.
 | `pilot`   | the lines that the Pilot OS kernel writes on COM1                 |
 | `testing` | tests with numbered checks; the verdict on a broken build         |
 | `disk`    | reading the boot file out of a disk image; making a small image   |
+| `owner`   | the person in front of the PC: views, cards, digits, typing a key   |
 | `standin` | the harness's own stand-in for the PC, for its self-test          |
 
 Python standard library and Pillow only.

@@ -419,7 +419,7 @@ fn newer_strip_message_replaces_the_older_one() {
         "record 1235-7f3a9c21d0b4e6f8"
     );
     assert_eq!(cells(&grid, 1, 32, 47).trim_end(), "waiting 0");
-    check_counts(&grid, true, 2, 0, "two good ones");
+    check_dropped(&grid, 0, "two good ones");
 }
 
 #[test]
@@ -434,7 +434,7 @@ fn message_that_cannot_be_read_is_dropped_and_counted() {
         let grid = drawn(view, 0);
         assert_eq!(line(&grid, 0), line(&before, 0), "{what}: row 0 changed");
         assert_eq!(line(&grid, 1), line(&before, 1), "{what}: row 1 changed");
-        assert_eq!(line(&grid, DOOR_ROW), door_line(0, dropped), "{what}");
+        check_dropped(&grid, dropped, what);
     };
 
     // A missing field: every message that ends too early.
@@ -451,8 +451,7 @@ fn message_that_cannot_be_read_is_dropped_and_counted() {
         odd[at] = 1;
         refuse(&mut view, &odd, "zero is not zero");
     }
-    // A kind that is not STRIP. Those of the door that are not built yet
-    // (CARD, GOOK, SAID, PLACE) are dropped too, and a PAGE with these fields.
+    // Another kind with the fields of a STRIP, or without any.
     use abi::kinds::screen::{CARD, GOOK, PAGE, PLACE, RELEASE, SAID};
     for kind in [0, PAGE, CARD, GOOK, SAID, PLACE, RELEASE, 0x0101, 0xFFFF] {
         let mut other = good.clone();
@@ -490,13 +489,13 @@ fn message_that_cannot_be_read_is_dropped_and_counted() {
     tell(&mut view, &good);
     let grid = drawn(&view, 100 * SECOND);
     assert_eq!(cells(&grid, 0, 18, 29), "start 2     ");
-    check_counts(&grid, true, 1, dropped, "after a good one");
+    check_dropped(&grid, dropped, "after a good one");
     // And a bad one after it leaves the good one on the screen.
     tell(&mut view, &good[..good.len() - 1]);
     let after = drawn(&view, 100 * SECOND);
     assert_eq!(line(&after, 0), line(&grid, 0));
     assert_eq!(line(&after, 1), line(&grid, 1));
-    check_counts(&after, true, 1, dropped + 1, "after one more bad one");
+    check_dropped(&after, dropped + 1, "after one more bad one");
 }
 
 #[test]

@@ -423,7 +423,7 @@ pub struct Frame {                 // the registers of one Linux thread, kept in
 }
 #[repr(C)] #[derive(Clone, Copy)]
 pub struct MapEntry { pub vaddr: u64, pub wpage: u32, pub rights: u32 }   // 1 = write, 2 = run, reading always
-#[repr(C)]
+#[repr(C)] #[derive(Default)]
 pub struct WorldLook { pub state: u32, pub vector: u32, pub error: u64, pub addr: u64, pub rip: u64 }
 #[repr(C)]
 pub struct WorldInfo {             // start of world page 0
@@ -961,16 +961,16 @@ In DONE, `ok` is 1 if the tool did its work; if not, it is 0 and `text` says why
 | 0503 | CARD | door | send u32, nth u16, of u16, world u8, place str, host str, why str, amount u64, total u64, day_limit u64, key_name str, has_read str, sum [32], request str |
 | 0504 | GOOK | door | stops u32, the one of WANTGO; the GO record is on disk, so now the screen calls `GO` with this number |
 | 0505 | SAID | door | text str, for the bottom row |
-| 0506 | PLACE | door | place body (10.1), has_key u8; one for each place at the start and after SETKEY |
+| 0506 | PLACE | door | place u8, name str, host str, port u16, trust u8, pin [32]; one for each place that needs a key, at the start |
 | 0581 | RELEASE | screen | send u32, sum [32] of the request it showed |
 | 0582 | DROP | screen | send u32 |
-| 0583 | SHOW | screen | view u8, first u32, world u8, key u32 (0 = the list, else only this line, in full) |
+| 0583 | SHOW | screen | view u8, first u32, world u8 (always 0), key u32 (0 = the list; in view 2 also a send: its card) |
 | 0585 | SETKEY | screen | place u8, sealed str |
 | 0586 | CLEAR | screen | nothing |
 | 0587 | BACKTO | screen | world u8, moment u32 |
 | 0588 | WANTGO | screen | stops u32, the number that came with that key G |
 
-After a SHOW the door sends a new PAGE at every change of that view, until the next SHOW. Line 0 is the newest. The `key` of a line is the moment in view 1, the send in view 2, the place in view 3, the record number in view 4. A send that waits is answered with CARD, everything else with PAGE.
+After a SHOW the door sends a new PAGE at every change of that view, until the next SHOW. Line 0 is the newest. The `key` of a line is the moment in view 1, the send in view 2, the place in view 3, the record number in view 4. In views 1 and 4 the lines of both worlds stand together, in the order of the record; a step that still runs stands on top. The door keeps the newest 1,000 lines of each world. A `key` in view 2 is answered with CARD, and again with CARD after every change, as long as that send waits; from then on with PAGE. Everything else is answered with PAGE.
 
 In STRIP the list holds the worlds in the order of their numbers, at most two. `state` is the number that LOOK gives (section 7): 0 empty, 1 paused, 2 running, 3 broken. `saved_at` counts from 1970. A `code_no` of 0 means that there is no record that can be used, because the disk failed; then the strip says `no record`. `older` is the number of 9.5. What else the strip must say is text in `alert`, the most important one first: the text of FAILED with id 0; `WORLD 0 IS DAMAGED` (none of its moments is whole); `WORLD 0 IS STOPPED: ITS RECORD IS FULL`; `WORLD 0 BROKE 3 TIMES: IT STAYS STOPPED`; `WORLD 0 IS STOPPED: IT CANNOT GO BACK` (it broke, and the moment it goes back to is damaged); `WORLD 0 IS AT 57: MOMENT 58 IS DAMAGED` (9.5, point 5); the two warnings of 9.6. A STRIP with more than two worlds or with an `older` above 2 is dropped and counted.
 
@@ -1122,30 +1122,40 @@ next: ask status what the place wants, and send again with the right values
 | 0 | 30 to 78, 79 to 127 | `world 0 running step 12 moment 57 saved 3 s ago`, the same for world 1 |
 | 1 | 0 to 31, 32 to 47 | `record 1234-7f3a9c21d0b4e6f8`, `waiting 1` |
 | 1 | 48 to 79, 80 to 127 | totals of the last 24 hours at the places whose form has an amount, `bank 12.34 of 100.00`; warning or `F12 stops everything` |
-| 2 to 46 | | the view |
+| 2 | | the four views, the one on the screen in brackets: `[1 Steps]`; from column 64 on `line 3 of 120` |
+| 4 to 45 | | the lines of the view from column 2 on; `>` in column 0 marks the chosen one |
+| 46 | | a question of the screen, or the text of the last SAID until the next key |
 | 47 | | the keys that work here |
 
 White on blue while running, white on red while stopped. As red, green and blue: white is 255, 255, 255; red is 170, 0, 0; blue is 0, 0, 170. Rows 2 to 47 are grey (192, 192, 192) on black (0, 0, 0), and so is the rest of a bigger screen.
 
 Every text starts at the first column of its field. The last column of a field stays empty. A text that is too long is cut, and the last cell it may use then holds `>`; an escape is never cut in two. The state of a world shows as `empty`, `paused`, `running` or `broken`, and a number N above 3 as `state N`. An empty world has no step, no moment and no age: only `world 0 empty` shows. Its age is `N s` below one minute, then `N min`, from one hour on `N h`, from 48 hours on `N d`; a `saved_at` that lies after the present time shows as `saved ? ago`. If the text of a world would not fit with an age of four characters, the step is left out: `world 0 running moment 1234 saved 3 s ago`. The warning field shows the warning of `older` (9.5), else `alert`; if both are set, they take turns, two seconds each. Before the first STRIP has come, `start N` comes from `StartInfo`, and the two world fields and the record field say `no door yet`.
 
-Row 47 holds the keys from column 0, then the text of the last SAID. At its right end stands the screen's own clock, `on for 75 s`: the whole seconds since the start, ending in column 127. A test takes it as the sign that the screen still draws.
+Row 47 holds the keys from column 0. At its right end stands the screen's own clock, `on for 75 s`: the whole seconds since the start, ending in column 127. A test takes it as the sign that the screen still draws.
 
 | Key | Does |
 |---|---|
 | F12 | stop (kernel) |
 | G | go, only while stopped |
 | 1, 2, 3, 4 | views: Steps, Waiting, Places, Record (came in, was done, went out) |
-| arrows, page up/down, Enter, Esc | move, open, back |
+| arrows, page up/down, Home, End | choose a line; on a card: move in the request |
+| Enter | on a send in the view Waiting: its card. Else the whole chosen line |
+| Esc | back to the list |
 | B on a step | put the world back to its moment; asks once |
 | C | clear what has been read; asks once |
 | K on a place | type its key |
+
+To a question Enter says yes and Esc says no. A key that is held down repeats itself, so the key that asks cannot also be the one that says yes. Nothing comes over the list by itself: a new send that waits shows in the strip and in the view Waiting, and only the owner opens it.
 
 G does not open the gate by itself. The view sends WANTGO with the `stops` that came with the key. The door writes the GO record and gives this number back in GOOK (10.4). Then `View::msg` gives `Do::Go` with it, and the program calls GO. If F12 was pressed after that G, the door answers nothing, and the kernel would refuse the number.
 
 The door writes the lines of the views, each as plain text in fixed columns, the newest line first; the places stand in the order of their numbers. A step: `step 12`, `moment 57`, how it ended, the command. A send: `send 7`, the place, the amount, how it stands, method and path, then why it waits or the first line that came back. A place: its name, `host:port`, the rules for reading and sending, `KEY IS MISSING` if it needs one and has none, and whether it is in the label. In the Record view each line begins with what it is: `in` for a read, with the number of bytes that came, `done` for a step, `out` for a send. The floor does not know the files of a world, so it cannot list what a step has changed.
 
-**A card** shows place, host, reason, amount with the total of the last 24 hours before and after, the name of the key, what has been read, and all bytes of the request. Every card gets 4 new random digits. Typing them sends `RELEASE` with the sum of the bytes on the card; the door refuses if the sum is not the one it recorded. A wrong digit gives new digits. `N` drops the send.
+**A card** shows the send and its world, place, host, why it waits, the amount with the total of the last 24 hours before and after and the limit (or `none`), the name of the key, what has been read, and all bytes of the request.
+
+The request stands in rows 11 to 43 from column 4 on, behind a `|` in column 2. Its head stands there line by line. In its body a line break shows as `\x0a`, and what follows begins a new row. A line that is longer than its row goes on in the next one; the row then ends with a single backslash. A space at the very end of a line shows as `\x20`. So the rows stand for exactly one request, and a test can put it together again. Row 10 says which rows are on the screen: `The request, 234 bytes, rows 1 to 9 of 9:`.
+
+Every card gets 4 new random digits: `To let it go type 4821:`. They stand in row 45, but only while the last row of the request is on the screen. So nobody lets go what was never there. Typing them sends `RELEASE` with the sum of the bytes on the card; the door refuses if the sum is not the one it recorded. A wrong digit gives new digits. `N` drops the send.
 
 ### 13.2 Keys
 
@@ -1164,7 +1174,7 @@ One exchange, then the door resets it before the next. TLS 1.3 only; nothing of 
 
 The messages to and from net carry the id of the JOB. One with another id belongs to a connection from before and is dropped.
 
-`Scrub` replaces the key in everything that comes back with `[key hidden]`, also across parts. It finds the whole key as typed, in hex and in base64 at all three offsets and with both alphabets. Each character of these may stand there as it is, percent-coded, or as a JSON or HTML escape (`\/`, `\u002f`, `&#47;`, `&#x2F;`). At the end of the answer it also hides 8 or more characters with which the key begins. This catches echoes. A server could still return the key in another form, for example packed although it was asked not to; that is why a key works for one server only.
+`Scrub` writes `[key hidden]` over the key in everything that comes back, also across parts, and dots behind it until it is as long as what stood there. A server says how long its answer is, and a program counts the bytes. It finds the whole key as typed, in hex and in base64 at all three offsets and with both alphabets. Each character of these may stand there as it is, percent-coded, or as a JSON or HTML escape (`\/`, `\u002f`, `&#47;`, `&#x2F;`). At the end of the answer it also hides 8 or more characters with which the key begins. This catches echoes. A server could still return the key in another form, for example packed although it was asked not to; that is why a key works for one server only.
 
 `getrandom` gets its bytes from the RANDOM call. The compile settings are in 14.4. `rustls-rustcrypto` is a pre-release. Use no real key with it before someone has reviewed it.
 
@@ -1231,6 +1241,7 @@ pub mod rt {        // crates/rt: used by every floor program
     pub fn random(to: &mut [u8]);
     pub fn info() -> &'static StartInfo;
     pub fn say(text: &str);
+    pub fn look(what: u64) -> WorldLook;               // LOOK, for the door and the screen
     pub struct Put(Vec<u8>);                           // builds a message, section 11
     impl Put {
         pub fn new(kind: u16, id: u32) -> Put;

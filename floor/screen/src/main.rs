@@ -14,7 +14,7 @@ mod program {
     extern crate alloc;
 
     use abi::layout::FRAMEBUFFER;
-    use abi::{GATE, GATE_OPEN, GO, KEY, KEYS, LOOK, LOOK_GATE, STATE, UNTIL, W_SCREEN, WorldLook};
+    use abi::{GATE, GATE_OPEN, GO, KEY, KEYS, LOOK_GATE, STATE, UNTIL, W_SCREEN};
     use alloc::boxed::Box;
     use alloc::format;
     use alloc::vec::Vec;
@@ -65,29 +65,23 @@ mod program {
         loop {
             // The gate first: G counts only while stopped, so the view must
             // know the state before it gets the keys.
-            let mut open = gate_is_open();
-            view.gate(open);
+            view.gate(gate_is_open());
             for _ in 0..KEYS_AT_ONCE {
                 let Some((code, stops)) = next_key() else {
                     break;
                 };
                 view.key(code, stops, &mut |to: &mut [u8]| rt::random(to), &mut todo);
-                if act(&mut todo) {
-                    open = gate_is_open();
-                    view.gate(open);
-                }
             }
             for _ in 0..MESSAGES_AT_ONCE {
                 if rt::recv(W_SCREEN, &mut message).is_err() {
                     break;
                 }
-                // A message can ask for something too: GOOK asks for GO (13.1).
                 view.msg(&message, &mut todo);
-                if act(&mut todo) {
-                    open = gate_is_open();
-                    view.gate(open);
-                }
             }
+            todo.drain(..).for_each(act);
+            // GO may have opened it.
+            let open = gate_is_open();
+            view.gate(open);
 
             // Both clocks of TIME: since the start, and since 1970.
             let now = rt::now();
@@ -118,46 +112,21 @@ mod program {
         }
     }
 
-    /// Does what the view asked for. Returns true if GO was called: the
-    /// caller then looks at the gate again.
-    fn act(todo: &mut Vec<Do>) -> bool {
-        let mut went = false;
-        for what in todo.drain(..) {
-            match what {
-                Do::Go(stops) => {
-                    go(stops);
-                    went = true;
-                }
-                // SHOW once, and WANTGO for each key G: the wire holds
-                // thousands of them, and the door reads it at once.
-                Do::Msg(m) => {
-                    if let Err(error) = rt::send(W_SCREEN, &m) {
-                        rt::say(&format!("a message for the door is lost: error {error}"));
-                    }
+    /// Does what the view asked for.
+    fn act(what: Do) {
+        match what {
+            Do::Go(stops) => go(stops),
+            // They are short, and the door reads them at once.
+            Do::Msg(m) => {
+                if let Err(error) = rt::send(W_SCREEN, &m) {
+                    rt::say(&format!("a message for the door is lost: error {error}"));
                 }
             }
         }
-        went
     }
 
-    /// Asks the kernel whether the gate is open (LOOK at the gate, section 7).
     fn gate_is_open() -> bool {
-        let mut look = WorldLook {
-            state: 0,
-            vector: 0,
-            error: 0,
-            addr: 0,
-            rip: 0,
-        };
-        // SAFETY: the kernel writes one `WorldLook` to the address it gets.
-        let (result, _) = unsafe { rt::call(LOOK, LOOK_GATE, &raw mut look as u64, 0) };
-        // A strip that guesses the state of the gate would be worse than none.
-        assert!(
-            result == 0,
-            "the kernel does not let the screen look at the gate: error {}",
-            result as i64
-        );
-        look.state == GATE_OPEN
+        rt::look(LOOK_GATE).state == GATE_OPEN
     }
 
     /// The next code of the keyboard and the `stops` that came with it.

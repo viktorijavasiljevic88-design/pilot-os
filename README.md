@@ -25,7 +25,10 @@ What works today:
 - The sender, the only part that ever uses a key, makes one encrypted connection for one request, and then it is wiped. A server that is not the right one gets nothing, and if a server sends the key back, the agent reads `[key hidden]` instead. The part with keys is tested on a normal computer so far, with test servers.
 - A program in the inner computer can read from the servers on the owner's list. In the emulator it fetched files of the npm registry from a test server that has saved them, over encrypted connections, and each one was right to the last byte. The network program sees only encrypted bytes.
 
-Not there yet: the screen cannot show a waiting request, so the owner cannot say yes, and the owner cannot type a key yet. So the agent can read from places that need no key, and it can send nothing.
+- What the agent wants to send is held until the owner says yes, if the owner's rules say so. The screen shows the request with every byte that would leave. Behind the last byte stand four digits, and typing them lets it go. In the emulator a payment to a test bank went this way: the bank had nothing before the digits, and afterwards exactly this request, once.
+- The owner types passwords and API keys on this screen, too. They are encrypted at once for one server, and the agent never sees them.
+
+Not there yet: the acceptance tests of the last five points. We tried them by hand and in simulations so far. And the system has never run on a real PC.
 
 ## The idea
 

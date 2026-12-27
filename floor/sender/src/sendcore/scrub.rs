@@ -7,12 +7,19 @@
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
+use core::iter;
 
-const HIDDEN: &[u8] = b"[key hidden]";
 /// So many characters of a key at the end of the answer are hidden too.
 const TELLING: usize = 8;
 /// With these begins a character that is written in another way.
 const CODED: &[u8] = b"%\\&";
+
+/// Stands in place of `length` bytes. A server has said how long its answer is,
+/// and a program counts the bytes: so it stays as long as it was.
+fn hidden(length: usize) -> impl Iterator<Item = u8> {
+    let dots = iter::repeat(b'.');
+    b"[key hidden]".iter().copied().chain(dots).take(length)
+}
 
 /// How far the key stands at some place, from "not at all" to "completely".
 #[derive(PartialEq, Eq, PartialOrd, Ord)]
@@ -135,12 +142,12 @@ impl Scrub {
             }
             at += match self.look(rest) {
                 Found::Whole(length) => {
-                    out.extend_from_slice(HIDDEN);
+                    out.extend(hidden(length));
                     length
                 }
                 Found::Part(_) if !last => break,
                 Found::Part(n) if n >= TELLING => {
-                    out.extend_from_slice(HIDDEN);
+                    out.extend(hidden(rest.len()));
                     rest.len()
                 }
                 _ => {

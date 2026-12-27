@@ -18,8 +18,8 @@ mod program {
 
     use abi::kinds::{history, screen};
     use abi::{
-        BROKE, FULL, GATE, GATE_OPEN, LOOK, LOOK_BROKEN, LOOK_GATE, NO_LIMIT, SENDER, UNTIL,
-        W_HISTORY, W_SCREEN, W_SENDER, WORLDS, WorldLook, fresh, msg, room,
+        BROKE, FULL, GATE, GATE_OPEN, LOOK_BROKEN, LOOK_GATE, NO_LIMIT, SENDER, UNTIL, W_HISTORY,
+        W_SCREEN, W_SENDER, WORLDS, fresh, msg, room,
     };
     use alloc::collections::VecDeque;
     use alloc::format;
@@ -31,21 +31,6 @@ mod program {
     const AT_ONCE: usize = 32;
     /// The wires of the door: 0 to 8.
     const WIRES: u32 = W_SENDER + 4;
-
-    /// LOOK at a world or at the gate.
-    fn look_at(what: u64) -> WorldLook {
-        let mut look = WorldLook {
-            state: 0,
-            vector: 0,
-            error: 0,
-            addr: 0,
-            rip: 0,
-        };
-        // SAFETY: the kernel writes one `WorldLook` to the address it gets.
-        let (result, _) = unsafe { rt::call(LOOK, what, &raw mut look as u64, 0) };
-        assert!(result == 0, "LOOK at {what}: error {}", result as i64);
-        look
-    }
 
     struct Program {
         door: Door,
@@ -167,14 +152,14 @@ mod program {
         }
 
         fn look_at_gate(&mut self) {
-            let gate = look_at(LOOK_GATE);
+            let gate = rt::look(LOOK_GATE);
             let (open, stops) = (gate.state == GATE_OPEN, gate.vector);
             self.on(In::Gate { open, stops });
         }
 
         fn look_at_worlds(&mut self) {
             for w in 0..WORLDS as u8 {
-                let look = look_at(w as u64);
+                let look = rt::look(w as u64);
                 self.door.looked(w, look.state);
                 if look.state == LOOK_BROKEN {
                     self.on(In::Broke { world: w, look });

@@ -391,28 +391,28 @@ def breaks_its_world(t, agent):
 
 def shows_the_steps(t, pc, agent):
     """Check 7."""
-    listed, moment = agent.good("steps", count=45)
+    listed, moment = agent.good("steps", count=42)
     wanted = [line for line in listed.split("\n") if line.strip()]
 
     def shown_problem(screen):
-        rows = [screen.text(row, 0, 127).rstrip() for row in range(2, 47)]
-        for number, line in enumerate(reversed(wanted)):
-            on_screen = rows[number]
+        # Both worlds stand in one list. The agent knows only its own.
+        rows = [screen.text(row, 2, 127).rstrip() for row in range(4, 46)]
+        rows = [row for row in rows if not row.startswith("world 1: ")]
+        for on_screen, text in zip(rows, reversed(wanted)):
             # A line that is too long is cut, and its last column holds ">".
-            text = "  " + line
-            same = on_screen == text or (len(on_screen) == 128 and on_screen.endswith(">") and text.startswith(on_screen[:-1]))
+            same = on_screen == text or (len(on_screen) == 126 and on_screen.endswith(">") and text.startswith(on_screen[:-1]))
             if not same:
-                return f"row {number + 2} must show {text!r}, but it shows {on_screen!r}"
-        return None
+                return f"the list must show {text!r}, but it shows {on_screen!r}"
+        return None if "".join(rows) else "the list is empty"
 
     screen, _ = pc.wait_screen(shown_problem, 5.0)
     # Two examples by hand, so that the test does not only compare the door with itself.
-    text = "\n".join(screen.text(row, 0, 127) for row in range(2, 47))
+    text = "\n".join(screen.text(row, 0, 127) for row in range(4, 46))
     for pattern in (r"step 1 +moment \d+ +exit 0 +run id -u", r"step 4 +moment \d+ +exit 3 +run echo out; echo err >&2; exit 3",
                     r"broke +exception \d+ at 0x", r"put back +\(before: moment \d+\) the world broke",
                     r"back +\(before: moment \d+\) W01"):
         if not re.search(pattern, text):
-            raise Failed(f"the screen must show the line {pattern!r}, but rows 2 to 46 are:\n{text}")
+            raise Failed(f"the screen must show the line {pattern!r}, but rows 4 to 45 are:\n{text}")
     strip = screen.text(0, 30, 78).rstrip()
     newest = re.search(r"^step (\d+) .*$", wanted[-1]) if wanted[-1].startswith("step") else None
     step = newest.group(1) if newest else r"\d+"

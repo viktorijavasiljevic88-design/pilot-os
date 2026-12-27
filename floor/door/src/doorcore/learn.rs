@@ -31,9 +31,13 @@ pub(super) struct Moment {
     pub time: u64,
 }
 
-/// One line of the list of steps.
+/// How a step stands that has not ended.
+pub(super) const RUNS: &str = "running";
+
+/// One line of the list of steps. A line without a step says that the world
+/// broke or was put back.
 pub(super) struct Line {
-    /// The number of the STEP record, 0 = none.
+    /// The number of its record, 0 = none.
     pub no: u64,
     pub step: u32,
     pub moment: Option<u32>,
@@ -79,9 +83,8 @@ pub(super) struct Known {
     /// refused because too many requests waited.
     pub halfway: BTreeSet<u32>,
     pub refused: Option<u32>,
+    /// The newest lines, the oldest one first.
     pub list: VecDeque<Line>,
-    /// How many lines the list has lost at its start.
-    pub lost: u32,
 }
 
 impl Door {
@@ -167,7 +170,7 @@ impl Door {
                 if times >= BREAKS_MOST {
                     what += &format!(". {times} breaks: it stays stopped");
                 }
-                known.add_line(0, 0, None, "broke", what.into_bytes());
+                known.add_line(r.no, 0, None, "broke", what.into_bytes());
             }
             // THIN too: its moments are gone, but which steps came before the
             // others is still to be seen in them.
@@ -284,7 +287,7 @@ impl Door {
                         read.how = match result {
                             rec::COMPLETE => format!("{bytes} bytes"),
                             rec::NEVER_LEFT => String::from("never left"),
-                            _ => format!("cut after {bytes} bytes"),
+                            _ => format!("closed after {bytes} bytes"),
                         };
                     }
                     self.open_reads.remove(&number)?
@@ -462,7 +465,7 @@ impl Known {
         let since = self.news.map_or(at, |news| news.2.min(at));
         self.news = (self.step > 0).then_some((by, to, since));
         let what = [what.as_bytes(), note].concat();
-        self.add_line(0, 0, Some(to), how, what);
+        self.add_line(no, 0, Some(to), how, what);
     }
 
     /// The steps that are part of a moment.
@@ -499,7 +502,7 @@ impl Known {
     /// A step gets its number.
     pub fn begins(&mut self, step: u32, what: Vec<u8>) {
         self.step = step;
-        self.add_line(0, step, None, "running", what);
+        self.add_line(0, step, None, RUNS, what);
     }
 
     fn add_line(&mut self, no: u64, step: u32, moment: Option<u32>, how: &str, mut what: Vec<u8>) {
@@ -514,7 +517,6 @@ impl Known {
         });
         if self.list.len() > LIST_MOST {
             self.list.pop_front();
-            self.lost = self.lost.saturating_add(1);
         }
     }
 

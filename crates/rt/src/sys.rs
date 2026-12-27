@@ -4,13 +4,16 @@
 //! result is in rax, a second one in rdx. An error is a negative rax.
 
 use abi::layout::START_INFO;
-use abi::{BAD, BIG, MSG_MAX, RANDOM, RANDOM_MAX, RECV, SAY, SAY_MAX, SEND, StartInfo, TIME, WAIT};
+use abi::{
+    BAD, BIG, LOOK, MSG_MAX, RANDOM, RANDOM_MAX, RECV, SAY, SAY_MAX, SEND, StartInfo, TIME, WAIT,
+    WorldLook,
+};
 use alloc::vec::Vec;
 use core::arch::asm;
 
 /// One kernel call, as it is: gives rax and rdx. The functions below are
 /// built on it. A program uses it directly for the calls that belong to it
-/// alone: GO, KEY and LOOK at the gate (screen), RESET and LOOK (door),
+/// alone: GO and KEY (screen), RESET (door),
 /// PAUSE, TAKE, PUT and RUN (history).
 ///
 /// # Safety
@@ -116,6 +119,16 @@ pub fn say(text: &str) {
     for part in text.as_bytes().chunks(SAY_MAX) {
         say_bytes(part);
     }
+}
+
+/// LOOK at a world, the network card or the gate (section 7).
+pub fn look(what: u64) -> WorldLook {
+    let mut look = WorldLook::default();
+    // SAFETY: the kernel writes one `WorldLook` to the address it gets.
+    let (result, _) = unsafe { call(LOOK, what, &raw mut look as u64, 0) };
+    // Guessing would be worse than stopping. Only the door and the screen may look.
+    assert!(result == 0, "LOOK at {what}: error {}", result as i64);
+    look
 }
 
 /// One SAY call. Also used by the panic handler, which has bytes, not a str.

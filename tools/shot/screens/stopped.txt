@@ -1,20 +1,20 @@
 PILOT   STOPPED   start 1     no door yet                                      no door yet
 no door yet                                                                     F12 stops everything
 
+
   Waiting for the door. If this PC has worlds, they are first put from the disk into memory, and the door reads
-  its record. That takes a few seconds. Then the steps of the world stand here.
+  its record. That takes a few seconds. Then the steps of the worlds stand here.
 
   If nothing changes, this image has no door that speaks. It is a build for the tests of the kernel and the gate.
+  You can try the gate: G opens it, the strip turns blue, and what stands behind it runs. F12 closes it: the strip
+  turns red, and all of that stands still. The first serial port shows what it says.
 
-  Not built yet:   the rules of the door for what may leave, the senders and the network program;
-                   on this screen: the views Waiting, Places and Record, the cards, typing of keys.
 
-  So nothing can be sent out yet.
 
-  You can try the gate. G opens it: the strip turns blue, and what stands behind the gate runs. The first
-  serial port shows what it says. F12 closes it: the strip turns red, and all of that stands still.
 
-  Messages from the door: none
+
+
+
 
 
 

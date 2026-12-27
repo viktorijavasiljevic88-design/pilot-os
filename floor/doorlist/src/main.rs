@@ -53,8 +53,8 @@ fn main() {}
 mod stand_in {
     use abi::kinds::{history, screen, tool, world};
     use abi::{
-        BROKE, GATE, GATE_OPEN, LOOK, LOOK_BROKEN, LOOK_GATE, NO_LIMIT, UNTIL, W_HISTORY, W_SCREEN,
-        W_WORLD, WORLDS, WorldLook, msg,
+        BROKE, GATE, GATE_OPEN, LOOK_BROKEN, LOOK_GATE, NO_LIMIT, UNTIL, W_HISTORY, W_SCREEN,
+        W_WORLD, WORLDS, msg,
     };
     use alloc::format;
     use alloc::string::String;
@@ -177,24 +177,9 @@ mod stand_in {
         }
     }
 
-    /// LOOK at a world or at the gate.
-    fn look_at(what: u64) -> WorldLook {
-        let mut look = WorldLook {
-            state: 0,
-            vector: 0,
-            error: 0,
-            addr: 0,
-            rip: 0,
-        };
-        // SAFETY: the kernel writes one `WorldLook` to the address it gets.
-        let (result, _) = unsafe { rt::call(LOOK, what, &raw mut look as u64, 0) };
-        assert!(result == 0, "LOOK at {what}: error {}", result as i64);
-        look
-    }
-
     /// Is the gate open, and how often was F12 pressed?
     fn gate() -> (bool, u32) {
-        let look = look_at(LOOK_GATE);
+        let look = rt::look(LOOK_GATE);
         (look.state == GATE_OPEN, look.vector)
     }
 
@@ -233,7 +218,7 @@ mod stand_in {
             self.buffer = buffer;
             if news & BROKE != 0 {
                 for world in 0..WORLDS as u64 {
-                    let look = look_at(world);
+                    let look = rt::look(world);
                     if look.state == LOOK_BROKEN {
                         rt::say(&format!(
                             "world {world} is BROKEN: exception {}, error {:#x}, address {:#x}, rip {:#x}",

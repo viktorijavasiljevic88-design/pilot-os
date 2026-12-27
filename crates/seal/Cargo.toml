@@ -9,7 +9,8 @@ publish.workspace = true
 [dependencies]
 chacha20poly1305 = { workspace = true }
 
-# Broken build (contract 15.8): removes exactly one protection, so that its
-# test can be seen to fail. tools/build.py switches it on with --bad.
+# Broken builds (contract 15.8): each removes exactly one protection, so that
+# its test can be seen to fail. tools/build.py switches them on with --bad.
 [features]
 bad_keyhost = []   # only the place number is bound to the sealed key (T15)
+bad_seal = []      # the sealed form is the key as it was typed (T15)

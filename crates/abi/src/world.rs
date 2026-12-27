@@ -26,7 +26,7 @@ pub struct Frame {                 // the registers of one Linux thread, kept in
 }
 #[repr(C)] #[derive(Clone, Copy)]
 pub struct MapEntry { pub vaddr: u64, pub wpage: u32, pub rights: u32 }   // 1 = write, 2 = run, reading always
-#[repr(C)]
+#[repr(C)] #[derive(Default)]
 pub struct WorldLook { pub state: u32, pub vector: u32, pub error: u64, pub addr: u64, pub rip: u64 }
 #[repr(C)]
 pub struct WorldInfo {             // start of world page 0

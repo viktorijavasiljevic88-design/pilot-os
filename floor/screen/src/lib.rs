@@ -10,24 +10,24 @@
 //! | `keys`  | the keyboard table: codes of the keyboard to keys (US layout)  |
 //! | `font`  | the font, the colours, and the points on the screen            |
 //! | `strip` | rows 0 and 1: the fixed columns of 13.1, the STRIP message     |
-//! | `body`  | rows 2 to 47: the view Steps, and a text while there is no door |
+//! | `body`  | rows 2 to 47: the four lists, and a text while there is no door |
+//! | `card`  | the card of a send that waits: every byte, and the digits      |
+//! | `places`| the typing of a key, which is sealed at once                   |
 //! | `text`  | text into cells, with the escape rule of 13.1                  |
 //!
 //! `view` is the module `screen::view` of section 14.2 and holds exactly the
 //! interface that is written there. Section 14.1 puts "`view`, keyboard
 //! table, font" into floor/screen: these are three modules of this one crate.
 //!
-//! Built: the strip, the list of the newest steps, the key G, the bottom row
-//! with its clock. Not built: the other views, the cards, the typing of keys,
-//! and every message of the door except STRIP and PAGE. What is missing is
-//! absent; it is not played.
 #![no_std]
 
 extern crate alloc;
 
 mod body;
+mod card;
 pub mod font;
 pub mod keys;
+mod places;
 mod strip;
 mod text;
 pub mod view;

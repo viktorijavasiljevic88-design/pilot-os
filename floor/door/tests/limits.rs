@@ -735,6 +735,60 @@ fn the_views_of_the_owner() {
     });
 }
 
+/// Two agents work at once. The owner reads what they did in the order in which it happened.
+#[test]
+fn the_steps_of_both_worlds_in_one_list() {
+    in_every_order(|| {
+        let mut pc = Pc::new();
+        pc.runs_to(0, "GET npm /a", 0);
+        pc.runs_to(1, "GET npm /b", 0);
+        let long = pc.starts(0, "hang", 60);
+        pc.runs_to(1, "GET npm /c", 0);
+        let shown = |pc: &mut Pc| -> Vec<(u8, u32, String)> {
+            let last = |text: &str| text.split_whitespace().next_back().unwrap().to_string();
+            let lines = pc.lines(1).into_iter();
+            lines.map(|(w, key, text)| (w, key, last(&text))).collect()
+        };
+        let line = |w: u8, moment: u32, what: &str| (w, moment, what.to_string());
+        // The step that runs stands on top. It has no moment yet.
+        let lines = shown(&mut pc);
+        assert_eq!(lines[0], line(0, u32::MAX, "hang"));
+        let ended = [line(1, 2, "/c"), line(1, 1, "/b"), line(0, 1, "/a")];
+        assert_eq!(lines[1..4], ended);
+        // Each world was put back at two starts.
+        let mut starts = lines[4..].to_vec();
+        starts.sort();
+        let start = |w: u8| line(w, 0, "start");
+        assert_eq!(starts, [start(0), start(0), start(1), start(1)]);
+        // Now its end is the newest record, and then the owner puts the other world back.
+        pc.done(0);
+        let moment = pc.reply(long).moment;
+        pc.owner_back(1, 1);
+        let lines = shown(&mut pc);
+        assert_eq!(lines[0], line(1, 1, "owner"));
+        assert_eq!(lines[1], line(0, moment, "hang"));
+        assert_eq!(lines[2..5], ended);
+        // The view Record shows steps, and not that a world was put back.
+        assert!(pc.show(4).iter().all(|line| !line.contains("by the owner")));
+        // After a start the list is the same, with the two new put-backs on top.
+        let mut pc = pc.cut();
+        assert_eq!(shown(&mut pc)[2..], lines);
+        pc
+    });
+}
+
+/// What the screen must know of a place to seal a key for it (13.2).
+#[test]
+fn the_screen_hears_of_each_place_that_needs_a_key() {
+    // Each once, although the keys of all three were typed.
+    let wanted = [(2, "bank"), (3, "news"), (4, "notes")].map(|(number, name): (u8, &str)| {
+        let m = Put::new(screen::PLACE, 0).u8(number).str(name.as_bytes());
+        let m = m.str(format!("{name}.test").as_bytes()).u16(443);
+        m.u8(2).raw(&[number; 32]).done()
+    });
+    assert_eq!(Pc::new().places, wanted);
+}
+
 #[test]
 fn long_lists() {
     let mut pc = Pc::new();
@@ -749,13 +803,13 @@ fn long_lists() {
         (get.u32().unwrap(), get.u16().unwrap())
     };
     // 60 steps, and each world was put back at two starts.
-    assert_eq!(page(&mut pc, 1, 0), (64, 45));
-    assert_eq!(page(&mut pc, 1, 45), (64, 19));
+    assert_eq!(page(&mut pc, 1, 0), (64, 42));
+    assert_eq!(page(&mut pc, 1, 42), (64, 22));
     assert_eq!(page(&mut pc, 1, 99), (64, 0));
     assert_eq!(page(&mut pc, 2, 0), (0, 0));
     assert_eq!(page(&mut pc, 3, 0), (6, 6));
-    assert_eq!(page(&mut pc, 4, 0).1, 45);
-    assert_eq!(page(&mut pc, 4, 180).1, page(&mut pc, 4, 0).0 as u16 - 180);
+    assert_eq!(page(&mut pc, 4, 0).1, 42);
+    assert_eq!(page(&mut pc, 4, 168).1, page(&mut pc, 4, 0).0 as u16 - 168);
     // The agent gets the newest 50 sends.
     let text = pc.sent(0, 0).text;
     has(

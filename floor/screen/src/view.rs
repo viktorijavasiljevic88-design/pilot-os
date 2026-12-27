@@ -4,20 +4,28 @@
 //! door, changes of the gate, codes of the keyboard. It asks the view for the
 //! screen as text and does what the view asks for in a `Do`.
 //!
-//! BUILT SO FAR. Of the door's messages, STRIP, PAGE of the view Steps and GOOK
-//! are read. Of the keys of 13.1 only G does something. The rest is not built:
-//! the other views, moving in a view, cards, typing of keys. Before a door has
-//! spoken, the screen shows the text of the first slice (`body`).
+//! There is always one of the four lists (`body`). A card, a line in full, the
+//! typing of a key or a question can lie over it. Nothing comes over the list
+//! by itself: only a key of the owner does that.
 
-use crate::body::{self, Steps};
+use crate::body::{self, Line, List};
+use crate::card::{self, Card};
 use crate::keys::{Key, Keyboard};
+use crate::places::{self, Place, Typing};
 use crate::strip::{self, Strip};
-use abi::kinds::screen::{GOOK, PAGE, SHOW, STRIP, WANTGO};
+use crate::text;
+use abi::MSG_MAX;
+use abi::kinds::screen;
+use alloc::format;
+use alloc::string::String;
 use alloc::vec::Vec;
 use rt::{Get, Put};
 
 /// The screen as text: 48 rows of 128 characters. Rows 0 and 1 are the strip.
 pub type Grid = [[u8; 128]; 48];
+
+/// Fills a slice with random bytes from the kernel.
+pub type Random<'a> = &'a mut dyn FnMut(&mut [u8]);
 
 /// What the program must do for the view.
 #[derive(Debug, PartialEq, Eq)]
@@ -28,62 +36,103 @@ pub enum Do {
     Go(u32),
 }
 
+/// What a key does to what lies over the list. `None`: it stays there.
+/// `Some`: it goes, and if there is a message, the door gets it.
+pub type End = Option<Option<Put>>;
+
+/// What lies over the list.
+#[derive(Default)]
+enum Over {
+    #[default]
+    Nothing,
+    Line(Line),
+    Card(Card),
+    Key(Typing),
+    /// A question, and what a yes sends to the door.
+    Question(String, Option<Put>),
+}
+
+#[derive(Default)]
 pub struct View {
     starts: u64,
-    open: bool,
+    open: bool, // the gate; it is closed after every start (section 4)
+    machine_key: [u8; 32],
     keyboard: Keyboard,
     strip: Option<Strip>, // what the door said last; None = it has not spoken
-    steps: Option<Steps>, // the view Steps; None = its first page has not come
-    read: u32,            // messages of the door that were read
-    dropped: u32,         // and those that were dropped (section 11)
+    places: Vec<Place>,
+    list: List,
+    over: Over,
+    said: Vec<u8>, // the last SAID, until the owner presses a key
+    dropped: u32,  // messages of the door that could not be read (section 11)
 }
 
 impl View {
     pub fn new(starts: u64, machine_key: [u8; 32]) -> View {
-        // The machine key seals the keys that the owner types (13.2). That
-        // part is not built, so the view does not keep the key.
-        let _ = machine_key;
+        let list = List::new(1);
         View {
             starts,
-            // The gate is closed after every start (section 4).
-            open: false,
-            keyboard: Keyboard::new(),
-            strip: None,
-            steps: None,
-            read: 0,
-            dropped: 0,
+            machine_key,
+            list,
+            ..View::default()
         }
     }
 
     /// Takes one message of the door. A message that cannot be read is
-    /// dropped and counted (section 11). CARD, SAID and PLACE are dropped too,
-    /// because the parts that show them are not built.
-    ///
-    /// The first STRIP says that there is a door. Then the view asks it once
-    /// for the newest steps (SHOW of view 1), and the door sends a new PAGE
-    /// after every change.
+    /// dropped and counted (section 11).
     pub fn msg(&mut self, m: &[u8], out: &mut Vec<Do>) {
-        let read = match Get::open(m) {
-            Some((STRIP, _, get)) => strip::read(get).map(|strip| {
-                if self.strip.is_none() {
-                    // View 1 from its first line on, no line in full.
-                    let show = Put::new(SHOW, 0).u8(1).u32(0).u8(0).u32(0);
-                    out.push(Do::Msg(show.done()));
-                }
-                self.strip = Some(strip);
-            }),
-            Some((PAGE, _, get)) => body::read(get).map(|steps| self.steps = Some(steps)),
-            // GO is in the record: now the gate may open (13.1).
-            Some((GOOK, _, mut get)) => {
-                let stops = get.u32().filter(|_| get.end().is_some());
-                stops.map(|stops| out.push(Do::Go(stops)))
-            }
-            _ => None,
-        };
-        match read {
-            Some(()) => self.read = self.read.saturating_add(1),
-            None => self.dropped = self.dropped.saturating_add(1),
+        if Get::open(m)
+            .and_then(|(what, _, get)| self.takes(what, get, out))
+            .is_none()
+        {
+            self.dropped = self.dropped.saturating_add(1);
         }
+    }
+
+    fn takes(&mut self, what: u16, mut get: Get, out: &mut Vec<Do>) -> Option<()> {
+        match what {
+            screen::STRIP => {
+                let strip = strip::read(get)?;
+                // The first one says that there is a door. From now on it sends
+                // a new page after every change (section 11).
+                if self.strip.replace(strip).is_none() {
+                    self.ask(0, out);
+                }
+            }
+            screen::PAGE => {
+                let is_new = self.list.msg(get)?;
+                // The door sends the list again when the send of the card waits no more.
+                if is_new && matches!(&self.over, Over::Card(card) if card.is_there()) {
+                    self.over = Over::Nothing;
+                }
+            }
+            screen::CARD => {
+                let said = card::read(get)?;
+                // Otherwise the owner has closed it in the meantime.
+                if let Over::Card(card) = &mut self.over {
+                    card.takes(said);
+                }
+            }
+            screen::PLACE => self.places.push(places::read(get)?),
+            screen::SAID => {
+                let text = get.str(MSG_MAX)?;
+                get.end()?;
+                self.said = text.to_vec();
+            }
+            // GO is in the record: now the gate may open (13.1).
+            screen::GOOK => {
+                let stops = get.u32()?;
+                get.end()?;
+                out.push(Do::Go(stops));
+            }
+            _ => return None,
+        }
+        Some(())
+    }
+
+    /// SHOW: this page of the list, or the card of one send.
+    fn ask(&self, send: u32, out: &mut Vec<Do>) {
+        let show = Put::new(screen::SHOW, 0).u8(self.list.view);
+        out.push(Do::Msg(show.u32(self.list.first).u8(0).u32(send).done()));
     }
 
     /// Tells the view whether the gate is open.
@@ -99,18 +148,83 @@ impl View {
         random: &mut dyn FnMut(&mut [u8]),
         out: &mut Vec<Do>,
     ) {
-        // For the digits of a card and for sealing a typed key. Not built.
-        let _ = random;
-        match self.keyboard.code(scancode) {
+        let Some(key) = self.keyboard.code(scancode) else {
+            return;
+        };
+        self.said.clear();
+        let end = match &mut self.over {
+            Over::Key(typing) => typing.key(key, &self.machine_key, random),
             // G: go, only while stopped. It does not open the gate by itself:
             // the door writes GO into the record first and answers GOOK (13.1).
-            Some(Key::Char(b'g' | b'G')) if !self.open => {
-                out.push(Do::Msg(Put::new(WANTGO, 0).u32(stops).done()));
+            _ if matches!(key, Key::Char(b'g' | b'G')) => {
+                if !self.open {
+                    out.push(Do::Msg(Put::new(screen::WANTGO, 0).u32(stops).done()));
+                }
+                None
             }
-            // Not built: 1 to 4, arrows, page up and down, Enter, Esc, B, C,
-            // K, N, and the digits of a card.
-            _ => {}
+            _ if self.strip.is_none() => None, // nobody is there to answer
+            Over::Card(card) if card.is_there() => card.key(key, random),
+            Over::Line(_) => (key == Key::Esc).then_some(None),
+            Over::Question(_, yes) => match key {
+                Key::Enter => Some(yes.take()),
+                Key::Esc => Some(None),
+                _ => None,
+            },
+            _ => {
+                if let Some(over) = self.key_on_list(key, random, out) {
+                    self.over = over;
+                }
+                None
+            }
+        };
+        if let Some(message) = end {
+            self.over = Over::Nothing;
+            out.extend(message.map(|m| Do::Msg(m.done())));
+            self.ask(0, out); // the list again, no card any more
         }
+    }
+
+    /// A key while the list is all there is. Gives what comes over it.
+    fn key_on_list(&mut self, key: Key, random: Random, out: &mut Vec<Do>) -> Option<Over> {
+        let (view, chosen) = (self.list.view, self.list.chosen());
+        Some(match key {
+            Key::Char(number @ b'1'..=b'4') => {
+                self.list = List::new(number - b'0');
+                self.ask(0, out);
+                Over::Nothing
+            }
+            Key::Enter if view == 2 => {
+                let send = chosen?.key;
+                self.ask(send, out);
+                Over::Card(Card::new(send, random))
+            }
+            Key::Enter => Over::Line(chosen?.clone()),
+            // Only a step that has ended has a moment.
+            Key::Char(b'b' | b'B') if view == 1 => {
+                let line = chosen.filter(|line| line.key != u32::MAX)?;
+                let (world, moment) = (line.world, line.key);
+                let question = format!(
+                    "World {world} back to moment {moment}? What it did after that is undone. What has left does not come back."
+                );
+                let yes = Put::new(screen::BACKTO, 0).u8(world).u32(moment);
+                Over::Question(question, Some(yes))
+            }
+            Key::Char(b'c' | b'C') => Over::Question(
+                "Forget what has been read? What was held only because of it may then leave by the rules.".into(),
+                Some(Put::new(screen::CLEAR, 0)),
+            ),
+            Key::Char(b'k' | b'K') if view == 3 => {
+                let number = chosen?.key;
+                let is_it = |place: &&Place| u32::from(place.number) == number;
+                Over::Key(Typing::new(self.places.iter().find(is_it)?.clone()))
+            }
+            _ => {
+                if self.list.moves(key) {
+                    self.ask(0, out);
+                }
+                return None;
+            }
+        })
     }
 
     /// Writes the whole screen as text. `now` is the answer of the kernel
@@ -122,14 +236,27 @@ impl View {
         if strip::DRAWN {
             strip::draw(to, self.open, self.starts, self.strip.as_ref(), now);
         }
-        match &self.strip {
-            None => body::draw(to, self.read, self.dropped),
-            Some(strip) => body::draw_steps(to, self.steps.as_ref(), strip.lost()),
+        let mut note = self.said.clone();
+        if note.is_empty() && self.dropped > 0 {
+            note = format!("{} messages of the door could not be read", self.dropped).into();
         }
-        let dropped = match &self.strip {
-            None => 0, // `body::draw` has said it
-            Some(_) => self.dropped,
+        let lost = self.strip.as_ref().is_some_and(Strip::lost);
+        let keys = match &self.over {
+            _ if self.strip.is_none() => {
+                body::draw_text(to, body::NO_DOOR);
+                ""
+            }
+            Over::Line(line) => line.draw(to),
+            Over::Card(card) if card.is_there() => card.draw(to),
+            Over::Key(typing) => typing.draw(to),
+            Over::Question(text, _) => {
+                note = text.clone().into();
+                self.list.draw(to, lost);
+                "Enter = yes   Esc = no"
+            }
+            _ => self.list.draw(to, lost),
         };
-        body::draw_keys(to, self.open, now.0, dropped);
+        text::put(&mut to[body::NOTE][2..], &note);
+        body::draw_keys(to, self.open, now.0, keys);
     }
 }

@@ -4,7 +4,7 @@
 //! - the start code `_start`, which sets up the heap and calls the program;
 //! - the heap, so that `Vec` and `String` work;
 //! - the kernel calls as functions: `send`, `recv`, `wait`, `now`, `random`,
-//!   `info`, `say`, and `call` for the calls that only one program may use;
+//!   `info`, `say`, `look`, and `call` for the calls that only one program may use;
 //! - the panic handler: one line through SAY, then `ud2`. The kernel then
 //!   restarts the program or stops the PC (section 7.1).
 //!
@@ -47,7 +47,7 @@ mod sys;
 
 pub use msg::{Get, Put};
 #[cfg(target_os = "none")]
-pub use sys::{call, info, now, random, recv, say, send, wait};
+pub use sys::{call, info, look, now, random, recv, say, send, wait};
 
 /// Names the main function of a floor program. It never returns.
 /// Write `rt::program!(main);` once, in main.rs.

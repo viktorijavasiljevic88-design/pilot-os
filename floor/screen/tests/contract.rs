@@ -130,7 +130,9 @@ fn page_and_show_have_the_fields_of_section_11() {
     let section = text::section(&contract, "## 11. ");
     for wanted in [
         "| 0502 | PAGE | door | view u8, first u32, total u32, list of (world u8, key u32, line str) |",
-        "| 0583 | SHOW | screen | view u8, first u32, world u8, key u32 (0 = the list, else only this line, in full) |",
+        "| 0583 | SHOW | screen | view u8, first u32, world u8 (always 0), key u32 (0 = the list; in view 2 also a send: its card) |",
+        "| 0506 | PLACE | door | place u8, name str, host str, port u16, trust u8, pin [32]; one for each place that needs a key, at the start |",
+        "| 0503 | CARD | door | send u32, nth u16, of u16, world u8, place str, host str, why str, amount u64, total u64, day_limit u64, key_name str, has_read str, sum [32], request str |",
         "The `key` of a line is the moment in view 1,",
     ] {
         assert!(

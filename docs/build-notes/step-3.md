@@ -8,16 +8,18 @@ the parts are joined (contract, 15.1). Written against `docs/first-version.md`.
 1. **The door has its rules.** It takes the requests of programs and of the agent,
    decides about each one by section 10.2, writes the record, and remembers everything
    from the record after a start.
-2. **Nothing can leave the PC yet.** There is no network, and the
-   screen cannot show a card, so the owner cannot say yes.
-3. So the rules are tested **on the host**: the real door and the real history on a
+2. **The whole way is there.** In the emulated PC a program asks for something, the door holds
+   it, the owner reads every byte of it on the screen and types four digits, a sender makes one
+   encrypted connection, and the server has the request once. T12 shows it. The other
+   acceptance tests of this step (T06, T13 to T18) are being written.
+3. The rules are tested **on the host**: the real door and the real history on a
    disk in memory. The worlds, the senders, the servers, the agents and the owner are
-   played by the test. Not one of the acceptance tests of step 3 has passed on the real system.
+   played by the test.
 4. **The sender** makes a real TLS 1.3 connection and is tested on the host too, against
-   the test servers of the bench. It has not run in the PC yet.
+   the test servers of the bench.
 5. Each of the 20 protections of the door and the 5 of the sender has a broken build, and each
    is noticed by its test. `python3 floor/broken.py` shows it in four minutes.
-6. The door has 3,189 own lines now. The contract gave it 1,800. It got 1,450 of the
+6. The door has 3,185 own lines now. The contract gave it 1,800. It got 1,450 of the
    other parts, and the sum of 12,000 stays (contract, 14.1).
 
 | Piece | What | State |
@@ -26,8 +28,8 @@ the parts are joined (contract, 15.1). Written against `docs/first-version.md`.
 | B | the rules, the places, the way of a request, the tools `send`, `sent`, `withdraw`, `wait` | done, on the host |
 | C | the sender: one encrypted exchange | done |
 | D | the network program | done |
-| E | the screen: cards, keys, the views Waiting, Places and Record | not begun |
-| F | T06, T12 to T18, and the network parts of T07, T08 and T24 in QEMU | not begun |
+| E | the screen: cards, keys, the views Waiting, Places and Record | done |
+| F | T06, T12 to T18, and the network parts of T07, T08 and T24 in QEMU | T12 passes; the others not yet |
 
 ## 1. Where everything is
 
@@ -133,6 +135,9 @@ These were real faults or gaps, each one repaired:
 7. **Only the last place would have reached the screen.** Found by reading, in the thin half of the door, which the
    host tests do not run. `main.rs` kept only the newest waiting message of each kind for the screen. That
    is right for the strip and the page, and wrong for the list of places.
+8. **A hidden key made the answer shorter.** Found by T12, at the first program that read such an answer. A server says how long its
+   answer is. When `[key hidden]` stood in place of a longer key, `wget` waited for the missing bytes and called the
+   answer cut off. Now what stands there is exactly as long as the key was.
 
 ## 6. What changed in the contract
 
@@ -145,6 +150,9 @@ These were real faults or gaps, each one repaired:
 - 11: the facts of STATUS, BACK, NEWS and RESULT; SEND, SENDS, REFUSED, NO_SEND; an exchange in which nothing
   moves ends after 180 s, not 120, because the sender itself gives up after 120 (13.3).
 - 12: the text for the agent at `initialize`; the four tools in detail. 13.1: the lines of the views. 14.1: the lines of code.
+- 11, with the screen: PLACE comes once for each place that needs a key, with all that the key is bound to; a SHOW
+  with the number of a send is answered with its card, as long as it waits; the lists of both worlds are one list.
+- 13.1, with the screen: which key does what, the two questions, the rows of a card and how the request stands on them.
 
 ## 7. The sender
 
@@ -203,13 +211,47 @@ One thing about the library: as a server that closes first it can stop for good 
 equal answers come. We found it in the played servers of the test. In net the time for the
 goodbye (3 s, then cut) takes care of it.
 
-## 9. Open
+## 9. The owner's screen
+
+| File in `floor/screen/src` | What |
+|---|---|
+| `view.rs` | the four views, what lies over a list, what each key does. No kernel call |
+| `body.rs` | the list on the screen, and the texts when there is none |
+| `card.rs` | a send with all its bytes, and the digits that let it go |
+| `places.rs` | the typing of a key. It is sealed for its server at Enter, and wiped |
+| `keys.rs`, `text.rs` | the keyboard; text into cells and rows |
+| `strip.rs`, `font.rs` | rows 0 and 1; the points |
+
+`bench/harness/owner.py` is the owner for the tests in the emulated PC. It presses keys and reads the
+picture, as a person does, and nothing else.
+
+**The digits stand behind the last byte.** A card shows 33 rows of the request at a time. The four digits are on the
+screen only while its last row is, so nobody can let go what was never there. They are new for each card and after
+each wrong digit.
+
+**The rows stand for exactly one request.** Nothing is left out and nothing looks like something else: a line
+break in the body, a space at the end, a backslash, a row that goes on. So a test can put the bytes together again from
+the picture alone and compare them with what the server got.
+
+**Nothing comes over the list by itself.** What waits shows in the strip as a number. The owner opens it. So no
+agent can put a card under the fingers of an owner who is typing something else.
+
+| What was run | Result |
+|---|---|
+| `cargo test -p screen`: lists, cards, typing, keys, strip, escapes, painting | 84 tests pass |
+| `tests/random.rs`: messages and keys in any order, also cut and wrong messages | 241 random sequences, no panic. An earlier version stopped here: a card that came again with fewer rows |
+| by hand, in the emulated PC: three keys typed, a payment held, read, let go | the bank got nothing before the digits, and then once the bytes of the card, with the key in place of `[key]` |
+| by hand: a request of 14 KB on 92 pages | what was read from the pictures is what the server got |
+| by hand: a wrong digit, `N`, `C`, `B` | new digits and nothing left; dropped; the next payment needs no yes any more; world 1 is back at that step |
+| by hand: F12 in front of a card, then the digits | nothing leaves; after G it does |
+
+A person needs the patience for 92 pages. That is meant so: who does not want to read it says no.
+
+## 10. Open
 
 - **An answer without a clean end.** How many servers leave out `close_notify`? If many do, then a send to them
   is always unclear, and the owner would be asked about each. A way out would be to look for the end that HTTP itself
   gives (`content-length`, chunks). That belongs into the sender or the door, so it must be small.
-- The screen does not know the message PLACE yet. In the images with places it says so in its last
-  row: "6 messages of the door could not be read" (piece E).
 - A place counts as read as soon as a request to it has been given to a sender, also if it then never
   left. That is on the safe side, but the owner may read "has read news" although the server was not there.
 - One record of a send takes about 400 bytes in the memory of the door, which has 32 MB. With a record

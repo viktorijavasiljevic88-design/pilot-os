@@ -54,6 +54,9 @@ fn bound(to: &To) -> Vec<u8> {
 /// Seals `key` for one server. The nonce must be fresh random bytes every
 /// time: the same nonce twice with one machine key gives the keys away.
 pub fn seal(machine_key: &[u8; 32], to: &To, nonce: [u8; 12], key: &[u8]) -> Vec<u8> {
+    if cfg!(feature = "bad_seal") {
+        return key.to_vec();
+    }
     let cipher = ChaCha20Poly1305::new(machine_key.into());
     let mut sealed = Vec::with_capacity(NONCE + key.len() + TAG);
     sealed.extend_from_slice(&nonce);
@@ -68,6 +71,9 @@ pub fn seal(machine_key: &[u8; 32], to: &To, nonce: [u8; 12], key: &[u8]) -> Vec
 /// Opens what `seal` made. `None` if the machine key or anything about the
 /// server is different, or if a single bit was changed.
 pub fn open(machine_key: &[u8; 32], to: &To, sealed: &[u8]) -> Option<Vec<u8>> {
+    if cfg!(feature = "bad_seal") {
+        return Some(sealed.to_vec());
+    }
     let (nonce, rest) = sealed.split_first_chunk::<NONCE>()?;
     let (body, tag) = rest.split_last_chunk::<TAG>()?;
     let cipher = ChaCha20Poly1305::new(machine_key.into());

@@ -286,12 +286,12 @@ fn an_echo() {
     let hidden = |text: &str, ok: bool| (String::from(text), ok);
     assert_eq!(
         echo(&["you: ", a, b, "!"], End::Clean),
-        hidden("you: [key hidden]!", true)
+        hidden("you: [key hidden]....!", true)
     );
     assert_eq!(echo(&["you: ", a], End::Clean), hidden("you: sk-Kj", true));
     assert_eq!(
         echo(&["you: ", a, &b[..9]], End::Cut),
-        hidden("you: [key hidden]", false)
+        hidden("you: [key hidden]..", false)
     );
 }
 

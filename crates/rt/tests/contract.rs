@@ -7,10 +7,10 @@ mod text;
 #[test]
 fn interface_is_the_one_of_section_14_2() {
     let wanted = text::interface(&text::contract(), "rt");
-    // 7 functions; Put with its impl header and 8 functions; Get with its impl header and 8 functions.
+    // 8 functions; Put with its impl header and 8 functions; Get with its impl header and 8 functions.
     assert_eq!(
         wanted.len(),
-        7 + 10 + 10,
+        8 + 10 + 10,
         "section 14.2 no longer lists what it did for rt: {wanted:#?}"
     );
     text::must_hold(&text::source("rt"), &wanted, "interface of rt");

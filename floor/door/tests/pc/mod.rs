@@ -240,6 +240,8 @@ pub struct Pc {
     /// The last PAGE or CARD.
     pub page: Vec<u8>,
     pub said: Vec<String>,
+    /// Every PLACE since the start.
+    pub places: Vec<Vec<u8>>,
 }
 
 /// One thing that can happen next.
@@ -416,6 +418,7 @@ impl Pc {
             strip: Vec::new(),
             page: Vec::new(),
             said: Vec::new(),
+            places: Vec::new(),
         };
         if pc.outside.states.is_empty() {
             pc.outside.states.push(Vec::new());
@@ -783,6 +786,7 @@ impl Pc {
             }
             screen::STRIP => self.strip = m,
             screen::PAGE | screen::CARD => self.page = m,
+            screen::PLACE => self.places.push(m),
             screen::SAID => {
                 let text = get.str(MSG_MAX).unwrap();
                 self.said.push(String::from_utf8(text.to_vec()).unwrap());

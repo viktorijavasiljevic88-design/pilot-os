@@ -4,7 +4,12 @@
 
 use sender::sendcore::Scrub;
 
-const HIDDEN: &str = "[key hidden]";
+/// What stands in place of a text.
+fn hidden(text: &str) -> String {
+    let mut all = format!("[key hidden]{}", ".".repeat(text.len()));
+    all.truncate(text.len());
+    all
+}
 
 struct Dice(u64);
 
@@ -112,11 +117,13 @@ fn every_form_and_every_cut() {
             each(&|c| format!("&#X{};", hex(c).to_uppercase())),
         ];
         for form in &forms {
-            becomes(key, form, HIDDEN);
+            let hidden = hidden(form);
+            assert!(hidden.starts_with("[key hid") && hidden.len() == form.len());
+            becomes(key, form, &hidden);
             becomes(
                 key,
                 &format!("a {form}, {form}{form}\n"),
-                &format!("a {HIDDEN}, {HIDDEN}{HIDDEN}\n"),
+                &format!("a {hidden}, {hidden}{hidden}\n"),
             );
         }
         for last in [['+', '/'], ['-', '_']] {
@@ -126,22 +133,19 @@ fn every_form_and_every_cut() {
                 // The characters that hold only bits of the key.
                 let first = (before * 8).div_ceil(6);
                 let end = (before + key.len()) * 8 / 6;
-                let wanted = format!("{}{HIDDEN}{}", &coded[..first], &coded[end..]);
+                let parts = [&coded[..first], &coded[first..end], &coded[end..]];
+                let wanted = [parts[0], &hidden(parts[1]), parts[2]].concat();
                 becomes(key, &coded, &wanted);
                 // The same in a text of JSON, as PHP writes it, and in an address.
-                let first = coded[..first].replace('/', "\\/");
-                let end = &coded[end..].replace('/', "\\/");
-                becomes(
-                    key,
-                    &coded.replace('/', "\\/"),
-                    &format!("{first}{HIDDEN}{end}"),
-                );
+                let parts = parts.map(|part| part.replace('/', "\\/"));
+                let wanted = [&parts[0][..], &hidden(&parts[1]), &parts[2]].concat();
+                becomes(key, &parts.concat(), &wanted);
             }
         }
         let coded = base64(key.as_bytes(), ['+', '/']);
         let end = key.len() * 8 / 6;
         let address = coded[..end].replace('+', "%2B").replace('/', "%2F");
-        becomes(key, &address, HIDDEN);
+        becomes(key, &address, &hidden(&address));
     }
 }
 
@@ -182,7 +186,7 @@ fn the_beginning_of_a_key_at_the_end() {
         for (whole, form) in [(key, &key[..n]), (&hex[..], &hex[..n])] {
             let text = format!("key: {form}");
             let wanted = if n >= 8 {
-                format!("key: {HIDDEN}")
+                format!("key: {}", hidden(form))
             } else {
                 text.clone()
             };
@@ -194,7 +198,7 @@ fn the_beginning_of_a_key_at_the_end() {
         }
     }
     // What stands before the last beginning is judged first.
-    becomes(key, "abcabcdefghijklmnopabc", &format!("abc{HIDDEN}abc"));
+    becomes(key, "abcabcdefghijklmnopabc", "abc[key hidden]....abc");
 }
 
 /// Nothing is held back longer than needed: a program may wait for each line.

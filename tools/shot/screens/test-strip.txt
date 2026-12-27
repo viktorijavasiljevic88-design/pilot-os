@@ -1,6 +1,8 @@
 PILOT   RUNNING   start 2     world 0 running step 12 moment 57 saved 3 s ago  world 1 paused step 3 moment 4 saved 1 min ago
 record 1234-7f3a9c21d0b4e6f8    waiting 1       bank 12.34 of 100.00            TEST PICTURE: NO DOOR SENT THIS
-  step 12    -            running        run make
+ [1 Steps]   2 Waiting    3 Places    4 Record                  line 1 of 3
+
+> step 12    -            running        run make
   -          moment 57    back           (before: moment 58) the build broke after the second patch
   step 11    moment 58    exit 1         run printf 'a\x5cn'; false\x0a# a line break in a command shows
 
@@ -43,6 +45,4 @@ record 1234-7f3a9c21d0b4e6f8    waiting 1       bank 12.34 of 100.00            
 
 
 
-
-
-F12 = stop everything                                                                                               on for 100 s
+F12 = stop everything   Enter = the whole line   B = back to it   C = clear what was read                           on for 100 s

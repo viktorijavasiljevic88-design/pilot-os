@@ -5,7 +5,9 @@
 //! same key going up sends the code plus 0x80. The layout is the US one
 //! (section 13.2).
 //!
-//! What the table does not know, because nothing needs it yet:
+//! What the table does not know, because nothing needs it:
+//! - Keys that do nothing here: Tab, F1 to F12 (the kernel acts on F12 by
+//!   itself, section 7.1), left and right.
 //! - Ctrl and Alt are not followed. G with Ctrl held is still G.
 //! - The number block gives no digits and no arrows: that depends on Num
 //!   Lock, which is not followed. Its Enter, `/`, `*`, `-` and `+` work.
@@ -18,29 +20,40 @@ pub enum Key {
     Enter,
     Esc,
     Backspace,
-    Tab,
     Up,
     Down,
-    Left,
-    Right,
     PageUp,
     PageDown,
     Home,
     End,
-    Insert,
-    Delete,
-    /// F1 to F12, as 1 to 12. The kernel acts on F12 by itself (section 7.1).
-    F(u8),
+}
+
+impl Key {
+    /// Where the arrows and their like move to from line `at`, if `last` is
+    /// the last one and `page` of them are on the screen.
+    pub fn moves(self, at: usize, last: usize, page: usize) -> usize {
+        let to = match self {
+            Key::Up => at.saturating_sub(1),
+            Key::Down => at + 1,
+            Key::PageUp => at.saturating_sub(page),
+            Key::PageDown => at + page,
+            Key::Home => 0,
+            Key::End => last,
+            _ => at,
+        };
+        to.min(last)
+    }
 }
 
 // The codes 0x00 to 0x39 without and with Shift. 0 = no character there
-// (Ctrl 0x1d, the Shift keys 0x2a and 0x36, Alt 0x38).
+// (Tab 0x0f, Ctrl 0x1d, the Shift keys 0x2a and 0x36, Alt 0x38).
 const PLAIN: &[u8; 0x3A] =
-    b"\0\x1b1234567890-=\x08\tqwertyuiop[]\n\0asdfghjkl;'`\0\\zxcvbnm,./\0*\0 ";
+    b"\0\x1b1234567890-=\x08\0qwertyuiop[]\n\0asdfghjkl;'`\0\\zxcvbnm,./\0*\0 ";
 const SHIFT: &[u8; 0x3A] =
-    b"\0\x1b!@#$%^&*()_+\x08\tQWERTYUIOP{}\n\0ASDFGHJKL:\"~\0|ZXCVBNM<>?\0*\0 ";
+    b"\0\x1b!@#$%^&*()_+\x08\0QWERTYUIOP{}\n\0ASDFGHJKL:\"~\0|ZXCVBNM<>?\0*\0 ";
 
 /// What the keyboard has sent so far and still matters for the next code.
+#[derive(Default)]
 pub struct Keyboard {
     shift: u8,       // bit 0 = the left Shift key is down, bit 1 = the right one
     caps: bool,      // Caps Lock is on
@@ -50,16 +63,6 @@ pub struct Keyboard {
 }
 
 impl Keyboard {
-    pub const fn new() -> Keyboard {
-        Keyboard {
-            shift: 0,
-            caps: false,
-            caps_down: false,
-            extended: false,
-            skip: 0,
-        }
-    }
-
     /// Takes the next code. Gives a key if one went down.
     pub fn code(&mut self, code: u8) -> Option<Key> {
         if self.skip > 0 {
@@ -76,15 +79,10 @@ impl Keyboard {
             0xAA => self.shift &= !1,
             0xB6 => self.shift &= !2,
             0x3A => {
-                if !self.caps_down {
-                    self.caps = !self.caps;
-                }
+                self.caps ^= !self.caps_down;
                 self.caps_down = true;
             }
             0xBA => self.caps_down = false,
-            0x3B..=0x44 => return Some(Key::F(code - 0x3A)),
-            0x57 => return Some(Key::F(11)),
-            0x58 => return Some(Key::F(12)),
             0x4A => return Some(Key::Char(b'-')),
             0x4E => return Some(Key::Char(b'+')),
             _ => return self.character(code),
@@ -92,29 +90,19 @@ impl Keyboard {
         None
     }
 
-    /// The character keys, and the four keys that old tables keep among them.
+    /// The character keys, and the three keys that old tables keep among them.
     fn character(&self, code: u8) -> Option<Key> {
-        let plain = *PLAIN.get(usize::from(code))?;
+        let code = usize::from(code);
+        let plain = *PLAIN.get(code)?;
         // Caps Lock turns letters round and nothing else.
         let shifted = (self.shift != 0) != (self.caps && plain.is_ascii_lowercase());
-        match if shifted {
-            SHIFT[usize::from(code)]
-        } else {
-            plain
-        } {
+        match if shifted { SHIFT[code] } else { plain } {
             0 => None,
             0x1B => Some(Key::Esc),
             0x08 => Some(Key::Backspace),
-            b'\t' => Some(Key::Tab),
             b'\n' => Some(Key::Enter),
             character => Some(Key::Char(character)),
         }
-    }
-}
-
-impl Default for Keyboard {
-    fn default() -> Keyboard {
-        Keyboard::new()
     }
 }
 
@@ -127,13 +115,9 @@ fn extended_key(code: u8) -> Option<Key> {
         0x47 => Key::Home,
         0x48 => Key::Up,
         0x49 => Key::PageUp,
-        0x4B => Key::Left,
-        0x4D => Key::Right,
         0x4F => Key::End,
         0x50 => Key::Down,
         0x51 => Key::PageDown,
-        0x52 => Key::Insert,
-        0x53 => Key::Delete,
         _ => return None,
     })
 }

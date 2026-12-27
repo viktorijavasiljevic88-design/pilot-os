@@ -1,5 +1,6 @@
-//! The keyboard table (scan code set 1, US layout), and what the view does
-//! with a key: G while stopped asks the door, nothing else does anything yet.
+//! The keyboard table (scan code set 1, US layout), and the key G: while
+//! stopped it asks the door. What the other keys do is in lists.rs, cards.rs
+//! and typing.rs.
 
 mod common;
 #[path = "../../../crates/abi/tests/dice/mod.rs"]
@@ -11,97 +12,21 @@ use dice::Dice;
 use rt::Put;
 use screen::keys::{Key, Keyboard};
 
-// The codes of the keys that the tests press.
-const G: u8 = 0x22;
-const LEFT_SHIFT: u8 = 0x2A;
 const RIGHT_SHIFT: u8 = 0x36;
 const CAPS_LOCK: u8 = 0x3A;
-const F12: u8 = 0x58;
-/// A key going up sends its code plus this.
-const UP: u8 = 0x80;
-
-/// The US layout, written down a second time for the test: the code of each
-/// character key, its character, and its character with Shift.
-const LAYOUT: &[(u8, char, char)] = &[
-    (0x02, '1', '!'),
-    (0x03, '2', '@'),
-    (0x04, '3', '#'),
-    (0x05, '4', '$'),
-    (0x06, '5', '%'),
-    (0x07, '6', '^'),
-    (0x08, '7', '&'),
-    (0x09, '8', '*'),
-    (0x0A, '9', '('),
-    (0x0B, '0', ')'),
-    (0x0C, '-', '_'),
-    (0x0D, '=', '+'),
-    (0x10, 'q', 'Q'),
-    (0x11, 'w', 'W'),
-    (0x12, 'e', 'E'),
-    (0x13, 'r', 'R'),
-    (0x14, 't', 'T'),
-    (0x15, 'y', 'Y'),
-    (0x16, 'u', 'U'),
-    (0x17, 'i', 'I'),
-    (0x18, 'o', 'O'),
-    (0x19, 'p', 'P'),
-    (0x1A, '[', '{'),
-    (0x1B, ']', '}'),
-    (0x1E, 'a', 'A'),
-    (0x1F, 's', 'S'),
-    (0x20, 'd', 'D'),
-    (0x21, 'f', 'F'),
-    (0x22, 'g', 'G'),
-    (0x23, 'h', 'H'),
-    (0x24, 'j', 'J'),
-    (0x25, 'k', 'K'),
-    (0x26, 'l', 'L'),
-    (0x27, ';', ':'),
-    (0x28, '\'', '"'),
-    (0x29, '`', '~'),
-    (0x2B, '\\', '|'),
-    (0x2C, 'z', 'Z'),
-    (0x2D, 'x', 'X'),
-    (0x2E, 'c', 'C'),
-    (0x2F, 'v', 'V'),
-    (0x30, 'b', 'B'),
-    (0x31, 'n', 'N'),
-    (0x32, 'm', 'M'),
-    (0x33, ',', '<'),
-    (0x34, '.', '>'),
-    (0x35, '/', '?'),
-    (0x39, ' ', ' '),
-];
 
 /// The keys that are not characters: code, with 0xE0 before it or not, key.
 const OTHERS: &[(u8, bool, Key)] = &[
     (0x01, false, Key::Esc),
     (0x0E, false, Key::Backspace),
-    (0x0F, false, Key::Tab),
     (0x1C, false, Key::Enter),
     (0x1C, true, Key::Enter), // on the number block
     (0x47, true, Key::Home),
     (0x48, true, Key::Up),
     (0x49, true, Key::PageUp),
-    (0x4B, true, Key::Left),
-    (0x4D, true, Key::Right),
     (0x4F, true, Key::End),
     (0x50, true, Key::Down),
     (0x51, true, Key::PageDown),
-    (0x52, true, Key::Insert),
-    (0x53, true, Key::Delete),
-    (0x3B, false, Key::F(1)),
-    (0x3C, false, Key::F(2)),
-    (0x3D, false, Key::F(3)),
-    (0x3E, false, Key::F(4)),
-    (0x3F, false, Key::F(5)),
-    (0x40, false, Key::F(6)),
-    (0x41, false, Key::F(7)),
-    (0x42, false, Key::F(8)),
-    (0x43, false, Key::F(9)),
-    (0x44, false, Key::F(10)),
-    (0x57, false, Key::F(11)),
-    (0x58, false, Key::F(12)),
     // The number block: its signs work, whatever Num Lock says.
     (0x35, true, Key::Char(b'/')),
     (0x37, false, Key::Char(b'*')),
@@ -119,7 +44,7 @@ fn typed(keyboard: &mut Keyboard, codes: &[u8]) -> Vec<Key> {
 
 #[test]
 fn every_character_key_gives_its_character() {
-    let mut keyboard = Keyboard::new();
+    let mut keyboard = Keyboard::default();
     for &(code, plain, shifted) in LAYOUT {
         assert_eq!(
             typed(&mut keyboard, &[code, code | UP]),
@@ -138,7 +63,7 @@ fn every_character_key_gives_its_character() {
 
 #[test]
 fn other_keys_give_their_key() {
-    let mut keyboard = Keyboard::new();
+    let mut keyboard = Keyboard::default();
     for &(code, extended, key) in OTHERS {
         let codes: &[u8] = if extended {
             &[0xE0, code, 0xE0, code | UP]
@@ -173,7 +98,7 @@ fn codes_outside_the_table_give_nothing() {
             continue;
         }
         for extended in [false, true] {
-            let mut keyboard = Keyboard::new();
+            let mut keyboard = Keyboard::default();
             let codes: &[u8] = if extended { &[0xE0, code] } else { &[code] };
             let keys = typed(&mut keyboard, codes);
             assert_eq!(
@@ -187,7 +112,7 @@ fn codes_outside_the_table_give_nothing() {
 
 #[test]
 fn key_going_up_gives_nothing() {
-    let mut keyboard = Keyboard::new();
+    let mut keyboard = Keyboard::default();
     for code in 0x80..=0xFFu8 {
         if code == 0xE0 || code == 0xE1 {
             continue;
@@ -205,7 +130,7 @@ fn key_going_up_gives_nothing() {
 
 #[test]
 fn shift_holds_while_one_shift_key_is_down() {
-    let mut keyboard = Keyboard::new();
+    let mut keyboard = Keyboard::default();
     let codes = [
         LEFT_SHIFT,
         G,
@@ -223,7 +148,7 @@ fn shift_holds_while_one_shift_key_is_down() {
 
 #[test]
 fn caps_lock_turns_letters_round_and_nothing_else() {
-    let mut keyboard = Keyboard::new();
+    let mut keyboard = Keyboard::default();
     let one = 0x02;
     assert_eq!(typed(&mut keyboard, &[CAPS_LOCK, CAPS_LOCK | UP]), []);
     assert_eq!(
@@ -247,11 +172,11 @@ fn caps_lock_turns_letters_round_and_nothing_else() {
 
 #[test]
 fn codes_that_look_like_shift_after_e0_are_not_shift() {
-    // A keyboard sends 0xE0 0x2A before some keys, for example Insert.
-    let mut keyboard = Keyboard::new();
+    // A keyboard sends 0xE0 0x2A before some keys, for example Home.
+    let mut keyboard = Keyboard::default();
     assert_eq!(
-        typed(&mut keyboard, &[0xE0, 0x2A, 0xE0, 0x52, G]),
-        [Key::Insert, Key::Char(b'g')]
+        typed(&mut keyboard, &[0xE0, 0x2A, 0xE0, 0x47, G]),
+        [Key::Home, Key::Char(b'g')]
     );
     assert_eq!(typed(&mut keyboard, &[0xE0, 0x36, G]), [Key::Char(b'g')]);
     // And 0xE0 0xAA does not let a real Shift key go.
@@ -263,7 +188,7 @@ fn codes_that_look_like_shift_after_e0_are_not_shift() {
 
 #[test]
 fn pause_key_gives_nothing_and_disturbs_nothing() {
-    let mut keyboard = Keyboard::new();
+    let mut keyboard = Keyboard::default();
     let pause = [0xE1, 0x1D, 0x45, 0xE1, 0x9D, 0xC5];
     assert_eq!(typed(&mut keyboard, &pause), []);
     assert_eq!(typed(&mut keyboard, &[G]), [Key::Char(b'g')]);
@@ -282,11 +207,6 @@ fn pressed(view: &mut View, codes: &[u8], stops: u32) -> Vec<Do> {
         view.key(*code, stops, &mut no_random, &mut out);
     }
     out
-}
-
-/// Nothing in the first slice needs random bytes.
-fn no_random(_: &mut [u8]) {
-    panic!("the view asked for random bytes");
 }
 
 /// WANTGO (section 11): the door is to write GO into the record.
@@ -343,13 +263,15 @@ fn g_while_running_does_nothing() {
     assert_eq!(pressed(&mut view, &[G], 1), [want_go(1)]);
 }
 
+/// As long as no door has spoken, there is nobody to answer another key.
 #[test]
-fn no_other_key_does_anything_yet() {
+fn without_a_door_no_other_key_does_anything() {
     for open in [false, true] {
         for code in 0..=255u8 {
             for prefix in [&[][..], &[0xE0], &[LEFT_SHIFT]] {
                 let mut view = view();
                 view.gate(open);
+                let before = drawn(&view, 0);
                 assert_eq!(pressed(&mut view, prefix, 5), []);
                 let out = pressed(&mut view, &[code], 5);
                 let is_g = code == G && prefix != [0xE0] && !open;
@@ -358,6 +280,7 @@ fn no_other_key_does_anything_yet() {
                     if is_g { vec![want_go(5)] } else { vec![] },
                     "code {code:#04x} after {prefix:?}, gate open: {open}"
                 );
+                assert!(drawn(&view, 0) == before, "code {code:#04x}");
             }
         }
     }

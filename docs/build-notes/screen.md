@@ -4,6 +4,10 @@ Step "screen" of the workflow "first light": the owner's screen program with
 the strip, the stand-in for the port, and the tool that writes pictures of
 the screen.
 
+**These notes are about the first slice.** Since 27 December the rows 2 to 47 show the
+four views, the cards and the typing of keys: `step-3.md`, section 9. What is said here
+about the strip, the colours, the font and the picture tool still holds.
+
 ## 0. Read this first
 
 1. **It works on the real kernel, as the tree was at 18:28 UTC on 24 December
