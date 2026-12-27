@@ -92,6 +92,7 @@ The acceptance tests, with two inner computers and test servers (15 to 25 minute
 ```
 python3 tools/build.py test            builds the image with two worlds
 python3 bench/run.py T01 T07 T08 T09 T10     start and stop, a disk that hangs, damage, power cuts
+python3 world/build.py                       builds our Linux layer for the test bench: T11 needs it
 python3 bench/run.py T02 T03 T11 T21         root changes the running system, wrecks it, goes back; and a PC that sleeps
 python3 bench/run.py T06 T12 T13 T14 T15 T16 T17     what may leave: scrambled, asked, once, one total, no key, what was read, the list
 python3 tools/build.py full            builds the image with a small record

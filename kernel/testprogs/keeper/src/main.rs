@@ -39,7 +39,7 @@ const AT_CODE: u64 = 0x40_0000;
 
 global_asm!(
     ".section .rodata.world, \"a\"",
-    ".global world_code, job_plain, job_linux, job_random, job_count, job_inside, job_break, job_sleep, world_code_end",
+    ".global world_code, job_plain, job_linux, job_random, job_count, job_counted, job_inside, job_break, job_sleep, world_code_end",
     "world_code:",
     // rdi = where: write one byte in the flat view.
     "job_plain: mov byte ptr [rdi], 1",
@@ -83,7 +83,7 @@ global_asm!(
     "    jmp 9f",
     // Counts for ever, in rbx and at rdi.
     "job_count: inc rbx",
-    "    mov [rdi], rbx",
+    "job_counted: mov [rdi], rbx",
     "    jmp job_count",
     // As job_linux, but enters again and again.
     "job_inside: mov eax, 17",
@@ -123,6 +123,7 @@ unsafe extern "C" {
     static job_linux: u8;
     static job_random: u8;
     static job_count: u8;
+    static job_counted: u8;
     static job_inside: u8;
     static job_break: u8;
     static job_sleep: u8;
@@ -374,10 +375,12 @@ impl Keeper {
     fn time_and_back(&mut self) {
         let (then, _) = self.job(unsafe { &job_count }, |r| r.gpr[5] = flat(PLAIN));
         let at_moment = self.number(PLAIN);
+        // A real processor can be stopped between the two instructions: then the register is one ahead.
+        let ahead = u64::from(then.rip == job(unsafe { &job_counted }));
         self.is(
             "the register and the memory of a moment",
             then.gpr[1] as i64,
-            at_moment as i64,
+            (at_moment + ahead) as i64,
         );
 
         self.is("RUN for 30 ms", run_for(30 * MS), 0);
