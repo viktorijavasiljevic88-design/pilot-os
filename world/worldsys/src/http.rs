@@ -48,15 +48,16 @@
 //!
 //! # The socket calls
 //!
-//! They work on the two kinds of sockets that exist: a connection to a place
-//! (`Inet`), and one end of a `socketpair` (pipes.rs, `Pair`). Both have the
-//! trait `Socket` next to `files::Open`. What is not built is refused with
-//! the reason that Linux gives and is counted in `/proc/pilot/refused`:
-//! families and kinds of sockets, flags, options. `bind`, `listen` and
-//! `accept4` answer -38: no program outside this one could connect to it.
+//! They work on the three kinds of sockets that exist: one without another end
+//! (local.rs, `Lone`), a connection to a place (`Inet`), and one end of a pair
+//! (pipes.rs, `Pair`), which is also what a connection between two programs of
+//! the world is. All have the trait `Socket` next to `files::Open`. What is
+//! not built is refused with the reason that Linux gives and is counted in
+//! `/proc/pilot/refused`: families and kinds of sockets, flags, options.
 
-use crate::files::{self, IoVec, Kind, Open};
+use crate::files::{self, IoVec, Open};
 use crate::linux::*;
+use crate::local::{Lone, Name};
 use crate::mem::{self, Memory};
 use crate::msg::{Get, Put};
 use crate::{Errno, Ino, Io, OpenId, Pid, Res, Tid, WAIT, World, calls, pipes};
@@ -68,7 +69,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 pub const AF_UNIX: u32 = 1;
-const AF_INET: u32 = 2;
+pub const AF_INET: u32 = 2;
 const SOCK_STREAM: u32 = 1;
 const SOCK_NONBLOCK: u32 = O_NONBLOCK;
 const SOCK_CLOEXEC: u32 = O_CLOEXEC;
@@ -76,9 +77,9 @@ const IPPROTO_TCP: u32 = 6;
 const HTTP_PORT: u16 = 80;
 /// The first three bytes of the address of every place. The last one is its number.
 const NET: [u8; 3] = [10, 77, 0];
-/// The world itself has no address. `getsockname` of a connection shows this
-/// one (8.7). No place has it: their numbers go up to 63.
-const OWN_ADDRESS: [u8; 4] = [10, 77, 0, 254];
+/// The world itself has no address. `getsockname` of a connection to a place
+/// shows this one (8.7). No place has it: their numbers go up to 63.
+pub const OWN_ADDRESS: [u8; 4] = [10, 77, 0, 254];
 
 /// The longest head of a request, and the longest request with its body (8.7).
 const HEAD_MOST: usize = 16_384;
@@ -304,9 +305,9 @@ pub fn parse(bytes: &[u8]) -> Parsed {
 // Connections
 // ---------------------------------------------------------------------------
 
-/// One TCP socket of a program.
+/// One connection of a program to a place.
 struct Connection {
-    /// The place at the other end. 0 = not connected.
+    /// The place at the other end.
     place: u8,
     /// Its port at this end, for `getsockname`.
     port: u16,
@@ -338,9 +339,8 @@ struct Connection {
 #[derive(Default)]
 pub struct Http {
     connections: BTreeMap<u32, Connection>,
-    /// The number of the last connection, and the last port.
+    /// The number of the last connection.
     last: u32,
-    port: u16,
     /// How many requests were asked. For tests and the notes.
     pub asked: u64,
 }
@@ -350,7 +350,7 @@ impl Http {
         Http::default()
     }
 
-    /// How many sockets there are. For tests.
+    /// How many connections to places there are. For tests.
     pub fn count(&self) -> usize {
         self.connections.len()
     }
@@ -483,8 +483,50 @@ pub fn after_put_back(w: &mut World) {
     }
 }
 
-/// A TCP socket as an open file. What it is lies in `World.http`, because
-/// the answers of the door must find it too.
+/// The number of the place that has this address, if there is one (8.7).
+pub(crate) fn place_at(w: &World, ip: [u8; 4], port: u16) -> Option<u8> {
+    let known = |&(number, _, _): &(u8, _, _)| ip == [NET[0], NET[1], NET[2], number];
+    (port == HTTP_PORT && w.core.places.iter().any(known)).then_some(ip[3])
+}
+
+/// A socket (its node is `ino`) becomes a connection to a place. The step is
+/// that of the process that connects.
+pub(crate) fn to_place(
+    w: &mut World,
+    ino: Ino,
+    options: Options,
+    place: u8,
+    pid: Pid,
+) -> Result<Box<dyn Open>, Errno> {
+    let connection = Connection {
+        place,
+        port: w.local.free_port().ok_or(EADDRNOTAVAIL)?,
+        step: w.procs.get(pid).map_or(0, |p| p.step),
+        bytes: Vec::new(),
+        continued: false,
+        request: None,
+        id: 0,
+        asked: false,
+        got: 0,
+        answer: pipes::make_buffer(w),
+        ended: false,
+        error: 0,
+        no_read: false,
+        no_write: false,
+        moves: 0,
+    };
+    w.http.last = w.http.last.wrapping_add(1).max(1);
+    let number = w.http.last;
+    w.http.connections.insert(number, connection);
+    Ok(Box::new(Inet {
+        ino,
+        number,
+        options,
+    }))
+}
+
+/// A connection to a place as an open file. What it is lies in `World.http`,
+/// because the answers of the door must find it too.
 struct Inet {
     ino: Ino,
     number: u32,
@@ -502,9 +544,6 @@ impl Open for Inet {
         let Some(c) = w.http.connections.get_mut(&self.number) else {
             return Io::Fail(EBADF);
         };
-        if c.place == 0 {
-            return Io::Fail(ENOTCONN);
-        }
         match pipes::drain(&mut w.pipes, &mut w.mem.pages, c.answer, to) {
             n if n > 0 || to.is_empty() => Io::Done(n),
             _ if c.error != 0 => Io::Fail(core::mem::take(&mut c.error)),
@@ -517,7 +556,7 @@ impl Open for Inet {
         let Some(c) = w.http.connections.get_mut(&self.number) else {
             return Io::Fail(EBADF);
         };
-        if c.place == 0 || c.no_write {
+        if c.no_write {
             return Io::Fail(EPIPE);
         }
         if c.ended {
@@ -559,9 +598,6 @@ impl Open for Inet {
         let Some(c) = self.connection(w) else {
             return POLLNVAL;
         };
-        if c.place == 0 {
-            return POLLOUT | POLLHUP; // what Linux tells of a stream socket that was never connected
-        }
         let ended = c.ended || c.no_read;
         let mut bits = POLLOUT;
         if ended || pipes::waiting(&w.pipes, c.answer) > 0 {
@@ -612,7 +648,7 @@ impl Open for Inet {
     }
 
     fn pulse(&self, w: &World) -> u64 {
-        1 + self.connection(w).map_or(0, |c| c.moves)
+        2 + self.connection(w).map_or(0, |c| c.moves) // never the 1 of a socket before it is connected
     }
 
     fn label(&self, _w: &World) -> Vec<u8> {
@@ -622,15 +658,6 @@ impl Open for Inet {
     fn socket(&mut self) -> Option<&mut dyn Socket> {
         Some(self)
     }
-}
-
-/// `struct sockaddr_in` of Linux.
-fn address(ip: [u8; 4], port: u16) -> Vec<u8> {
-    let mut a = vec![0u8; 16];
-    a[..2].copy_from_slice(&(AF_INET as u16).to_le_bytes());
-    a[2..4].copy_from_slice(&port.to_be_bytes());
-    a[4..8].copy_from_slice(&ip);
-    a
 }
 
 impl Socket for Inet {
@@ -644,7 +671,6 @@ impl Socket for Inet {
         };
         match pipes::look(&w.pipes, &mut w.mem.pages, c.answer, to) {
             n if n > 0 => Io::Done(n),
-            _ if c.place == 0 => Io::Fail(ENOTCONN),
             _ if c.error != 0 => Io::Fail(core::mem::take(&mut c.error)),
             _ if c.ended || c.no_read => Io::Done(0),
             _ => Io::Wait,
@@ -659,9 +685,6 @@ impl Socket for Inet {
 
     fn shutdown(&mut self, w: &mut World, how: u32) -> Result<(), Errno> {
         let c = w.http.connections.get_mut(&self.number).ok_or(EBADF)?;
-        if c.place == 0 {
-            return Err(ENOTCONN);
-        }
         c.no_read |= how != 1;
         c.no_write |= how != 0;
         c.moves += 1;
@@ -674,12 +697,12 @@ impl Socket for Inet {
 
     fn address(&self, w: &World, other: bool) -> Result<Vec<u8>, Errno> {
         let c = self.connection(w).ok_or(EBADF)?;
-        match (c.place, other) {
-            (0, true) => Err(ENOTCONN),
-            (0, false) => Ok(address([0; 4], 0)),
-            (place, true) => Ok(address([NET[0], NET[1], NET[2], place], HTTP_PORT)),
-            (_, false) => Ok(address(OWN_ADDRESS, c.port)),
-        }
+        let name = if other {
+            Name::Inet([NET[0], NET[1], NET[2], c.place], HTTP_PORT)
+        } else {
+            Name::Inet(OWN_ADDRESS, c.port)
+        };
+        Ok(name.bytes())
     }
 
     fn take_error(&mut self, w: &mut World) -> Errno {
@@ -687,40 +710,6 @@ impl Socket for Inet {
             .connections
             .get_mut(&self.number)
             .map_or(0, |c| core::mem::take(&mut c.error))
-    }
-
-    fn connect(&mut self, w: &mut World, to: &[u8], pid: Pid) -> Result<(), Errno> {
-        if to.len() < 2 {
-            return Err(EINVAL);
-        }
-        if u16::from_le_bytes([to[0], to[1]]) as u32 != AF_INET {
-            return Err(EAFNOSUPPORT);
-        }
-        if to.len() < 16 {
-            return Err(EINVAL);
-        }
-        let port = u16::from_be_bytes([to[2], to[3]]);
-        let step = w.procs.get(pid).map_or(0, |p| p.step);
-        let c = w.http.connections.get_mut(&self.number).ok_or(EBADF)?;
-        if c.place != 0 {
-            return Err(EISCONN);
-        }
-        // "Any other address fails at once with network unreachable" (8.7).
-        let place = to[7];
-        let is_place = to[4..7] == NET
-            && port == HTTP_PORT
-            && w.core.places.iter().any(|(number, _, _)| *number == place);
-        if !is_place {
-            return Err(ENETUNREACH);
-        }
-        w.http.port = if w.http.port < 32_768 || w.http.port >= 60_999 {
-            32_768
-        } else {
-            w.http.port + 1
-        };
-        (c.place, c.port, c.step) = (place, w.http.port, step);
-        c.moves += 1;
-        Ok(())
     }
 
     fn options(&mut self) -> &mut Options {
@@ -759,16 +748,29 @@ pub trait Socket {
     fn send_room(&mut self, _w: &mut World, _set: Option<i32>) -> Option<i32> {
         None
     }
-    fn connect(&mut self, _w: &mut World, _to: &[u8], _pid: Pid) -> Result<(), Errno> {
-        Err(EISCONN) // the ends of a pair are joined from the start
+    /// The socket without another end, if this is one: only it can be bound,
+    /// listen, accept and connect.
+    fn lone(&mut self) -> Option<&mut Lone> {
+        None
     }
 }
 
 /// The options that a program has set on a socket: (level, name, value).
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Options {
     set: Vec<(u32, u32, i32)>,
 }
+
+impl Options {
+    /// Has the program set this option, and not to 0?
+    pub(crate) fn is_on(&self, (level, name): (u32, u32)) -> bool {
+        let mut set = self.set.iter();
+        set.any(|s| (s.0, s.1) == (level, name) && s.2 != 0)
+    }
+}
+
+/// SO_REUSEADDR, as `Options::is_on` takes it.
+pub(crate) const REUSE: (u32, u32) = (SOL_SOCKET, SO_REUSEADDR);
 
 const SOL_SOCKET: u32 = 1;
 const SO_REUSEADDR: u32 = 2;
@@ -789,9 +791,9 @@ const TCP_KEEPCNT: u32 = 6;
 /// The options that a program may set. Each asks for something that a world
 /// does anyway or that cannot happen in it, so keeping the value is all the
 /// work there is: bytes are never held back to be sent together (TCP_NODELAY);
-/// the other end is the door of this PC, which cannot vanish without a word
+/// the other end is in this PC and cannot vanish without a word
 /// (SO_KEEPALIVE and its times); no address of an old connection stays
-/// blocked (SO_REUSEADDR). The size of the buffer for reading (SO_RCVBUF)
+/// blocked (SO_REUSEADDR; `bind` looks at it for sockets that share one). The size of the buffer for reading (SO_RCVBUF)
 /// changes nothing for a pair on Linux either (unix(7)), and an answer of the
 /// door waits here whatever its size. Last value: what `getsockopt` shows
 /// before the option is set.
@@ -839,45 +841,8 @@ pub fn check_kind(w: &mut World, a: &[u64; 6], family: u32) -> Result<u32, Errno
     Ok(flags)
 }
 
-/// socket: a TCP socket, or "not supported" with the reason that fits (8.5).
-pub fn sys_socket(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
-    let flags = check_kind(w, a, AF_INET)?;
-    w.http.last = w.http.last.wrapping_add(1).max(1);
-    let number = w.http.last;
-    let answer = pipes::make_buffer(w);
-    let ino = w.files.make_nameless(Kind::Socket, 0o777);
-    w.files.node_mut(ino)?.opened = 1;
-    w.http.connections.insert(
-        number,
-        Connection {
-            place: 0,
-            port: 0,
-            step: 0,
-            bytes: Vec::new(),
-            continued: false,
-            request: None,
-            id: 0,
-            asked: false,
-            got: 0,
-            answer,
-            ended: false,
-            error: 0,
-            no_read: false,
-            no_write: false,
-            moves: 0,
-        },
-    );
-    let socket = Inet {
-        ino,
-        number,
-        options: Options::default(),
-    };
-    let id = files::install(w, Box::new(socket), O_RDWR | flags & O_NONBLOCK);
-    pipes::give_number(w, t, id, flags & O_CLOEXEC != 0)
-}
-
 /// Runs `f` with the socket behind a file number. ENOTSOCK if it is something else.
-fn with_socket<R>(
+pub(crate) fn with_socket<R>(
     w: &mut World,
     t: Tid,
     fd: u64,
@@ -887,7 +852,7 @@ fn with_socket<R>(
     socket_of(w, id, f)
 }
 
-fn socket_of<R>(
+pub(crate) fn socket_of<R>(
     w: &mut World,
     id: OpenId,
     f: impl FnOnce(&mut dyn Socket, &mut World) -> Result<R, Errno>,
@@ -901,22 +866,15 @@ fn socket_of<R>(
     })?
 }
 
-/// connect: to a place at once, to anything else never (8.7).
-pub fn sys_connect(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
-    let len = a[2] as u32 as usize;
-    if len > 128 {
-        return Err(EINVAL);
-    }
-    let space = w.space_of(t)?;
-    let mut to = vec![0u8; len];
-    mem::get(w, space, a[1], &mut to)?;
-    let pid = w.pid_of(t);
-    with_socket(w, t, a[0], |socket, w| socket.connect(w, &to, pid))?;
-    Ok(0)
-}
-
 /// Writes an answer whose room the program names: as much as fits, and the full length.
-fn put_sized(w: &mut World, t: Tid, to: u64, room_at: u64, bytes: &[u8], full: bool) -> Res {
+pub(crate) fn put_sized(
+    w: &mut World,
+    t: Tid,
+    to: u64,
+    room_at: u64,
+    bytes: &[u8],
+    full: bool,
+) -> Res {
     let space = w.space_of(t)?;
     let room = mem::read::<i32>(w, space, room_at)?;
     let room = usize::try_from(room).map_err(|_| EINVAL)?;
@@ -947,7 +905,11 @@ pub fn sys_getsockopt(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
                 SO_ERROR => return number(socket.take_error(w)),
                 SO_DOMAIN => return number(socket.family() as i32),
                 SO_PROTOCOL if socket.family() == AF_INET => return number(IPPROTO_TCP as i32),
-                SO_PROTOCOL | SO_ACCEPTCONN => return number(0),
+                SO_PROTOCOL => return number(0),
+                SO_ACCEPTCONN => {
+                    let listens = socket.lone().is_some_and(|lone| lone.listens());
+                    return number(listens as i32);
+                }
                 SO_SNDBUF => {
                     let room = socket.send_room(w, None);
                     return number(room.unwrap_or(pipes::PAIR_ROOM as i32));
@@ -1098,7 +1060,7 @@ struct MsgHdr {
 }
 
 /// recvmsg: like readv. No address and nothing beside the bytes comes with a
-/// message, because `sendmsg` is not built: nobody can send a file number.
+/// message, because `sendmsg` refuses to send anything else.
 pub fn sys_recvmsg(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
     let id = files::open_of(w, t, a[0] as i32)?;
     let space = w.space_of(t)?;
@@ -1113,23 +1075,39 @@ pub fn sys_recvmsg(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
 /// sendto: a write with flags. The address is not looked at: a stream is connected already.
 pub fn sys_sendto(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
     let id = files::open_of(w, t, a[0] as i32)?;
-    let flags = a[3] as u32;
-    check_flags(
-        w,
-        "send_flags",
-        flags,
-        MSG_DONTWAIT | MSG_NOSIGNAL | MSG_MORE,
-    )?;
-    socket_of(w, id, |_, _| Ok(()))?;
+    let how = send_how(w, id, a[3] as u32)?;
     let piece = IoVec {
         base: a[1],
         len: a[2],
     };
-    let how = files::WriteHow {
-        dont_wait: flags & MSG_DONTWAIT != 0,
-        no_signal: flags & MSG_NOSIGNAL != 0,
-    };
     files::write_pieces(w, t, id, &[piece], None, how)
 }
 
-crate::not_yet!(sys_bind, sys_accept4, sys_listen);
+/// The flags of sendto and sendmsg, for a file number that must be a socket.
+fn send_how(w: &mut World, id: OpenId, flags: u32) -> Result<files::WriteHow, Errno> {
+    let known = MSG_DONTWAIT | MSG_NOSIGNAL | MSG_MORE;
+    check_flags(w, "send_flags", flags, known)?;
+    socket_of(w, id, |_, _| Ok(()))?;
+    Ok(files::WriteHow {
+        dont_wait: flags & MSG_DONTWAIT != 0,
+        no_signal: flags & MSG_NOSIGNAL != 0,
+    })
+}
+
+/// sendmsg: like writev with flags. What a program wants to send beside the
+/// bytes, for example a file number, is refused and counted.
+pub fn sys_sendmsg(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
+    let id = files::open_of(w, t, a[0] as i32)?;
+    let space = w.space_of(t)?;
+    let head: MsgHdr = mem::read(w, space, a[1])?;
+    if head.control != 0 && head.control_len != 0 {
+        // `struct cmsghdr`: the length (8 bytes), the level and the kind (4 each).
+        let kind: [u32; 2] = mem::read(w, space, head.control.wrapping_add(8))?;
+        let code = (kind[0] as u64) << 16 | kind[1] as u64;
+        calls::refused_code(w, "sendmsg_beside", code);
+        return Err(EINVAL);
+    }
+    let how = send_how(w, id, a[2] as u32)?;
+    let pieces = files::pieces_at(w, t, head.pieces, head.count)?;
+    files::write_pieces(w, t, id, &pieces, None, how)
+}

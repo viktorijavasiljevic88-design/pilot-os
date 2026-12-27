@@ -1079,6 +1079,13 @@ pub fn changed(w: &mut World) {
 /// The world's own clock, in nanoseconds. It never jumps back.
 pub fn now(w: &mut World) -> u64 {
     let (kernel, _) = w.k.time();
+    if w.info().epoch != w.core.seen_epoch {
+        // The world was put back in the middle of a round, and the loop has
+        // not seen it yet: `kernel` is of another day. The clock stands still
+        // until `after_put_back`. (Look only after the time was read: a
+        // put-back between the two must not be missed.)
+        w.core.clock_add = w.core.clock_last as i64 - kernel as i64;
+    }
     let shown = (kernel as i64)
         .saturating_add(w.core.clock_add)
         .max(w.core.clock_last as i64) as u64;

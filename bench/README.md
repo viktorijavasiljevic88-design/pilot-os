@@ -105,7 +105,8 @@ with the PC's: check 5).
 W03 uses the image `out/node-slice/`: a world of 1 GB with Node and npm, in a PC
 with 2,048 MB. It is `tests/w03_node_works.py`. There is no network, so the test
 makes a small package itself and installs it. The power fails while a Node
-program counts, and the program must go on and lose no number.
+program counts and a web server runs. Both must go on: the program loses no
+number, and the server gives the next visitor the next one.
 
 Its broken build is `bad_wx` (memory that is writable and runnable at once is
 refused, and Node needs it: check 1).

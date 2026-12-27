@@ -92,6 +92,9 @@ note (8.2). If a signal ends the wait, the call gives the count.
 `socketpair`, `shutdown`, `recvfrom`, `recvmsg`, `sendto`, `getsockopt`,
 `setsockopt`, `getsockname`, `getpeername`. `bind`, `listen` and `accept4`
 still answer -38: nothing could connect to a program in a world.
+**Later (27 December):** programs of one world reach each other now, on
+127.0.0.1 and through Unix sockets (8.7, `worldsys/src/local.rs`). So a server
+in a world works, for example Express. Check c of N20 has a part for it.
 
 **Fewer page faults.** A program that fills memory in order gets up to 16 pages
 ahead (`mem::take_ahead`). An install went from 19,500 faults to 4,950.

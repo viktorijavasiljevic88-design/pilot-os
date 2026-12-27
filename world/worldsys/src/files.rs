@@ -249,6 +249,9 @@ pub enum Kind {
     /// A socket. It has no name; its one open file points to it, and `fstat`
     /// shows its number. It cannot be opened through a path.
     Socket,
+    /// The name that `bind` has given to a Unix socket. `connect` finds the
+    /// socket by the number of this node (local.rs).
+    SocketName,
     /// The nameless node behind eventfd and epoll (`ANON`).
     Anon,
     /// `/proc/PID/cwd`: a link that leads straight to a node, whatever its path is now.
@@ -384,7 +387,7 @@ fn dtype(kind: &Kind) -> u8 {
         Kind::Link(_) | Kind::SelfLink | Kind::Cwd(_) => DT_LNK,
         Kind::Device(_) => DT_CHR,
         Kind::Pipe(_) => DT_FIFO,
-        Kind::Socket => DT_SOCK,
+        Kind::Socket | Kind::SocketName => DT_SOCK,
         Kind::File { .. } | Kind::Text(_) | Kind::Mem(_) | Kind::Anon => DT_REG,
     }
 }
@@ -628,6 +631,7 @@ impl Files {
                 (dev, nlink) = (DEV_SOCKET, 1);
                 (S_IFSOCK, 0, 0, 0)
             }
+            Kind::SocketName => (S_IFSOCK, 0, 0, 0),
             Kind::Anon => {
                 dev = DEV_ANON;
                 (0, 0, 0, 0)
@@ -1830,6 +1834,16 @@ pub fn with_open<R>(
     Ok(result)
 }
 
+/// Puts another object behind an open file: a socket becomes something else
+/// when it is connected (local.rs). Its holders, its flags and its place in
+/// epoll sets stay. The old object is not closed.
+pub fn exchange(w: &mut World, id: OpenId, open: Box<dyn Open>) {
+    if let Some(seat) = w.files.seat_mut(id) {
+        seat.open = Some(open);
+    }
+    crate::core::changed(w);
+}
+
 /// Reads from an open file. EBADF if it was not opened for reading.
 pub fn read(w: &mut World, id: OpenId, at: Option<u64>, to: &mut [u8]) -> Io {
     let flags = flags(w, id);
@@ -2494,7 +2508,7 @@ pub fn open_node(w: &mut World, ino: Ino, flags: u32) -> Result<OpenId, Errno> {
         Kind::Text(source) => What::Text(*source),
         Kind::Mem(pid) => What::Mem(*pid),
         Kind::Pipe(pipe) => What::Pipe(*pipe),
-        Kind::Socket | Kind::Anon => return Err(ENXIO),
+        Kind::Socket | Kind::SocketName | Kind::Anon => return Err(ENXIO),
     };
     let truncate = matches!(what, What::File) && flags & O_TRUNC != 0;
     let open: Box<dyn Open> = match what {
@@ -2743,7 +2757,7 @@ fn give_fd(w: &mut World, t: Tid, id: OpenId, cloexec: bool, from: usize) -> Res
 
 /// EMFILE if the process has no file number left. Asked before anything is
 /// made, so a call that fails for this reason has changed nothing.
-fn need_free_fd(w: &mut World, t: Tid) -> Result<(), Errno> {
+pub(crate) fn need_free_fd(w: &mut World, t: Tid) -> Result<(), Errno> {
     with_fds(w, t, |fds| {
         let free = (0..FDS_MOST).any(|fd| fds.slots.get(fd).is_none_or(|s| s.is_none()));
         if free { Ok(()) } else { Err(EMFILE) }
@@ -3438,6 +3452,29 @@ fn free_spot(w: &World, from: Ino, path: &[u8]) -> Result<Spot, Errno> {
         return Err(ENOENT);
     }
     Ok(spot)
+}
+
+/// Makes the node of a Unix socket at `path`, for `bind`.
+pub(crate) fn make_socket_name(w: &mut World, t: Tid, path: &[u8]) -> Result<Ino, Errno> {
+    let fs = fs_of(w, t)?;
+    let spot = free_spot(w, fs.cwd, path)?;
+    if spot.slash {
+        return Err(ENOENT);
+    }
+    let now = stamp(w);
+    let mode = (0o777 & !fs.umask) as u16;
+    w.files
+        .make(spot.dir, &spot.name, Kind::SocketName, mode, now)
+}
+
+/// The node of the Unix socket at `path`, for `connect`.
+pub(crate) fn socket_name(w: &mut World, t: Tid, path: &[u8]) -> Result<Ino, Errno> {
+    let cwd = fs_of(w, t)?.cwd;
+    let ino = look_node(w, cwd, path, Follow::Yes)?;
+    match w.files.node(ino)?.kind {
+        Kind::SocketName => Ok(ino),
+        _ => Err(ECONNREFUSED), // a name, but no socket behind it, as on Linux
+    }
 }
 
 pub fn sys_mkdir(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {

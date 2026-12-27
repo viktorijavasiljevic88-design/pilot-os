@@ -13,7 +13,7 @@ the same command runs on this Linux in a private copy of the same seed
 
   a  node            `node --version`, a one-line script, a script from a pipe: as on Linux
   b  npm             `npm --version` and what npm has read of its settings: as on Linux
-  c  parts           parts.js: timers, promises, files, streams, child processes, worker threads,
+  c  parts           parts.js: timers, promises, files, streams, child processes, worker threads, servers,
                      signals, memory, modules: as on Linux
   d  network         what 8.7 says about places, names and other addresses, and what the door gets
   e  install         `npm install` and `npm test` for the project of appendix A: exit code 0,

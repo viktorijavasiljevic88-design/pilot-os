@@ -50,6 +50,8 @@ pub const EPROTONOSUPPORT: i32 = 93;
 pub const ESOCKTNOSUPPORT: i32 = 94;
 pub const EOPNOTSUPP: i32 = 95;
 pub const EAFNOSUPPORT: i32 = 97;
+pub const EADDRINUSE: i32 = 98;
+pub const EADDRNOTAVAIL: i32 = 99;
 pub const ENETUNREACH: i32 = 101;
 pub const ECONNRESET: i32 = 104;
 pub const EISCONN: i32 = 106;
@@ -92,8 +94,10 @@ pub const CALL_NAMES: &[(u64, &str)] = &[
     (40, "sendfile"),
     (41, "socket"),
     (42, "connect"),
+    (43, "accept"),
     (44, "sendto"),
     (45, "recvfrom"),
+    (46, "sendmsg"),
     (47, "recvmsg"),
     (48, "shutdown"),
     (49, "bind"),
@@ -156,6 +160,7 @@ pub const CALL_NAMES: &[(u64, &str)] = &[
     (229, "clock_getres"),
     (230, "clock_nanosleep"),
     (231, "exit_group"),
+    (232, "epoll_wait"),
     (233, "epoll_ctl"),
     (234, "tgkill"),
     (257, "openat"),

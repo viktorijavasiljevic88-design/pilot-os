@@ -12,7 +12,8 @@ against `docs/first-version.md`.
    programs. `python3 bench/run.py W02` shows it.
 2. **Node and npm run on our own kernel**, unchanged, in a world of 1 GB:
    `python3 bench/run.py W03`. There is no network yet, so npm installs only
-   what is in the world already.
+   what is in the world already. A web server in the world goes on after a
+   power cut, too.
 3. The door still has no rules and no places. Nothing can leave the PC. The
    three senders and the program for the network are not in any image yet.
 4. One tool makes every disk now: `tools/image`. `tools/firstmoment` is gone.
@@ -150,8 +151,9 @@ All are answered in the plan.
 
 ## 6. Not tested, and known limits
 
-- Only QEMU 8.2.2 without hardware help, with one kind of disk. Never a real
-  PC, never KVM, never Windows or macOS as the host.
+- Only QEMU without hardware help, with one kind of disk. T00, W00, W01, W02
+  and W03 passed with version 8.2.2 and with version 11.0.3. Never a real PC,
+  never KVM, never Windows or macOS as the host.
 - "Power cut" in the bench means that QEMU is killed. What the computer below
   has taken is then safe, so this does not test the flushes. The simulation
   does: `floorsim cuts` loses and tears blocks that were not flushed.

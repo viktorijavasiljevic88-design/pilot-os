@@ -12,7 +12,7 @@ three with a kept connection: 200 200 200
 forty at once: 40
 nobody listens there: {"status":502,"words":"Never left","text":"{\"never_left\":\"no connection to dead.test\"}"}
 not a place, a name: ENOTFOUND
-not a place, an address: ENETUNREACH ENETUNREACH ENETUNREACH
+not a place, an address: ENETUNREACH ECONNREFUSED ENETUNREACH
 a place, another port: ENETUNREACH
 IPv6: EAFNOSUPPORT
 the ends of a connection: 10.77.0.2 80 IPv4 10.77.0.254 true

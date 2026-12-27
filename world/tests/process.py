@@ -31,6 +31,7 @@ numbers, no times): they print whether a value is right.
 """
 
 import argparse
+import difflib
 import importlib.util
 import random
 import shutil
@@ -57,6 +58,14 @@ def say(message):
 
 def die(message):
     sys.exit(f"process.py: {message}")
+
+
+def lines_that_differ(linux, world, most=60):
+    """What Linux (-) and the world (+) printed differently, with one line around it."""
+    lines = [text.decode(errors="replace").splitlines() for text in (linux, world)]
+    found = list(difflib.unified_diff(*lines, "Linux", "world", lineterm="", n=1))
+    more = [f"... and {len(found) - most} lines more"] if len(found) > most else []
+    return "\n    ".join([""] + found[:most] + more)
 
 
 def test_tool():
@@ -174,7 +183,7 @@ def main():
                 parts.append("plain: the output is longer than 8,000 bytes; make the program print less")
                 ok = False
             elif done["text"] != output or done["exit"] != code:
-                parts.append(f"plain DIFFERENT. Linux: exit {code} {test.short(output, 2000)}  world: exit {done['exit']} {test.short(done['text'], 2000)}")
+                parts.append(f"plain DIFFERENT. Exit code on Linux {code}, in the world {done['exit']}{lines_that_differ(output, done['text'])}")
                 ok = False
             else:
                 parts.append(f"plain SAME ({done['seconds']:.1f} s, {done['calls']} kernel calls)")
@@ -190,7 +199,7 @@ def main():
                     parts.append("shaken NO ANSWER: " + shakes[name].why())
                     ok = False
                 elif done_shaken["text"] != output or done_shaken["exit"] != code:
-                    parts.append(f"shaken DIFFERENT: exit {done_shaken['exit']} {test.short(done_shaken['text'], 2000)}")
+                    parts.append(f"shaken DIFFERENT: exit code {done_shaken['exit']}{lines_that_differ(output, done_shaken['text'])}")
                     ok = False
                 else:
                     parts.append(f"shaken SAME ({end.get('shakes', 0) if end else 0} times)")
@@ -211,7 +220,7 @@ def main():
                     elif job["ok"] != 1 or job["job"] != 0 or job["exit"] != code:
                         failures.append(f"{what}: the job ended with ok {job['ok']}, job {job['job']}, exit code {job['exit']}: {test.short(job['text'], 300)}")
                     elif read["text"] != output:
-                        failures.append(f"{what}: the output file differs: {test.short(read['text'], 2000)}")
+                        failures.append(f"{what}: the output file differs:{lines_that_differ(output, read['text'])}")
                 if failures:
                     parts.append(f"back {args.back - len(failures)} of {args.back} (seed {setup.seed}). First failure: {failures[0]}")
                     ok = False

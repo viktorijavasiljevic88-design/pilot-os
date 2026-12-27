@@ -19,6 +19,8 @@
 //! other reads. Node joins every child process to itself with such pairs. A
 //! pair is two pipes, one for each direction (`Pair`). It can do what a pipe
 //! cannot: close one direction (`shutdown`), and the socket calls of http.rs.
+//! A connection between two programs of the world is such a pair too
+//! (local.rs), and then its ends have addresses.
 //!
 //! # Waiting (contract, 8.2 and 14.3)
 //!
@@ -47,10 +49,11 @@
 //! off after one event, until EPOLL_CTL_MOD.
 
 use crate::files::{self, Kind, Open};
-use crate::http::{self, AF_UNIX, Options, Socket};
+use crate::http::{self, AF_INET, AF_UNIX, Options, Socket};
 use crate::linux::*;
+use crate::local::Name;
 use crate::mem::{self, Memory, PAGE};
-use crate::{Errno, Ino, Io, OpenId, Res, Tid, WAIT, World};
+use crate::{Errno, Ino, Io, OpenId, Pid, Res, Tid, WAIT, World};
 use alloc::boxed::Box;
 use alloc::collections::VecDeque;
 use alloc::format;
@@ -95,6 +98,8 @@ struct Pipe {
     /// A pair of sockets: the other end was closed with bytes in it that it
     /// never read. The next read tells that once, as "connection reset".
     reset: bool,
+    /// TCP: the same, but it stays: this connection is gone in both directions.
+    cut: bool,
     /// Count up when bytes came in (or the last writer went), and when bytes
     /// went out (or the last reader went). For edge-triggered epoll.
     filled: u64,
@@ -216,6 +221,7 @@ impl Pipes {
             writers: 0,
             users: 0,
             reset: false,
+            cut: false,
             filled: 0,
             drained: 0,
         });
@@ -527,8 +533,8 @@ fn give_two_numbers(w: &mut World, t: Tid, open: [OpenId; 2], cloexec: bool, at:
 /// How many bytes wait in one direction of a pair at most: what Linux gives a socket.
 pub const PAIR_ROOM: usize = 212_992;
 
-/// One end of a pair of sockets (AF_UNIX, SOCK_STREAM).
-struct Pair {
+/// One end of a pair of stream sockets.
+pub(crate) struct Pair {
     ino: Ino,
     /// The pipe that this end reads from, and the one that it writes to.
     from: usize,
@@ -536,9 +542,54 @@ struct Pair {
     /// shutdown: this end reads no more, writes no more.
     no_read: bool,
     no_write: bool,
-    /// The process that made the pair (SO_PEERCRED).
-    maker: crate::Pid,
+    /// TCP: this end has written after the other one was closed, and the
+    /// error that its program does not know yet (0 = none).
+    late: bool,
+    error: Errno,
+    /// The addresses of this end and of the other one.
+    names: [Name; 2],
+    /// The process at the other end (SO_PEERCRED).
+    peer: Pid,
     options: Options,
+}
+
+impl Pair {
+    fn is_tcp(&self) -> bool {
+        self.names[0].family() == AF_INET
+    }
+
+    /// The writer hears that nobody reads any more.
+    fn read_no_more(&self, w: &mut World) {
+        if let Some(pipe) = w.pipes.get_mut(self.from) {
+            pipe.readers -= 1;
+            pipe.drained += 1;
+        }
+    }
+
+    /// TCP: nothing goes through this connection any more.
+    fn is_gone(&self, w: &World) -> bool {
+        self.is_tcp() && (self.late || w.pipes.get(self.from).is_none_or(|p| p.cut))
+    }
+
+    /// Closes this end. `reset`: the other end shall find "connection reset"
+    /// after the last byte; it does too if bytes of it were not read.
+    pub(crate) fn leave(&mut self, w: &mut World, mut reset: bool) {
+        let _ = self.shutdown(w, 2);
+        if self.is_tcp() {
+            self.read_no_more(w);
+        }
+        if let Some(from) = w.pipes.pipes.get_mut(self.from).and_then(|p| p.as_mut()) {
+            reset |= from.len > 0;
+            from.free(&mut w.mem.pages); // nobody can read them any more
+        }
+        if let Some(to) = w.pipes.get_mut(self.to) {
+            (to.reset, to.cut) = (reset, reset);
+        }
+        leave_pipe(w, self.from);
+        leave_pipe(w, self.to);
+        files::let_go(w, self.ino);
+        crate::core::changed(w);
+    }
 }
 
 impl Open for Pair {
@@ -561,14 +612,28 @@ impl Open for Pair {
     }
 
     fn write(&mut self, w: &mut World, _at: Option<u64>, from: &[u8]) -> Io {
+        if self.is_tcp() {
+            match self.take_error(w) {
+                0 => {}
+                e => return Io::Fail(e),
+            }
+        }
+        let gone = self.is_gone(w);
         let Some(pipe) = w.pipes.pipes.get_mut(self.to).and_then(|p| p.as_mut()) else {
             return Io::Fail(EBADF);
         };
-        if self.no_write || pipe.readers == 0 {
+        let nobody = pipe.readers == 0;
+        if self.no_write || gone || nobody && !self.is_tcp() {
             return Io::Fail(EPIPE);
         }
         if from.is_empty() {
             return Io::Done(0);
+        }
+        if nobody {
+            // TCP learns only from the answer to these bytes that the other end was closed.
+            (self.late, self.error) = (true, EPIPE);
+            pipe.drained += 1;
+            return Io::Done(from.len());
         }
         if pipe.len >= pipe.room {
             return Io::Wait;
@@ -588,8 +653,10 @@ impl Open for Pair {
         let (Some(from), Some(to)) = (w.pipes.get(self.from), w.pipes.get(self.to)) else {
             return POLLNVAL;
         };
+        let (tcp, gone) = (self.is_tcp(), self.is_gone(w));
         let ended = from.writers == 0 || self.no_read;
-        let told = self.no_write || to.readers == 0;
+        // TCP: that the other end was closed is known here only as the end of its bytes.
+        let told = self.no_write || gone || !tcp && to.readers == 0;
         let mut bits = 0;
         if from.len > 0 || ended {
             bits |= POLLIN;
@@ -600,11 +667,11 @@ impl Open for Pair {
         if ended && told {
             bits |= POLLHUP;
         }
-        if from.reset {
+        if from.reset || self.error != 0 {
             bits |= POLLERR;
         }
         // Writable while at least three quarters are free, as on Linux.
-        if to.len * 4 <= to.room {
+        if to.len * 4 <= to.room || tcp && told {
             bits |= POLLOUT;
         }
         bits
@@ -630,23 +697,15 @@ impl Open for Pair {
     }
 
     fn close(&mut self, w: &mut World) {
-        // What the other end wrote and nobody read: the other end hears of it.
-        let unread = w.pipes.get(self.from).is_some_and(|p| p.len > 0);
-        let _ = self.shutdown(w, 2);
-        if let Some(to) = w.pipes.get_mut(self.to) {
-            to.reset = unread;
-        }
-        leave_pipe(w, self.from);
-        leave_pipe(w, self.to);
-        files::let_go(w, self.ino);
-        crate::core::changed(w);
+        self.leave(w, false);
     }
 
     fn pulse(&self, w: &World) -> u64 {
         let (Some(from), Some(to)) = (w.pipes.get(self.from), w.pipes.get(self.to)) else {
             return 0;
         };
-        1 + from.filled + to.drained
+        // Never the 1 that a socket has before it is connected (local.rs).
+        2 + from.filled + to.drained
     }
 
     fn label(&self, _w: &World) -> Vec<u8> {
@@ -660,7 +719,7 @@ impl Open for Pair {
 
 impl Socket for Pair {
     fn family(&self) -> u32 {
-        AF_UNIX
+        self.names[0].family()
     }
 
     fn peek(&mut self, w: &mut World, to: &mut [u8]) -> Io {
@@ -685,9 +744,9 @@ impl Socket for Pair {
     fn shutdown(&mut self, w: &mut World, how: u32) -> Result<(), Errno> {
         if how != 1 && !self.no_read {
             self.no_read = true;
-            if let Some(pipe) = w.pipes.get_mut(self.from) {
-                pipe.readers -= 1;
-                pipe.drained += 1;
+            // TCP does not tell the other end, which may write on (`leave` does it).
+            if !self.is_tcp() {
+                self.read_no_more(w);
             }
         }
         if how != 0 && !self.no_write {
@@ -700,13 +759,20 @@ impl Socket for Pair {
         Ok(())
     }
 
-    /// Neither end has a name: the address is only the family.
-    fn address(&self, _w: &World, _other: bool) -> Result<Vec<u8>, Errno> {
-        Ok((AF_UNIX as u16).to_le_bytes().to_vec())
+    fn address(&self, _w: &World, other: bool) -> Result<Vec<u8>, Errno> {
+        Ok(self.names[other as usize].bytes())
     }
 
-    fn peer(&self) -> Option<crate::Pid> {
-        Some(self.maker)
+    fn take_error(&mut self, w: &mut World) -> Errno {
+        let from = w.pipes.get_mut(self.from);
+        match from.is_some_and(|p| core::mem::take(&mut p.reset)) {
+            true => ECONNRESET,
+            false => core::mem::take(&mut self.error),
+        }
+    }
+
+    fn peer(&self) -> Option<Pid> {
+        (!self.is_tcp()).then_some(self.peer)
     }
 
     fn send_room(&mut self, w: &mut World, set: Option<i32>) -> Option<i32> {
@@ -723,6 +789,45 @@ impl Socket for Pair {
     }
 }
 
+/// Makes two ends that are joined to each other. The first one lives in the
+/// node `ino`, the other one in a new node. `names` and `pids`: the address
+/// and the process of each.
+pub(crate) fn join(
+    w: &mut World,
+    ino: Ino,
+    names: [Name; 2],
+    pids: [Pid; 2],
+    options: Options,
+) -> [Pair; 2] {
+    let pipes = [w.pipes.make(PAIR_ROOM), w.pipes.make(PAIR_ROOM)];
+    for pipe in pipes {
+        let pipe = w.pipes.get_mut(pipe).unwrap();
+        (pipe.readers, pipe.writers, pipe.users) = (1, 1, 2);
+    }
+    let other = w.files.make_nameless(Kind::Socket, 0o777);
+    if let Ok(node) = w.files.node_mut(other) {
+        node.opened = 1;
+    }
+    let end = |ino, from, to, names, peer, options| Pair {
+        ino,
+        from,
+        to,
+        no_read: false,
+        no_write: false,
+        late: false,
+        error: 0,
+        names,
+        peer,
+        options,
+    };
+    let [near, far] = names;
+    let back = [far.clone(), near.clone()];
+    [
+        end(ino, pipes[0], pipes[1], [near, far], pids[1], options),
+        end(other, pipes[1], pipes[0], back, pids[0], Options::default()),
+    ]
+}
+
 /// socketpair: two ends that are joined to each other. Only the kind that
 /// Linux has too: AF_UNIX. Here only streams.
 pub fn sys_socketpair(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
@@ -732,27 +837,12 @@ pub fn sys_socketpair(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
     if used + 2 > files::FDS_MOST {
         return Err(EMFILE);
     }
-    let pipes = [w.pipes.make(PAIR_ROOM), w.pipes.make(PAIR_ROOM)];
-    for pipe in pipes {
-        let pipe = w.pipes.get_mut(pipe).unwrap();
-        (pipe.readers, pipe.writers, pipe.users) = (1, 1, 2);
-    }
-    let ends = [(pipes[0], pipes[1]), (pipes[1], pipes[0])].map(|(from, to)| {
-        let ino = w.files.make_nameless(Kind::Socket, 0o777);
-        if let Ok(node) = w.files.node_mut(ino) {
-            node.opened = 1;
-        }
-        let end = Pair {
-            ino,
-            from,
-            to,
-            no_read: false,
-            no_write: false,
-            maker: pid,
-            options: Options::default(),
-        };
-        files::install(w, Box::new(end), O_RDWR | flags & O_NONBLOCK)
-    });
+    let ino = w.files.make_nameless(Kind::Socket, 0o777);
+    w.files.node_mut(ino)?.opened = 1;
+    let nobody = || Name::Unix(Vec::new());
+    let names = [nobody(), nobody()];
+    let ends = join(w, ino, names, [pid, pid], Options::default())
+        .map(|end| files::install(w, Box::new(end), O_RDWR | flags & O_NONBLOCK));
     give_two_numbers(w, t, ends, flags & O_CLOEXEC != 0, a[3])
 }
 
@@ -1169,6 +1259,11 @@ pub fn sys_epoll_pwait(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
     let space = w.space_of(t)?;
     mem::put(w, space, events_at, &out)?;
     Ok(found.len() as i64)
+}
+
+/// epoll_wait: the same without a signal mask.
+pub fn sys_epoll_wait(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
+    sys_epoll_pwait(w, t, &[a[0], a[1], a[2], a[3], 0, 0])
 }
 
 /// poll: which of these file numbers can be read or written now? It waits up

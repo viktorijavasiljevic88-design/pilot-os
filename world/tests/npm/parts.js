@@ -6,6 +6,8 @@ const assert = require('assert');
 const cp = require('child_process');
 const crypto = require('crypto');
 const fs = require('fs');
+const http = require('http');
+const net = require('net');
 const os = require('os');
 const path = require('path');
 const zlib = require('zlib');
@@ -19,7 +21,7 @@ const say = (...words) => console.log(...words);
 if (!isMainThread) return worker(workerData);
 if (process.argv[2] === 'child') return child();
 
-const parts = { timers, files, streams, children, threads, signals, memory, modules };
+const parts = { timers, files, streams, children, threads, servers, signals, memory, modules };
 
 (async () => {
   const wanted = process.argv.slice(2);
@@ -218,6 +220,59 @@ function worker({ n, shared }) {
   const text = fs.readFileSync(__filename);
   parentPort.postMessage({ n, x, text: sum(text) });
   if (n === 5) process.exit(9);
+}
+
+// Servers on 127.0.0.1, asked by this program and by others (contract, 8.7).
+async function servers() {
+  const listening = (server, ...where) => new Promise((ok, no) => server.once('error', no).listen(...where, ok));
+  const closed = (server) => new Promise((done) => { server.close(done); server.closeAllConnections?.(); });
+  const web = http.createServer(async (asks, answers) => {
+    const parts = [];
+    for await (const part of asks) parts.push(part);
+    const body = Buffer.concat(parts);
+    if (asks.url === '/pieces') {
+      for (const word of ['one ', 'two ', 'three']) { answers.write(word); await sleep(5); }
+      answers.end();
+    } else if (asks.url === '/cut') asks.socket.destroy();
+    else answers.writeHead(asks.url === '/' ? 200 : 404, { 'x-was': asks.method }).end(`${body.length} ${sum(body)}`);
+  });
+  await listening(web, 0, '127.0.0.1');
+  const { address, family, port } = web.address();
+  const url = `http://127.0.0.1:${port}`;
+  say(address, family, port > 1023);
+  const ask = async (path, options) => { const r = await fetch(url + path, options); return [r.status, r.headers.get('x-was'), await r.text()]; };
+  say(await ask('/'), await ask('/nothing'), await ask('/pieces'));
+  say(await ask('/', { method: 'POST', body: Buffer.alloc(3 << 20, 'upload ') }));
+  const many = await Promise.all(Array.from({ length: 60 }, (_, i) => ask('/', { method: 'PUT', body: 'n'.repeat(i * 999) })));
+  say(many.every(([status, was], i) => status === 200 && was === 'PUT' && many[i][2].startsWith(`${i * 999} `)));
+  say(await ask('/cut').catch((e) => e.cause.code));
+  const agent = new http.Agent({ keepAlive: true, maxSockets: 1 });
+  const ports = new Set();
+  for (let i = 0; i < 5; i++) await new Promise((done, no) => http.get(url, { agent }, (r) => { ports.add(r.socket.localPort); r.resume().on('end', done); }).on('error', no));
+  agent.destroy();
+  say('five requests over', ports.size, 'connection');
+  const kid = await new Promise((done) => cp.execFile(process.execPath, ['-e', `fetch('${url}/', { method: 'POST', body: 'from a child' }).then((r) => r.text()).then(console.log)`], (e, out) => done([e, out.trim()])));
+  say(kid);
+  const second = http.createServer();
+  say(await listening(second, port, '127.0.0.1').catch((e) => [e.code, e.syscall]));
+  await closed(web);
+  say(await ask('/').catch((e) => [e.cause.code, e.cause.syscall]));
+  // Two kinds of address, the same conversation. One side ends, the other one still talks.
+  const top = fs.mkdtempSync('/tmp/node-');
+  for (const where of [[0, '127.0.0.1'], [top + '/door']]) {
+    const talk = net.createServer({ allowHalfOpen: true }, (c) => { let n = 0; c.on('data', (d) => { n += d.length; }).on('end', () => c.end(`${n} bytes`)); });
+    await listening(talk, ...where);
+    const to = where.length === 1 ? { path: where[0] } : { port: talk.address().port, host: '127.0.0.1' };
+    const heard = await new Promise((done, no) => {
+      let text = '';
+      const c = net.connect(to, () => c.end(Buffer.alloc(1 << 20, 'x')));
+      c.setEncoding('utf8').on('data', (d) => { text += d; }).on('close', (bad) => done([text, bad])).on('error', no);
+    });
+    say(heard, talk.address().address ?? fs.lstatSync(talk.address()).isSocket());
+    await closed(talk);
+    say(fs.readdirSync(top));
+  }
+  fs.rmSync(top, { recursive: true });
 }
 
 async function signals() {

@@ -16,6 +16,7 @@
 //! | `proc.rs`   | processes, wait, futex                                  | C     |
 //! | `hand.rs`   | the agent's tools run, job, read, write (8.8)           | C     |
 //! | `http.rs`   | the network seen from inside (8.7), the socket calls    | C     |
+//! | `local.rs`  | connections between programs of the same world (8.7)    | C     |
 //! | `calls.rs`  | the table from call number to function (8.4)            | C     |
 //!
 //! Shared by all, and changed only by adding: this file, `linux.rs`,
@@ -70,6 +71,7 @@ pub mod hand;
 pub mod http;
 pub mod kernel;
 pub mod linux;
+pub mod local;
 pub mod log;
 pub mod mem;
 pub mod msg;
@@ -125,7 +127,6 @@ impl Io {
     }
 }
 
-/// A Linux thread, by the number that `gettid` gives. The first thread of a process has its pid.
 /// Which table of each kind a thread uses (contract, 14.3).
 ///
 /// Every thread has one. A new thread or process copies the handles of its
@@ -149,6 +150,7 @@ pub struct Tables {
     pub ipc: u32,
 }
 
+/// A Linux thread, by the number that `gettid` gives. The first thread of a process has its pid.
 pub type Tid = u32;
 /// A Linux process, by the number that `getpid` gives.
 pub type Pid = u32;
@@ -207,6 +209,8 @@ pub struct World {
     pub hand: hand::Hand,
     /// http.rs: connections to places.
     pub http: http::Http,
+    /// local.rs: the addresses that sockets of this world have, and who listens there.
+    pub local: local::Local,
     /// calls.rs: the counters of refused calls.
     pub calls: calls::Calls,
 }
@@ -233,6 +237,7 @@ impl World {
             core: core::Core::new(),
             hand: hand::Hand::new(),
             http: http::Http::new(),
+            local: local::Local::new(),
             calls: calls::Calls::new(),
         };
         files::load_seed(&mut w)?;

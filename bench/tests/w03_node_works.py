@@ -8,10 +8,12 @@ the test makes in the world. One numbered check for each point:
        uses files, a child process, a worker thread and a timer.
     2  npm makes a package, installs it into a project and runs the test of
        that project, which needs the package.
-    3  A Node program writes one number after the other. In the middle of it
-       the power fails. After the next start and G it goes on by itself and
-       ends well, and neither its output nor its file has lost a number or
-       holds one twice.
+    3  A web server counts its visitors, who come over localhost, and another
+       Node program writes one number after the other. In the middle of it the
+       power fails. After the next start and G both go on by themselves: the
+       program ends well, and neither its output nor its file has lost a
+       number or holds one twice; the server gives the next visitor the next
+       number, and nobody has started it again.
     4  back to the moment before the install: the project has no packages.
 
 The broken build bad_wx refuses memory that is writable and runnable at once.
@@ -37,7 +39,7 @@ BROKEN = {"bad_wx": 1}
 CHECKS = {
     1: "node and npm say their versions, and Node uses files, a child, a thread and a timer",
     2: "npm makes a package, installs it, and the test of the project passes",
-    3: "the power fails while a Node program counts; after the next start it goes on and ends well",
+    3: "the power fails while a Node program counts and a web server runs; after the next start both go on",
     4: "back to the moment before the install",
 }
 
@@ -62,9 +64,16 @@ const timer = setInterval(() => {
   if (n === %d) { clearInterval(timer); console.log("end"); }
 }, 40);
 """ % COUNT_TO
+SERVER = """
+let visits = 0;
+require("http").createServer((asks, answers) => answers.end("visit " + ++visits + "\\n"))
+  .listen(3000, () => console.log("ready"));
+"""
+VISIT = "wget -q -O - http://localhost:3000/"
 FILES = {
     "/root/parts.js": PARTS,
     "/root/count.js": COUNT,
+    "/root/server.js": SERVER,
     "/root/lib/package.json": json.dumps({"name": "lib", "version": "1.0.0", "main": "index.js"}),
     "/root/lib/index.js": "exports.add = (a, b) => a + b;\n",
     "/root/app/package.json": json.dumps({"name": "app", "version": "1.0.0", "scripts": {"test": "node test.js"}}),
@@ -119,19 +128,35 @@ def installs(t, agent):
     return before
 
 
+def job_of(agent, cmd):
+    """Starts a command that does not end. Gives its job number, and what it has written in two seconds."""
+    text, _ = agent.good("run", cmd=cmd, seconds=2)
+    if not (found := re.match(r"still running after \d+\.\d s as job (\d+), ", text)):
+        raise Failed(f"{cmd!r} must go on as a job, but it gave {text!r}")
+    return int(found.group(1)), output(text)[1]
+
+
+def visits(agent, wanted):
+    """One command that visits the server; it must be the visitors with these numbers."""
+    text, _, _ = good_run(agent, "; ".join([VISIT] * len(wanted)))
+    if text.split() != [word for number in wanted for word in ("visit", str(number))]:
+        raise Failed(f"the server must count its visitors {wanted}, but it said {text!r}")
+
+
 def counts_on(t, pc, x, agent, python):
     """Check 3. Gives the new client."""
-    text, _ = agent.good("run", cmd="node /root/count.js", seconds=2)
-    if not (found := re.match(r"still running after \d+\.\d s as job (\d+), ", text)):
-        raise Failed(f"the counting program must go on as a job, but it gave {text!r}")
-    job, at_moment = int(found.group(1)), len(output(text)[1].split())
+    server, _ = job_of(agent, "node /root/server.js")
+    visits(agent, [1, 2, 3])
+    job, written = job_of(agent, "node /root/count.js")
+    at_moment = len(written.split())
     pc.sleep(RUNS)
     agent.kill()
     pc.power_cut()
     agent = connect(t, pc, x, python, 2)
     text, error, _ = agent.call("run", cmd="true")
-    if not error or f"Still running here: job {job}." not in text:
-        raise Failed(f"after the start the agent must hear that job {job} still runs, but it got {text!r}")
+    if not error or f"Still running here: job {server}, {job}." not in text:
+        raise Failed(f"after the start the agent must hear that jobs {server} and {job} still run, but it got {text!r}")
+    visits(agent, [4, 5])
     text, _ = agent.good("job", NODE_LIMIT + 10.0, job=job, seconds=NODE_LIMIT)
     head, rest = output(text)
     wanted = [str(number) for number in range(1, COUNT_TO + 1)]
@@ -143,6 +168,7 @@ def counts_on(t, pc, x, agent, python):
         raise Failed(f"/root/count.txt must hold every number once, but cmp says {same!r}")
     t.say(f"job {job} had counted to {at_moment} when its step was saved; the power failed {RUNS:g} s later; "
           f"it went on by itself to {COUNT_TO}, every number once, also in its file")
+    t.say(f"the web server, job {server}, had 3 visitors before the power failed and gave the next ones the numbers 4 and 5")
     return agent
 
 

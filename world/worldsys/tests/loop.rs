@@ -535,6 +535,31 @@ fn a_sleep_ends_on_the_worlds_own_clock_also_after_a_put_back() {
 }
 
 #[test]
+fn a_call_that_comes_before_the_loop_has_seen_the_put_back_still_has_the_old_time() {
+    let mut t = testing::world(2048, &[]);
+    t.greet();
+    let pid = t.start();
+    t.call(pid, nr("alarm"), [3, 0, 0, 0, 0, 0]);
+    let before = worldsys::core::now(&mut t.w);
+    // The moment was taken while the program ran. It is put back a day later,
+    // and the program goes on with its next call.
+    t.k.0.borrow_mut().now += 86_400_000_000_000;
+    t.k.0.borrow_mut().putback = true;
+    // SAFETY: page 0 of the test world; history writes the new epoch there.
+    unsafe { *(t.w.base.add(16) as *mut u64) += 1 };
+    let f = worldsys::core::frame(&mut t.w, pid);
+    (f.gpr[0], f.gpr[5]) = (nr("alarm"), 0);
+    assert_eq!(
+        worldsys::calls::call(&mut t.w, pid),
+        Ok(3),
+        "three seconds are left, not none"
+    );
+    t.settle();
+    assert!(worldsys::core::now(&mut t.w) - before < 100_000_000);
+    assert!(t.lives(pid));
+}
+
+#[test]
 fn poll_tells_what_can_be_read_and_waits_no_longer_than_asked() {
     let mut t = testing::world(2048, &[]);
     let pid = t.start();

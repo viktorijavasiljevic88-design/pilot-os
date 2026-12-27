@@ -460,15 +460,16 @@ fn a_request_that_never_ends_is_refused_in_the_end() {
 fn only_places_can_be_reached_and_what_is_not_built_says_so() {
     let (mut t, pid) = world();
     let fd = socket(&mut t, pid);
-    for (ip, port) in [
-        ([10, 77, 0, 2], 80),
-        ([10, 77, 0, 1], 443),
-        ([127, 0, 0, 1], 80),
-        ([1, 1, 1, 1], 80),
+    for (ip, port, result) in [
+        ([10, 77, 0, 2], 80, ENETUNREACH),
+        ([10, 77, 0, 1], 443, ENETUNREACH),
+        ([1, 1, 1, 1], 80, ENETUNREACH),
+        ([127, 0, 0, 1], 80, ECONNREFUSED), // the world itself, where nobody listens
+        ([10, 77, 0, 254], 80, ECONNREFUSED),
     ] {
         assert_eq!(
             connect(&mut t, pid, fd, ip, port),
-            -ENETUNREACH as i64,
+            -result as i64,
             "{ip:?}:{port}"
         );
     }
@@ -492,10 +493,6 @@ fn only_places_can_be_reached_and_what_is_not_built_says_so() {
     assert_eq!(
         sys(&mut t, pid, "socket", [2, 1, 17, 0, 0, 0]),
         -EPROTONOSUPPORT as i64
-    );
-    assert_eq!(
-        sys(&mut t, pid, "bind", [fd, M, 16, 0, 0, 0]),
-        -ENOSYS as i64
     );
     connect(&mut t, pid, fd, [10, 77, 0, 7], 80);
     t.poke(pid, M + 64, &16u32.to_le_bytes());
@@ -531,7 +528,6 @@ fn only_places_can_be_reached_and_what_is_not_built_says_so() {
         "socket_kind 0x2 1",
         "socket_protocol 0x11 1",
         "sockopt 0x1000d 1",
-        "49 1 bind",
     ] {
         assert!(
             refused.lines().any(|l| l == line),
@@ -547,6 +543,118 @@ fn only_places_can_be_reached_and_what_is_not_built_says_so() {
     );
     assert_eq!(read(&mut t, pid, fd), Ok(Vec::new()));
     assert!(t.sent().is_empty());
+}
+
+/// A server on 127.0.0.1, port 3000, made by `pid`.
+fn server(t: &mut TestWorld, pid: u32) -> u64 {
+    let fd = socket(t, pid);
+    t.poke(
+        pid,
+        M,
+        &[2, 0, 11, 184, 127, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0],
+    );
+    assert_eq!(sys(t, pid, "bind", [fd, M, 16, 0, 0, 0]), 0);
+    assert_eq!(sys(t, pid, "listen", [fd, 5, 0, 0, 0, 0]), 0);
+    fd
+}
+
+// What programs see of it is compared with Linux: world/tests/process/sockets.c.
+#[test]
+fn a_connection_inside_the_world_lives_in_its_memory_and_the_door_hears_nothing() {
+    let (mut t, pid) = world();
+    let home = [127, 0, 0, 1];
+    t.call(pid, nr("clone"), [SIGCHLD as u64, 0, 0, 0, 0, 0]);
+    let child = t.result(pid) as u32;
+    let listens = server(&mut t, pid);
+    t.call(pid, nr("accept"), [listens, 0, 0, 0, 0, 0]);
+    assert!(t.waits(pid));
+    let fd = socket(&mut t, child);
+    assert_eq!(connect(&mut t, child, fd, home, 3000), 0);
+    assert!(!t.waits(pid), "the client wakes who waits in accept");
+    let there = t.result(pid) as u64;
+    assert_eq!(write(&mut t, child, fd, b"before"), 6);
+    t.call(child, nr("read"), [fd, M + 1024, 100, 0, 0, 0]);
+    assert!(t.waits(child));
+    // The world is put back in the middle of the conversation: it goes on.
+    // SAFETY: page 0 of the test world; history writes the new epoch there.
+    unsafe { *(t.w.base.add(16) as *mut u64) += 1 };
+    t.settle();
+    let hello = t.sent();
+    assert_eq!(
+        Get::open(&hello[0]).map(|(what, id, _)| {
+            t.deliver(places(id));
+            what
+        }),
+        Some(kind::HELLO)
+    );
+    assert_eq!(read(&mut t, pid, there), Ok(b"before".to_vec()));
+    assert_eq!(write(&mut t, pid, there, b"after"), 5);
+    assert_eq!((t.waits(child), t.result(child)), (false, 5));
+    assert_eq!(t.peek(child, M + 1024, 5), b"after");
+    // Nothing is left when all is closed; the port is free at once.
+    for fd in [there, listens] {
+        sys(&mut t, pid, "close", [fd, 0, 0, 0, 0, 0]);
+    }
+    assert_eq!(read(&mut t, child, fd), Ok(Vec::new()));
+    sys(&mut t, child, "close", [fd, 0, 0, 0, 0, 0]);
+    assert_eq!((t.w.pipes.count(), t.w.local.count()), (0, 0));
+    let listens = server(&mut t, pid);
+    // A client that is not accepted yet goes with the server.
+    let fd = socket(&mut t, child);
+    connect(&mut t, child, fd, home, 3000);
+    sys(&mut t, pid, "close", [listens, 0, 0, 0, 0, 0]);
+    assert_eq!(read(&mut t, child, fd), Err(-ECONNRESET as i64));
+    sys(&mut t, child, "close", [fd, 0, 0, 0, 0, 0]);
+    assert_eq!((t.w.pipes.count(), t.w.local.count()), (0, 0));
+    assert!(t.sent().is_empty(), "nothing of all this is for the door");
+}
+
+#[test]
+fn a_server_without_a_free_file_number_keeps_its_clients() {
+    let (mut t, pid) = world();
+    let listens = server(&mut t, pid);
+    let fd = socket(&mut t, pid);
+    connect(&mut t, pid, fd, [127, 0, 0, 1], 3000);
+    write(&mut t, pid, fd, b"hello");
+    let mut last = fd;
+    loop {
+        match sys(&mut t, pid, "fcntl", [fd, 0, 0, 0, 0, 0]) {
+            n if n > 0 => last = n as u64,
+            e => break assert_eq!(e, -EMFILE as i64),
+        }
+    }
+    let accept = |t: &mut TestWorld| sys(t, pid, "accept4", [listens, 0, 0, 0, 0, 0]);
+    assert_eq!(accept(&mut t), -EMFILE as i64);
+    sys(&mut t, pid, "close", [last, 0, 0, 0, 0, 0]);
+    assert_eq!(accept(&mut t), last as i64);
+    assert_eq!(read(&mut t, pid, last), Ok(b"hello".to_vec()));
+}
+
+#[test]
+fn only_bytes_can_be_sent_to_another_program() {
+    let (mut t, pid) = world();
+    let (a, b) = pair(&mut t, pid);
+    // A file number beside one byte: SOL_SOCKET (1), SCM_RIGHTS (1).
+    let head = |control: u64, len: u64| [0, 0, M + 200, 1, control, len, 0].map(u64::to_le_bytes);
+    t.poke(pid, M + 100, b"x");
+    t.poke(pid, M + 200, &[M + 100, 1].map(u64::to_le_bytes).concat());
+    t.poke(
+        pid,
+        M + 300,
+        &[20, 1 | 1 << 32, a].map(u64::to_le_bytes).concat(),
+    );
+    t.poke(pid, M + 400, &head(M + 300, 24).concat());
+    let send = |t: &mut TestWorld| sys(t, pid, "sendmsg", [a, M + 400, 0, 0, 0, 0]);
+    assert_eq!(send(&mut t), -EINVAL as i64);
+    assert_eq!(read(&mut t, pid, b), Err(-EAGAIN as i64), "nothing went");
+    let refused = worldsys::calls::refused_text(&t.w);
+    assert!(
+        refused.lines().any(|l| l == "sendmsg_beside 0x10001 1"),
+        "{refused}"
+    );
+    t.poke(pid, M + 400, &head(0, 0).concat());
+    assert_eq!(send(&mut t), 1);
+    assert_eq!(read(&mut t, pid, b), Ok(b"x".to_vec()));
 }
 
 #[test]

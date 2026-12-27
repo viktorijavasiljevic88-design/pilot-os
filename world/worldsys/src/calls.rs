@@ -34,7 +34,8 @@
 //! 8.4 lets a call that stands in none of its lists be built when a tested
 //! program needs it, and names the ones that are: `alarm`, `pause`,
 //! `sched_yield`, `sync`, `sigaltstack`, `tgkill`, `tkill`, `utimensat`,
-//! `fchmod` and `ftruncate` (Node's `copyFile` fails without the last two).
+//! `fchmod` and `ftruncate` (Node's `copyFile` fails without the last two),
+//! `accept`, `sendmsg` and `epoll_wait` (servers in the world).
 //! They are the group `Beside`. A host test pins the list, so nothing joins
 //! it by accident. The other test compares the four groups with the four
 //! lists of the contract, word by word.
@@ -51,7 +52,7 @@
 //! its result, like `strace` does: `7.7 write[1](0x1, 0x4a2010, 0x6, 0x0) = 6`.
 
 use crate::linux::{ENOMEM, ENOSYS, nr};
-use crate::{GONE, Res, Tid, WAIT, World, files, http, mem, pipes, proc};
+use crate::{GONE, Res, Tid, WAIT, World, files, http, local, mem, pipes, proc};
 use alloc::collections::BTreeMap;
 use alloc::format;
 use alloc::string::String;
@@ -144,7 +145,7 @@ pub static TABLE: &[Entry] = &[
     // npm only.
     e("chmod", Must, files::sys_chmod),
     e("clock_gettime", Must, crate::core::sys_clock_gettime),
-    e("connect", Must, http::sys_connect),
+    e("connect", Must, local::sys_connect),
     e("epoll_create1", Must, pipes::sys_epoll_create1),
     e("epoll_ctl", Must, pipes::sys_epoll_ctl),
     e("epoll_pwait", Must, pipes::sys_epoll_pwait),
@@ -159,13 +160,13 @@ pub static TABLE: &[Entry] = &[
     e("munmap", Must, mem::sys_munmap),
     e("recvfrom", Must, http::sys_recvfrom),
     e("setsockopt", Must, http::sys_setsockopt),
-    e("socket", Must, http::sys_socket),
+    e("socket", Must, local::sys_socket),
     e("umask", Must, files::sys_umask),
     e("uname", Must, proc::sys_uname),
     e("vfork", Must, proc::sys_vfork),
     // --- Also asked for; may answer -38 at first ---
     e("access", Soon, files::sys_access),
-    e("bind", Soon, http::sys_bind),
+    e("bind", Soon, local::sys_bind),
     e("brk", Soon, mem::sys_brk),
     e("capget", Soon, proc::sys_capget),
     e("clock_getres", Soon, crate::core::sys_clock_getres),
@@ -197,7 +198,7 @@ pub static TABLE: &[Entry] = &[
     e("io_uring_enter", Never, refuse),
     e("rseq", Never, refuse),
     // --- Needed later for git, Python, gcc and Node's child programs ---
-    e("accept4", Later, http::sys_accept4),
+    e("accept4", Later, local::sys_accept4),
     e("faccessat2", Later, files::sys_faccessat2),
     e("fadvise64", Later, files::sys_fadvise64),
     e("fchown", Later, files::sys_fchown),
@@ -207,7 +208,7 @@ pub static TABLE: &[Entry] = &[
     e("getpgrp", Later, proc::sys_getpgrp),
     e("getrusage", Later, proc::sys_getrusage),
     e("link", Later, files::sys_link),
-    e("listen", Later, http::sys_listen),
+    e("listen", Later, local::sys_listen),
     e("lstat", Later, files::sys_lstat),
     e("open", Later, files::sys_open),
     e("pwrite64", Later, files::sys_pwrite64),
@@ -217,14 +218,17 @@ pub static TABLE: &[Entry] = &[
     e("sysinfo", Later, proc::sys_sysinfo),
     e("writev", Later, files::sys_writev),
     // --- In none of the lists of 8.4; see "The fifth group" at the top ---
+    e("accept", Beside, local::sys_accept),
     e("alarm", Beside, proc::sys_alarm),
     e("pause", Beside, crate::core::sys_pause),
     e("sched_yield", Beside, crate::core::sys_sched_yield),
+    e("sendmsg", Beside, http::sys_sendmsg),
     e("sigaltstack", Beside, crate::core::sys_sigaltstack),
     e("sync", Beside, sys_sync),
     e("tgkill", Beside, proc::sys_tgkill),
     e("tkill", Beside, proc::sys_tkill),
     e("utimensat", Beside, files::sys_utimensat),
+    e("epoll_wait", Beside, pipes::sys_epoll_wait),
     e("fchmod", Beside, files::sys_fchmod),
     e("ftruncate", Beside, files::sys_ftruncate),
 ];
@@ -342,7 +346,7 @@ pub fn refused_text(w: &World) -> String {
 /// True for the calls that make something new in the world kernel's own
 /// memory: a process, a thread, a memory, a pipe, an open file.
 fn makes_something(number: u64) -> bool {
-    const MAKERS: [u64; 11] = [
+    const MAKERS: [u64; 13] = [
         nr("clone"),
         nr("vfork"),
         nr("execve"),
@@ -351,6 +355,8 @@ fn makes_something(number: u64) -> bool {
         nr("open"),
         nr("socket"),
         nr("socketpair"),
+        nr("connect"),
+        nr("accept"),
         nr("accept4"),
         nr("epoll_create1"),
         nr("eventfd2"),
@@ -511,7 +517,7 @@ mod tests {
     /// The calls that are answered although 8.4 lists them nowhere. Whoever
     /// adds one changes this list too, and says why at the top of the file.
     #[test]
-    fn the_fifth_group_is_these_ten_and_no_more() {
+    fn the_fifth_group_is_these_and_no_more() {
         let mut names: Vec<&str> = TABLE
             .iter()
             .filter(|e| e.group == Beside)
@@ -521,11 +527,14 @@ mod tests {
         assert_eq!(
             names,
             [
+                "accept",
                 "alarm",
+                "epoll_wait",
                 "fchmod",
                 "ftruncate",
                 "pause",
                 "sched_yield",
+                "sendmsg",
                 "sigaltstack",
                 "sync",
                 "tgkill",

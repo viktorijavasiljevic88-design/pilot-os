@@ -10,9 +10,10 @@ What works today:
 - An unchanged BusyBox shell (the usual Linux commands) runs on our own kernel, in a computer of its own inside the system. The stop button freezes it, and it goes on where it was.
 - An MCP client on your PC, for example Claude Code, can connect and work in that inner computer as root: run commands, read and write files. No AI model has been tried in it yet, only the official MCP test client.
 - After each step the whole inner computer is saved on the disk, running programs included, and the agent can go back to an earlier step. If it wrecks its own system, the last good moment comes back by itself.
-- If the power goes, the system starts again where it was. In our test a Node program counts, the PC is switched off in the middle, and after the next start the program goes on and ends well, with no number lost and none twice.
+- If the power goes, the system starts again where it was. In our test a Node program counts, the PC is switched off in the middle, and after the next start the program goes on and ends well, with no number lost and none twice. A web server that ran beside it goes on too, without being started again.
 - Everything the agent does is written into a record that only grows. A changed bit in it, or an older copy of the whole disk, is noticed at the next start.
 - Unchanged Node 22 and npm 10 run on our own kernel. There is no network yet, so npm can only install what is already inside.
+- A server inside the inner computer can be reached by the other programs there on `localhost`, as an agent does it when it tests a web program. Nobody outside can reach it.
 - In the test bench, where our Linux layer runs as a normal program on Linux: `npm install` over a network and `npm test` of a small project give the same files as on Linux.
 - In a simulation: more than 30,000 power cuts at random moments, and nothing that was confirmed got lost.
 
