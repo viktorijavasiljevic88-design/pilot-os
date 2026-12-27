@@ -18,6 +18,8 @@ A run ends in one of four ways:
 import contextlib
 import os
 import shutil
+import subprocess
+import sys
 import tempfile
 import time
 import traceback
@@ -183,6 +185,31 @@ class Test:
                 raise NotTested(f"the build with {self.broken} did not get as far as its first lines: {problem}") from None
             raise
         self.say(f'COM1 after {pc.since_start():.1f} s: "kernel ready"')
+
+    # --- the disk ---------------------------------------------------------
+
+    def look_at_disk(self, pc, *arguments):
+        """What tools/check.py, the second opinion of section 9.7, says about the disk of a PC that is off.
+
+        Returns (exit code, text). It is a program of its own: its writer has
+        not seen the code that writes the disk.
+        """
+        if pc.alive():
+            raise RuntimeError("the PC is still on; its disk is changing")
+        done = subprocess.run([sys.executable, str(ROOT / "tools" / "check.py"), str(pc.run / "disk.img"), *map(str, arguments)],
+                              capture_output=True, text=True, errors="replace", timeout=300)
+        return done.returncode, done.stdout + done.stderr
+
+    def disk_is_right(self, pc):
+        """Switches the PC off and lets check.py read the whole disk. Fails if it finds anything wrong or strange."""
+        pc.power_cut()
+        code, text = self.look_at_disk(pc)
+        lines = text.rstrip().splitlines() or [""]
+        if code != 0 or lines[-1] != "all is right":
+            found = [line for line in lines if line.startswith(("wrong:", "strange:"))] or lines[-5:]
+            raise Failed(f"check.py ends with exit code {code} and finds on the disk: " + " / ".join(found[:8]))
+        self.say(f"check.py finds nothing wrong on the disk: {next((line for line in lines if line.startswith('record: ')), '')}")
+        return text
 
     # --- pictures ---------------------------------------------------------
 

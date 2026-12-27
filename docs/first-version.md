@@ -445,7 +445,7 @@ pub struct SeedEntry {             // follows SeedHead; offsets count from SeedH
 }
 ```
 
-The size of a `Frame` belongs to the ABI number of its world. In ABI 1 it is 1,024 bytes. The save area starts at byte 512 and runs to the end of the frame, and its first 512 bytes are always the FXSAVE image. A later ABI number may make a frame 2,048 or 4,096 bytes long; it moves no field. Bytes 192 to 511 (`zero`) belong to later ABI numbers: the world kernel leaves them zero, and the kernel does not look at them in ABI 1. Version 1 knows only ABI 1. A later kernel takes a world's ABI number from history, which has it from the record, and never from world page 0, which root can write.
+The size of a `Frame` belongs to the ABI number of its world. In ABI 1 it is 1,024 bytes. The save area starts at byte 512 and runs to the end of the frame, and its first 512 bytes are always the FXSAVE image. A later ABI number may make a frame 2,048 or 4,096 bytes long; it moves no field. Bytes 192 to 511 (`zero`) belong to later ABI numbers: the world kernel leaves them zero, and the kernel does not look at them in ABI 1. Version 1 knows only ABI 1. A later kernel takes a world's ABI number from history and never from world page 0, which root can write. History will have it from a later kind of record (9.2); a world without one is of ABI 1.
 
 ### 8.1 How a world begins
 
@@ -580,7 +580,7 @@ One disk with a GPT. Partition 1: FAT32, 64 MB, holds only `\EFI\BOOT\BOOTX64.EF
 pub struct SuperBlock {            // block 0, never changed after the image was made
     pub magic: [u8; 8],            // "PILOTDSK"
     pub version: u32, pub block: u32,            // 1, 4096
-    pub blocks: u64,
+    pub blocks: u64,                             // of partition 2
     pub rec_start: u64, pub rec_blocks: u64,     // the record
     pub page_start: u64, pub page_blocks: u64,   // the pages
     pub machine: [u8; 16], pub salt: [u8; 32],
@@ -606,7 +606,7 @@ pub struct Ref { pub block: u64, pub sum: [u8; 24] }   // block 0 = all zero; su
 pub struct Node { pub refs: [Ref; 128] }
 ```
 
-**The record area** is a chain. Blocks are only ever added at the end. Each block holds the sum of the block before it. A *group* is 1 to 1,024 blocks, from flag 1 to flag 2; the search in 9.5 looks no further. Its data bytes, put together, are records: `RecHead`, then the body, one after another. `no` starts at 1 and grows by 1 for every record.
+**The record area** is a chain. Blocks are only ever added at the end. Each block holds the sum of the block before it. A *group* is 1 to 1,024 blocks, from flag 1 to flag 2; the search in 9.5 looks no further. Flag 1 stands on its first block and on no other. Its data bytes, put together, are records: `RecHead`, then the body, one after another. `no` starts at 1 and grows by 1 for every record. In version 1 everything called `zero`, all other flags, and the bytes of `data` behind `used` are 0.
 
 **The page area** holds world pages and tree nodes. The tree of one moment has three levels of 128 entries:
 
@@ -614,7 +614,7 @@ pub struct Node { pub refs: [Ref; 128] }
 page p:  root.refs[p >> 14]  ->  middle.refs[(p >> 7) & 127]  ->  leaf.refs[p & 127]  ->  4,096 bytes
 ```
 
-Three levels are enough for 8 GB. `WORLD.levels` says 3, so 4 levels (1 TB) can come later without a new format. A `Ref` with block 0 means "all zero" at every level.
+Three levels are enough for 8 GB. `WORLD.levels` says 3, so 4 levels (1 TB) can come later without a new format. A `Ref` with block 0 means "all zero" at every level; its `sum` is 0 too. A page that is all zero never has a block of its own. In one tree a block stands at one place only. In other trees it may stand again, at the same place.
 
 **The record code** on the strip is `no-xxxxxxxxxxxxxxxx`: the number of the last record and the first 16 hex digits of the sum of the last record block. Whoever writes it down can later prove that a disk still contains that point. Eight digits would be too few: one processor core finds another history with the same eight in about four minutes (measured).
 
@@ -646,17 +646,19 @@ Three levels are enough for 8 GB. `WORLD.levels` says 3, so 4 levels (1 TB) can 
 
 Kinds 20 and above are kept for later versions.
 
-- Moments and steps are counted per world and never reused: moments from 0, steps from 1. Reads and sends are counted over all worlds, from 1.
+- Moments and steps are counted per world and never reused: moments from 0, steps from 1. Reads and sends are counted over all worlds, from 1. No number is left out.
+- `machine` in FORMAT is the one of the superblock.
 - `why` of a moment: 0 first, 1 end of a step, 2 timer, 3 before going back. Its `step` is 0 unless `why` is 1.
-- `parent` of moment 0 is 0. `pages_written` counts the pages that are other than in the parent.
-- `by`: 1 agent, 2 owner, 3 floor after a break, 4 start. `kept_as` = all ones if nothing had to be kept.
+- `parent` is the moment at which the world was before the save. `parent` of moment 0 is 0. `pages_written` counts the pages that are other than in the parent; for moment 0, those that are not all zero. `regs` is one `WorldRegs` (section 8), 672 bytes.
+- THIN lists the moments that go.
+- `by`: 1 agent, 2 owner, 3 floor after a break, 4 start. `kept_as` is the moment of step 1 in 9.4, whose MOMENT is the record right before the BACK. `kept_as` = all ones if nothing had to be kept.
 - `step` of an ASK: the step whose command asked; 0 = the agent's `send` tool. `verdict`: 1 go, 2 hold, 3 answered from send `other`, 4 refused because it looks like send `other` or, with `other` = 0, because 32 requests wait already.
 - Only verdicts 1 and 2 make a new send. With 3, 4, or a 2 for send `other` that still waits, `send` is 0 and `request` is empty. Such a 2 or 4 is recorded once per step.
 - SHOWN: `sent N` showed this send to the agent; `step` = the newest step of its world at that time. `wait N` writes it too, with `step` 0: that counts for the label (10.7), not for rule 7. It is not written again while it would say the same.
 - `exit` of a STEP is the one of DONE (section 11), or one of four numbers below 0: -1 the tool did not do its work (`ok` was 0), -2 the command runs on as a job, -3 no answer in time, -4 the world broke, stopped or was put back while the step ran. No moment belongs to a step with -3 or -4. The door writes these with LOG, `who` is the world, and `out_len` is 0. So the number of such a step is not used again after the next start. `tool` is 0 if only the number of the step is known (10.8); this one stands alone too.
 - `times` of a BROKE: how often the world has broken since its last step that ended with a DONE, or since the agent or the owner put it back; this break counts.
 - `result`: 0 complete, 1 never left, 2 unclear.
-- `args`: the arguments as in section 11, whole. A line of the agent has at most 64,000 bytes, so they always fit. `request` and `kept` up to 60,000. For reads `kept` is empty; the sum covers the whole answer.
+- `args`: the arguments as in section 11, whole. A line of the agent has at most 64,000 bytes, so they always fit. `request` has up to 60,000 bytes. `kept` holds the first 60,000 bytes of what came back, or all of it if that is less; for reads it is empty. `bytes` and `sum` cover the whole answer.
 
 ### 9.3 Saving
 
@@ -697,7 +699,7 @@ If a block is damaged: put the pages of step 1 back, answer `Damaged`, change no
 First of all FLUSH. After a reset without a power cut the disk can show blocks that are not safe yet, and nothing may be built on them. Opening writes nothing.
 
 1. Check the superblock.
-2. Read record blocks from 0 as long as magic, `n`, `prev` and `sum` are right. The record ends at the last block with flag 2; call the next block `e`. A power cut leaves only pieces of **one** unfinished group from `e` on. So look at the 1,024 blocks after `e`: if one of them is whole by itself (magic, `n`, `sum`) and has flag 1, this is not a cut end but damage in the middle. Then write nothing, run nothing, and show `THE RECORD IS DAMAGED AT BLOCK n`; `n` is the first record block with which the chain does not go on. Otherwise new groups start at `e`.
+2. Read record blocks from 0 as long as magic, `n`, `prev`, `sum` and the place of flag 1 are right. The record ends at the last block with flag 2; call the next block `e`. A power cut leaves only pieces of **one** unfinished group from `e` on. So look at the 1,024 blocks after `e` (`e` + 1 to `e` + 1,024): if one of them is whole by itself (magic, `n`, `sum`) and has flag 1, this is not a cut end but damage in the middle. Then write nothing, run nothing, and show `THE RECORD IS DAMAGED AT BLOCK n`; `n` is the first record block with which the chain does not go on. Otherwise new groups start at `e`.
 3. The present state of a world is its last `MOMENT`, or the `to` of its last `BACK` if that came later.
 4. Used blocks = all blocks reached from all kept moments. Everything else is free.
 5. Load each world's present moment and check **every** sum. If something is damaged, use the newest whole moment and say so on the strip. Moments share pages, so one bad page can spoil them all. Then this world stays empty and stopped, the strip says `WORLD 0 IS DAMAGED`, and the other world runs. Version 1 repairs nothing.
@@ -712,7 +714,7 @@ Each world has its own share of the page area, as large as its part of all world
 
 First log `THIN`. Only after that is on disk are the blocks free. A block is free only when no kept moment of **any** world reaches it. Moments may share blocks and whole tree nodes, also between worlds, and `check.py` accepts that. A shared block counts in the share of every world that reaches it. The image tool of version 1 makes no shared blocks between its worlds.
 
-**The record** never gets shorter, so it can fill up. Each world may use 45% of the record area. The rest is for what the floor and the owner do: BOOT, GO, STOP, KEY, CLEAR, the owner's DECIDE, and BACK by 2 or 4. The floor may also use what the worlds have left free. A THIN counts in the share of its world. history counts the blocks per world (`who`).
+**The record** never gets shorter, so it can fill up. Each world may use 45% of the record area. The rest is for what the floor and the owner do: BOOT, GO, STOP, KEY, CLEAR, the owner's DECIDE, and BACK by 2 or 4. The floor may also use what the worlds have left free. Everything else counts in the share of the world that it is about: MOMENT, THIN, STEP, BROKE, BACK by 1 or 3, READ, ASK, the agent's DECIDE, SENDING, ANSWER and SHOWN. history counts the blocks per world (`who`).
 
 - At 90% of its share a world gets no new reads or sends.
 - At 100% it stops for good: its next save finds no room, and without a save it does not run. The owner can still put it back, but what it did since its last moment is then lost. An answer that finds no room counts as unclear.
@@ -828,6 +830,8 @@ ASK --go--------------------------> SENDING --> ANSWER complete
 ```
 
 After a restart the door writes ANSWER with result 2 for every READ and SENDING that has none. The strip and `status` then say: "send 7 may have been sent". Whenever a world is put back, also at a start, every send of it that was let go but has no SENDING gets ANSWER 1 (never left), after the BACK. Held ones go on waiting.
+
+A read that has to wait for the owner lives like a send: it gets a number of a send, and its records are ASK, DECIDE, SENDING and ANSWER with `of` 2. It has no READ.
 
 **What a program in the world sees.** The door writes these answers itself. A thing that was not done never gets a success code:
 

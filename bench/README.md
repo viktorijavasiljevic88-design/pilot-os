@@ -38,6 +38,10 @@ of a test, never the test.
 
 The exit code is 0 if every run ended as expected, else 1.
 
+W01 to W04 end with `tools/check.py`, a program that was written without a look
+at the code that writes the disk. It must find nothing wrong on the disk that
+the run leaves behind.
+
 Times on the machine where this was written (no hardware help for QEMU):
 `T00` 11 s, `--broken T00` 25 to 35 s with the build, `W00` 16 s, `W01` 21 s,
 `W02` 30 s, `W03` 64 s, `W04` about 90 s, `selftest` 25 s,

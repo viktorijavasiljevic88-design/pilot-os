@@ -602,7 +602,7 @@ fn every_other_number_is_the_one_the_contract_says() {
         ),
         (
             "### 9.2 ",
-            "`request` and `kept` up to 60,000",
+            "`request` has up to 60,000 bytes. `kept` holds the first 60,000 bytes",
             60_000,
             REQUEST_MAX as u64,
         ),

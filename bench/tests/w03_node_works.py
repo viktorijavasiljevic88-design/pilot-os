@@ -203,6 +203,7 @@ def run(t):
             goes_back(t, agent, before)
             t.shot(pc.screenshot(), "4-steps")
             agent.close()
+            t.disk_is_right(pc)
     finally:
         if agent is not None:
             agent.kill()

@@ -239,6 +239,7 @@ here. For number 15 see section 9.6: the third number of `full` warns before.
 
 - A real disk, a real driver, QEMU, a start from one of these images.
 - `check.py`: it did not exist for me. Only my own two readers saw the disks.
+  (Since then it does, see [check.md](check.md).)
 - Blocks that tear inside a sector of 512 bytes. A torn block here has its first
   or its last sectors new and the others old.
 - A disk on which a record block cannot be read at all: `open` then answers `Io`,

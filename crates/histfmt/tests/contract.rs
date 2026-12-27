@@ -40,11 +40,15 @@ fn the_sentences_behind_the_code_are_still_in_the_contract() {
         ),
         (
             "### 9.1 ",
+            "Flag 1 stands on its first block and on no other.",
+        ),
+        (
+            "### 9.1 ",
             "The record code** on the strip is `no-xxxxxxxxxxxxxxxx`: the number of the last record and the first 16 hex digits of the sum of the last record block.",
         ),
         (
             "### 9.1 ",
-            "A `Ref` with block 0 means \"all zero\" at every level.",
+            "A `Ref` with block 0 means \"all zero\" at every level; its `sum` is 0 too. A page that is all zero never has a block of its own.",
         ),
         (
             "### 9.2 ",
@@ -74,18 +78,27 @@ fn the_sentences_behind_the_code_are_still_in_the_contract() {
             "### 9.2 ",
             "Kinds 20 and above are kept for later versions.",
         ),
+        ("### 9.2 ", "THIN lists the moments that go."),
+        (
+            "### 9.2 ",
+            "`parent` is the moment at which the world was before the save.",
+        ),
+        (
+            "### 9.2 ",
+            "`kept_as` is the moment of step 1 in 9.4, whose MOMENT is the record right before the BACK.",
+        ),
         ("### 9.2 ", "Its `step` is 0 unless `why` is 1."),
         (
             "### 9.2 ",
-            "`parent` of moment 0 is 0. `pages_written` counts the pages that are other than in the parent.",
+            "`parent` of moment 0 is 0. `pages_written` counts the pages that are other than in the parent; for moment 0, those that are not all zero.",
         ),
         (
             "### 9.5 ",
-            "Read record blocks from 0 as long as magic, `n`, `prev` and `sum` are right. The record ends at the last block with flag 2; call the next block `e`.",
+            "Read record blocks from 0 as long as magic, `n`, `prev`, `sum` and the place of flag 1 are right. The record ends at the last block with flag 2; call the next block `e`.",
         ),
         (
             "### 9.5 ",
-            "So look at the 1,024 blocks after `e`: if one of them is whole by itself (magic, `n`, `sum`) and has flag 1, this is not a cut end but damage in the middle.",
+            "So look at the 1,024 blocks after `e` (`e` + 1 to `e` + 1,024): if one of them is whole by itself (magic, `n`, `sum`) and has flag 1, this is not a cut end but damage in the middle.",
         ),
         (
             "### 9.5 ",
@@ -145,7 +158,7 @@ fn the_sentences_behind_the_code_are_still_in_the_contract() {
         ),
         (
             "### 9.6 ",
-            "Each world may use 45% of the record area. The rest is for what the floor and the owner do: BOOT, GO, STOP, KEY, CLEAR, the owner's DECIDE, and BACK by 2 or 4. The floor may also use what the worlds have left free. A THIN counts in the share of its world.",
+            "Each world may use 45% of the record area. The rest is for what the floor and the owner do: BOOT, GO, STOP, KEY, CLEAR, the owner's DECIDE, and BACK by 2 or 4. The floor may also use what the worlds have left free. Everything else counts in the share of the world that it is about: MOMENT, THIN, STEP, BROKE, BACK by 1 or 3, READ, ASK, the agent's DECIDE, SENDING, ANSWER and SHOWN.",
         ),
         (
             "### 9.6 ",

@@ -18,6 +18,9 @@ it kills QEMU. One numbered check for each point:
        before the second start. The strip says that this disk is older than
        this PC expects. The world of that disk runs.
 
+The last check of each of W01 to W04 ends with tools/check.py: it must find
+nothing wrong on the disk that the run leaves behind.
+
 The broken build bad_starts does not compare the count of starts on the disk
 with the one of the PC. It must fail at check 5.
 
@@ -208,6 +211,7 @@ def run(t):
             agent, screen = older_disk(t, pc, x, python, copy, known)
             t.shot(screen, "5-older-disk")
             agent.close()
+            t.disk_is_right(pc)
     finally:
         if agent is not None:
             agent.kill()

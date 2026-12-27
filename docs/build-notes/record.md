@@ -146,7 +146,8 @@ All are answered in the plan.
    writes the words. That moves about 300 lines.
 2. **History has 17 lines left.** What comes next for it must take the place of
    something else.
-3. `tools/check.py` (15.4) must be written by someone who has not read histfmt.
+3. `tools/check.py` (9.7) must be written by someone who has not read histfmt.
+   (Done since: [check.md](check.md).)
 4. The brake of the bench (15.3) with this driver, and T10 on a real image.
 
 ## 6. Not tested, and known limits
@@ -159,7 +160,8 @@ All are answered in the plan.
   does: `floorsim cuts` loses and tears blocks that were not flushed.
 - No disk that fails while it runs, in QEMU. Only in the tests of the library.
 - Never two worlds at once in QEMU.
-- `check.py` does not exist. Only our own code has read these disks, and the
-  second reader of `floorsim`, which was written from section 9.
+- `check.py` did not exist when this was written. It does now, and its writer
+  had not seen our code: it finds nothing wrong on the disks of real runs, see
+  [check.md](check.md).
 - A start with a full record is slow in the emulator: see `disk.md`, section 3.
 - No AI model has worked in it, only the official MCP client.

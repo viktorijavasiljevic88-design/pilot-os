@@ -523,6 +523,7 @@ def run(t):
             agent.close()
         with t.check(8, CHECKS[8]):
             speaks_early(t, pc, x)
+            t.disk_is_right(pc)
     finally:
         if agent is not None:
             agent.kill()
