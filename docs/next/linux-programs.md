@@ -178,12 +178,14 @@ UB6 and UB7 are tests A1 and A2 of [any-ai.md](any-ai.md), section 10, which is 
 - 15 that the rung's own scripts need (measured by the checker of this plan, section 2.2): `fchdir symlinkat linkat fchmodat mkdirat creat fchownat fstatfs`; `inotify_init`, so that the inotify group is whole (rule 3); and the six calls that read extended attributes, `listxattr llistxattr flistxattr getxattr lgetxattr fgetxattr`, which answer "no attributes". The research's own traces of shell tools and of pip hold most of them.
 - 13 added by rule and not yet run under the filter. By rule 2a: `alarm`, `pause`, `sync`, and with `alarm` the whole timer group `timer_create timer_settime timer_gettime timer_delete timer_getoverrun` (the tool `timeout` uses it). For owners of files: `chown lchown`, which like `fchownat` always succeed for user 0 until rung C checks rights; GNU tar and `cp -a` restore owners and failed without them. For named pipes: `mknodat`, for pipes only. With `sync`: `syncfs` and `msync` (section 3.5).
 
+**Built so far (27 December 2026):** 149 of the 153, and 21 calls more. Missing are the inotify group (`inotify_init inotify_init1 inotify_add_watch inotify_rm_watch`), named pipes from `mknodat`, and most of the special files below. bash, git and Python pass our own scripts, not yet UB1 to UB3 as they stand above: [../build-notes/tools.md](../build-notes/tools.md).
+
 **Stay refused on rung B.** For each: who asked for it and passed without it.
 
 | Call | Run without it | Check that showed no harm |
 |---|---|---|
 | `clone3 rseq io_uring_setup io_uring_enter` | as in version 1 (first-version, 8.4): Node and npm | T20's file list |
-| `epoll_pwait2 close_range` | the two agent turns | the agents' file lists (section 2.2) |
+| `epoll_pwait2` | the two agent turns | the agents' file lists (section 2.2) |
 | `fanotify_init pidfd_open pidfd_send_signal` | the 12 research programs | their outputs |
 | `copy_file_range openat2 fchmodat2 fsetxattr` | GNU `cp`, `tar`, `chmod`, `install` in the checker's runs | the script's 111 bytes and the file list |
 

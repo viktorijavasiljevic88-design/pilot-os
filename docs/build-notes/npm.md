@@ -17,6 +17,7 @@ the contract, first in the test bench on ordinary Linux.
 4. The Node file is the one of nodejs.org. Appendix C named another build of the
    same version before; N20 passed with both.
 5. Local git works already. Python needs a dozen more calls (section 7).
+   **Later:** both work whole, and bash: [tools.md](tools.md).
 6. **All questions of section 5 are answered** in `docs/first-version.md` since
    26 December 2026, as they were built. And a page is now set to zero when it is
    given back, not when it is taken (8.5). So after an install a save has to
@@ -182,6 +183,8 @@ our own kernel, with the real history: W03 in `record.md`.
 
 ## 7. What git and Python will need
 
+**Since then all of this was built, except the network:** [tools.md](tools.md).
+
 Tried once with the programs of this machine, in a scratch seed.
 
 - **git 2.43, local use, works**: init, add, commit, diff, branch, merge, clone
@@ -195,10 +198,10 @@ Tried once with the programs of this machine, in a scratch seed.
 
 ## 8. Not done, not tested
 
-- Node on our own kernel. A world with several places of the real door.
+- Node on our own kernel (done since: W03). A world with several places of the real door.
 - `sendmsg`: a Node program cannot hand an open connection to its child.
 - `fs.watch`: inotify is refused whole (8.4).
 - The put-back tests of N20 use one moment per run.
-- `cp -p` of BusyBox says that it cannot keep the owner: `chown` is refused.
+- `cp -p` of BusyBox says that it cannot keep the owner: `chown` is refused. (Built since.)
 - `docs/build-notes/world-requests.md` was not changed. Two requests in it are
   done now: `files::places_changed`, and `utimensat` in the group `Beside`.

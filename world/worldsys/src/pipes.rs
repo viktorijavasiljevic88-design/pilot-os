@@ -1222,12 +1222,25 @@ fn end_mask(w: &mut World, t: Tid) {
 /// milliseconds, negative = without limit, 0 = do not wait. The end of the
 /// wait is noted at the first run of the call (the restart rule, 8.2).
 fn waits_on(w: &mut World, t: Tid, timeout: i32) -> bool {
-    if timeout == 0 {
+    waits_for(w, t, (timeout >= 0).then(|| timeout as u64 * 1_000_000))
+}
+
+/// The same with the limit in nanoseconds. `None` = without limit.
+fn waits_for(w: &mut World, t: Tid, limit: Option<u64>) -> bool {
+    if limit == Some(0) {
         return false;
     }
-    let limit = (timeout > 0).then(|| timeout as u64 * 1_000_000);
     let until = crate::core::wait_until(w, t, limit);
     until == abi::NO_LIMIT || crate::core::now(w) < until
+}
+
+/// What is left of the limit of a wait that is over. For the calls that tell it.
+fn time_left(w: &mut World, t: Tid, limit: u64) -> u64 {
+    let note = w.core.thread(t).map(|thread| thread.note);
+    match note.filter(|note| note.set) {
+        Some(note) => note.until.saturating_sub(crate::core::now(w)),
+        None => limit, // it did not wait at all
+    }
 }
 
 pub fn sys_epoll_pwait(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
@@ -1271,6 +1284,46 @@ pub fn sys_epoll_wait(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
 /// while it waits it writes nothing back.
 pub fn sys_poll(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
     let (at, count, timeout) = (a[0], a[1], a[2] as i32);
+    let (list, found) = look_at(w, t, at, count)?;
+    if found == 0 && waits_on(w, t, timeout) {
+        return Err(WAIT);
+    }
+    let space = w.space_of(t)?;
+    mem::put(w, space, at, &list)?;
+    Ok(found)
+}
+
+/// ppoll: poll with a limit in nanoseconds and with a signal mask for the
+/// wait. Afterwards the limit says how much of it is left, as on Linux.
+pub fn sys_ppoll(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
+    let (at, count, limit_at, mask_at) = (a[0], a[1], a[2], a[3]);
+    if mask_at != 0 && a[4] != 8 {
+        return Err(EINVAL);
+    }
+    let space = w.space_of(t)?;
+    let limit = match limit_at {
+        0 => None,
+        at => Some(crate::core::duration(&mem::read(w, space, at)?)?),
+    };
+    let (list, found) = look_at(w, t, at, count)?;
+    if found == 0 && waits_for(w, t, limit) {
+        if mask_at != 0 {
+            wait_with_mask(w, t, mask_at)?;
+        }
+        return Err(WAIT);
+    }
+    end_mask(w, t);
+    mem::put(w, space, at, &list)?;
+    if let Some(limit) = limit.filter(|&limit| limit != 0) {
+        let left = crate::core::timespec(time_left(w, t, limit));
+        mem::write(w, space, limit_at, &left)?;
+    }
+    Ok(found)
+}
+
+/// Which of the file numbers in a list of `struct pollfd` can be used now:
+/// the list with the answers filled in, and how many have one.
+fn look_at(w: &mut World, t: Tid, at: u64, count: u64) -> Result<(Vec<u8>, i64), Errno> {
     if count > files::FDS_MOST as u64 {
         return Err(EINVAL);
     }
@@ -1294,9 +1347,126 @@ pub fn sys_poll(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
         entry[6..8].copy_from_slice(&(bits as u16).to_le_bytes());
         found += (bits != 0) as i64;
     }
-    if found == 0 && waits_on(w, t, timeout) {
+    Ok((list, found))
+}
+
+/// select: the oldest form. Three sets of file numbers, one bit for each: who
+/// can be read, who can be written, who has something special. `limit` is in
+/// nanoseconds. Gives how many bits are set in the answer, and the sets.
+///
+/// Numbers above the largest one that a process may have are not looked at.
+type Sets = [Option<Vec<u8>>; 3];
+
+fn select(w: &mut World, t: Tid, a: &[u64; 6]) -> Result<(i64, Sets), Errno> {
+    let most = a[0] as i32;
+    if most < 0 {
+        return Err(EINVAL);
+    }
+    let most = (most as usize).min(files::FDS_MOST);
+    let space = w.space_of(t)?;
+    let mut sets: Sets = [None, None, None];
+    for (set, &at) in sets.iter_mut().zip(&a[1..4]) {
+        if at != 0 {
+            let mut bits = vec![0u8; most.div_ceil(64) * 8];
+            mem::get(w, space, at, &mut bits)?;
+            *set = Some(bits);
+        }
+    }
+    let mut found = 0;
+    for fd in 0..most {
+        let (byte, bit) = (fd / 8, 1u8 << (fd % 8));
+        let asked = |set: &Option<Vec<u8>>| set.as_ref().is_some_and(|s| s[byte] & bit != 0);
+        if !sets.iter().any(asked) {
+            continue;
+        }
+        let bits = bits_of(w, files::open_of(w, t, fd as i32)?);
+        let true_for = [
+            bits & (POLLIN | POLLHUP | POLLERR) != 0,
+            bits & (POLLOUT | POLLERR) != 0,
+            bits & POLLPRI != 0,
+        ];
+        for (set, yes) in sets.iter_mut().zip(true_for) {
+            let Some(set) = set.as_mut().filter(|s| s[byte] & bit != 0) else {
+                continue;
+            };
+            match yes {
+                true => found += 1,
+                false => set[byte] &= !bit,
+            }
+        }
+    }
+    Ok((found, sets))
+}
+
+/// Writes the sets back.
+fn tell_sets(w: &mut World, t: Tid, a: &[u64; 6], sets: &Sets) -> Result<(), Errno> {
+    let space = w.space_of(t)?;
+    for (set, &at) in sets.iter().zip(&a[1..4]) {
+        if let Some(bits) = set {
+            mem::put(w, space, at, bits)?;
+        }
+    }
+    Ok(())
+}
+
+pub fn sys_select(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
+    let space = w.space_of(t)?;
+    let limit_at = a[4];
+    let limit = match limit_at {
+        0 => None,
+        at => {
+            let time: Timeval = mem::read(w, space, at)?;
+            if time.sec < 0 || time.usec < 0 {
+                return Err(EINVAL);
+            }
+            let sec = (time.sec as u64).saturating_mul(1_000_000_000);
+            Some(sec.saturating_add((time.usec as u64).saturating_mul(1000)))
+        }
+    };
+    let (found, sets) = select(w, t, a)?;
+    if found == 0 && waits_for(w, t, limit) {
         return Err(WAIT);
     }
-    mem::put(w, space, at, &list)?;
+    tell_sets(w, t, a, &sets)?;
+    if let Some(limit) = limit.filter(|&limit| limit != 0) {
+        let left = time_left(w, t, limit);
+        let left = Timeval {
+            sec: (left / 1_000_000_000) as i64,
+            usec: (left % 1_000_000_000 / 1000) as i64,
+        };
+        mem::write(w, space, limit_at, &left)?;
+    }
+    Ok(found)
+}
+
+/// pselect6: select with a limit in nanoseconds and with a signal mask for
+/// the wait. The sixth word points to the address of the mask and its length.
+pub fn sys_pselect6(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
+    let space = w.space_of(t)?;
+    let limit_at = a[4];
+    let limit = match limit_at {
+        0 => None,
+        at => Some(crate::core::duration(&mem::read(w, space, at)?)?),
+    };
+    let [mask_at, mask_len] = match a[5] {
+        0 => [0, 8],
+        at => mem::read::<[u64; 2]>(w, space, at)?,
+    };
+    if mask_at != 0 && mask_len != 8 {
+        return Err(EINVAL);
+    }
+    let (found, sets) = select(w, t, a)?;
+    if found == 0 && waits_for(w, t, limit) {
+        if mask_at != 0 {
+            wait_with_mask(w, t, mask_at)?;
+        }
+        return Err(WAIT);
+    }
+    end_mask(w, t);
+    tell_sets(w, t, a, &sets)?;
+    if let Some(limit) = limit.filter(|&limit| limit != 0) {
+        let left = crate::core::timespec(time_left(w, t, limit));
+        mem::write(w, space, limit_at, &left)?;
+    }
     Ok(found)
 }

@@ -1,0 +1,36 @@
+3 b c 2 b c d
+lines 3: x y z
+--- /dev/fd/63
++++ /dev/fd/62
+@@ -1,2 +1,2 @@
+ 1
+-2
++3
+diff gives 1
+THROUGH A PIPE
+123 abc
+pipefail gives 1
+waited for 3
+the first gave 5
+all: 0
+trapped USR1
+read with a limit: 1
+got word
+seven
+seven 255 D 00042|ab   |ff
+0022
+builtin
+file
+/ /tmp
+/root /tmp /
+/etc/passwd
+/etc/group
+job control: 0
+KILL
+bye with 4
+bash gives 4
+/tmp/s 2: a b c
+to stdout
+to stderr
+4
+in

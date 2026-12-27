@@ -1,0 +1,65 @@
+-- system
+3.12.3 linux posix 0 True utf-8
+-- files
+['a', 'a/b', 'a/hard', 'a/ln', 'a/x.txt'] 2 x.txt
+['b/', 'hard', 'ln', 'x.txt'] ['.', './b', './hard', './ln', './x.txt']
+0o100640 2.0
+b'abc'
+True 2
+['a', 'c', 'm', 't.tar.gz', 'z.zip'] True
+False
+-- processes
+CompletedProcess(args=['sh', '-c', 'echo out; echo err >&2; exit 3'], returncode=3, stdout='out\n', stderr='err\n')
+200000 0
+TimeoutExpired
+True True
+-15
+b'42\n' popen
+ 7
+b'child' 9
+over stdin
+
+-- threads
+8000
+[0, 1, 4, 9, 16, 25]
+late
+False
+-- more processors
+[0, 1, 4, 9, 16]
+[0, 1, 4, 9]
+{'k': [1, 2]}
+5
+-- database
+(500, 124750) 3.45.1
+-- servers
+b'{"sum": 3}'
+b'{"sum": 6}'
+b'{"sum": 10}'
+[b'WORD 0\n', b'WORD 1\n', b'WORD 2\n', b'WORD 3\n', b'WORD 4\n']
+(b'got line\n', None)
+limit
+b'pair' True
+b''
+ConnectionRefusedError
+-- locks and clocks
+[Errno 11] Resource temporarily unavailable
+True
+True
+-- libraries
+2d711642b726b044 891568578 16 cfbff0d1-9375-5685-968c-48ce8b15ae17 OpenSSL b'\x07\x00\x00\x00' 5 True
+python gives 0
+from a module
+Expecting value: line 2 column 1 (char 1)
+{"a":[1,2],"b":1}
+Traceback (most recent call last):
+  File "<string>", line 1, in <module>
+ValueError: x
+an error gives 1
+abort gives 134
+from stdin
+usage: python3 -m unittest [-h] [-v] [-q] [--locals] [--durations N] [-f] [-c]
+/tmp/v
+Activate.ps1
+activate
+activate.csh
+activate.fish

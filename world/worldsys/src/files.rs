@@ -59,6 +59,11 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
+pub mod locks;
+pub mod names;
+
+pub use names::*;
+
 /// The root folder.
 pub const ROOT: Ino = 1;
 /// The one node behind everything that has no file of its own (eventfd,
@@ -97,6 +102,9 @@ const SEEK_HOLE: u32 = 4;
 const F_GETLK: u32 = 5;
 const F_SETLK: u32 = 6;
 const F_SETLKW: u32 = 7;
+const F_OFD_GETLK: u32 = 36;
+const F_OFD_SETLK: u32 = 37;
+const F_OFD_SETLKW: u32 = 38;
 pub(crate) const F_SETPIPE_SZ: u32 = 1031;
 pub(crate) const F_GETPIPE_SZ: u32 = 1032;
 pub(crate) const FIONREAD: u32 = 0x541B;
@@ -309,6 +317,8 @@ pub struct Node {
     pub ctime: u64,
     /// It belongs to /proc: programs cannot remove or rename it, or make anything in it.
     pub fixed: bool,
+    /// The output file of a command: see `only_grows`.
+    pub grows: bool,
 }
 
 /// The tree and the table of open files.
@@ -328,6 +338,8 @@ pub struct Files {
     missing_more: bool,
     /// The time that the nodes of the seed and of /proc show.
     born: u64,
+    /// The locks that programs hold on files.
+    locks: locks::Locks,
 }
 
 struct Seat {
@@ -377,6 +389,7 @@ fn new_node(kind: Kind, mode: u16, parent: Ino, name: Rc<[u8]>, now: u64) -> Nod
         mtime: now,
         ctime: now,
         fixed: false,
+        grows: false,
     }
 }
 
@@ -412,6 +425,7 @@ impl Files {
             missing: BTreeMap::new(),
             missing_more: false,
             born: 0,
+            locks: locks::Locks::default(),
         }
     }
 
@@ -488,12 +502,21 @@ impl Files {
         now: u64,
     ) -> Result<Ino, Errno> {
         self.check_name(dir, name, false)?;
-        let fixed = self.node(dir)?.fixed;
+        let folder = self.node(dir)?;
+        let (fixed, gid) = (folder.fixed, folder.gid);
+        // A folder with this bit hands its group on, and folders in it get the bit too.
+        let hands_on = folder.mode & 0o2000 != 0;
         let ino = self.new_ino();
         let sort = dtype(&kind);
         let name = self.folder_mut(dir)?.insert(name, ino, sort);
         let mut node = new_node(kind, mode, dir, name, now);
         node.fixed = fixed;
+        if hands_on {
+            node.gid = gid;
+            if sort == DT_DIR {
+                node.mode |= 0o2000;
+            }
+        }
         self.nodes.insert(ino, node);
         self.touch(dir, now);
         Ok(ino)
@@ -1145,14 +1168,20 @@ pub fn read_all(w: &mut World, ino: Ino) -> Result<Vec<u8>, Errno> {
 
 /// Makes every folder of a path that is not there yet (like `mkdir -p`). Gives the last one.
 pub fn make_folders(w: &mut World, path: &[u8]) -> Result<Ino, Errno> {
+    make_folders_from(w, ROOT, path)
+}
+
+/// The same for a path that counts from the folder `at`.
+pub fn make_folders_from(w: &mut World, at: Ino, path: &[u8]) -> Result<Ino, Errno> {
     let now = stamp(w);
-    let mut at = ROOT;
+    let mut at = at;
     for name in path.split(|&c| c == b'/').filter(|n| !n.is_empty()) {
-        at = match w.files.folder(at)?.get(name) {
-            Some(_) => w.files.walk(at, name, true)?, // it may be a link to a folder
-            None => w
-                .files
-                .make(at, name, Kind::Folder(Dir::new()), 0o755, now)?,
+        at = match w.files.walk(at, name, true) {
+            Err(ENOENT) if !w.files.node(at)?.fixed => {
+                w.files
+                    .make(at, name, Kind::Folder(Dir::new()), 0o755, now)?
+            }
+            found => found?,
         };
         w.files.folder(at)?;
     }
@@ -1264,6 +1293,18 @@ pub fn load_seed(w: &mut World) -> Result<(), &'static str> {
             .files
             .make(dev, name.as_bytes(), Kind::Device(device), mode, now);
     }
+    // Names for the open files of whoever asks, and a folder for shared memory.
+    for (name, to) in [
+        ("fd", "/proc/self/fd"),
+        ("stdin", "/proc/self/fd/0"),
+        ("stdout", "/proc/self/fd/1"),
+        ("stderr", "/proc/self/fd/2"),
+    ] {
+        let link = Kind::Link(to.as_bytes().to_vec());
+        let _ = w.files.make(dev, name.as_bytes(), link, 0o777, now);
+    }
+    let shared = Kind::Folder(Dir::new());
+    let _ = w.files.make(dev, b"shm", shared, 0o1777, now);
     // /proc (8.6). Its nodes are `fixed`: programs cannot change what is in it.
     let proc = make_folders(w, b"/proc").map_err(|_| "/proc of the seed is not a folder")?;
     let node = w.files.node_mut(proc).map_err(|_| bad)?;
@@ -1809,7 +1850,8 @@ pub fn release(w: &mut World, id: OpenId) {
         return;
     }
     // The last holder. The seat stays taken until the object has closed.
-    if let Some(mut open) = seat.open.take() {
+    locks::closed(w, id);
+    if let Some(mut open) = w.files.opens[id as usize].open.take() {
         open.close(w);
     }
     w.files.opens[id as usize].holders = 0;
@@ -2473,6 +2515,10 @@ impl Open for PathOpen {
 /// Opens a node of the tree. Gives a new open file with one holder.
 pub fn open_node(w: &mut World, ino: Ino, flags: u32) -> Result<OpenId, Errno> {
     let node = w.files.node(ino)?;
+    let flags = match node.grows {
+        true => flags & !O_TRUNC | O_APPEND,
+        false => flags,
+    };
     if flags & O_PATH != 0 {
         if flags & O_DIRECTORY != 0 && !matches!(node.kind, Kind::Folder(_) | Kind::FdDir(_)) {
             return Err(ENOTDIR);
@@ -2690,21 +2736,37 @@ impl Fds {
         }
     }
 
-    /// execve: closes every file number that was opened with O_CLOEXEC.
-    pub fn close_on_exec(&mut self, w: &mut World) {
+    /// execve of process `pid`: closes every file number that was opened with O_CLOEXEC.
+    pub fn close_on_exec(&mut self, w: &mut World, pid: Pid) {
         for slot in &mut self.slots {
             if let Some((id, true)) = *slot {
                 *slot = None;
-                release(w, id);
+                leave(w, pid, id);
             }
         }
     }
 
-    /// The end of a process: closes everything.
-    pub fn close_all(&mut self, w: &mut World) {
+    /// The end of process `pid`: closes everything.
+    pub fn close_all(&mut self, w: &mut World, pid: Pid) {
         for (id, _) in core::mem::take(&mut self.slots).into_iter().flatten() {
-            release(w, id);
+            leave(w, pid, id);
         }
+    }
+}
+
+/// Process `pid` has given up a file number of this open file.
+fn leave(w: &mut World, pid: Pid, id: OpenId) {
+    locks::left_by(w, pid, id);
+    release(w, id);
+}
+
+/// The output file of a command only grows from now on (contract, 8.8). A
+/// program that opens it once more, as `echo x > /dev/stdout` and
+/// `tee /dev/stderr` do, adds at its end, as it would on a terminal or a pipe.
+/// Without this it would cut off all that the command has printed so far.
+pub fn only_grows(w: &mut World, id: OpenId) {
+    if let Some(node) = ino_of(w, id).and_then(|ino| w.files.node_mut(ino).ok()) {
+        node.grows = true;
     }
 }
 
@@ -2721,8 +2783,10 @@ fn fs_of(w: &World, t: Tid) -> Result<Fs, Errno> {
 /// The folder that a path of an `...at` call starts from. A path that begins
 /// with `/` does not look at `dirfd` at all.
 fn start_of(w: &World, t: Tid, dirfd: i32, path: &[u8]) -> Result<Ino, Errno> {
-    if path.first() == Some(&b'/') {
-        return Ok(ROOT);
+    match path.first() {
+        Some(b'/') => return Ok(ROOT),
+        Some(_) => {}
+        None => return Err(ENOENT), // no path at all: whatever `dirfd` is
     }
     if dirfd == AT_FDCWD {
         return Ok(fs_of(w, t)?.cwd);
@@ -2805,7 +2869,37 @@ pub fn sys_open(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
 
 pub fn sys_close(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
     let id = with_fds(w, t, |fds| fds.take(a[0] as i32))??;
-    release(w, id);
+    leave(w, w.pid_of(t), id);
+    Ok(0)
+}
+
+/// close_range: closes all file numbers from the first to the last one, or
+/// marks them as closed by execve. Python's `subprocess` asks for it.
+pub fn sys_close_range(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
+    const CLOSE_RANGE_UNSHARE: u32 = 2;
+    const CLOSE_RANGE_CLOEXEC: u32 = 4;
+    let (first, last, flags) = (a[0] as u32, a[1] as u32, a[2] as u32);
+    if first > last || flags & !(CLOSE_RANGE_UNSHARE | CLOSE_RANGE_CLOEXEC) != 0 {
+        return Err(EINVAL);
+    }
+    let pid = w.pid_of(t);
+    let proc = w.procs.get(pid).ok_or(ESRCH)?;
+    if flags & CLOSE_RANGE_UNSHARE != 0 && proc.threads.len() > 1 {
+        // A table of file numbers for one thread alone: a process has one table.
+        crate::calls::refused_code(w, "close_range", flags as u64);
+        return Err(EINVAL);
+    }
+    for (fd, id) in proc.fds.list() {
+        if !(first..=last).contains(&(fd as u32)) {
+            continue;
+        }
+        if flags & CLOSE_RANGE_CLOEXEC != 0 {
+            with_fds(w, t, |fds| fds.set_cloexec(fd, true))??;
+        } else {
+            with_fds(w, t, |fds| fds.take(fd))??;
+            leave(w, pid, id);
+        }
+    }
     Ok(0)
 }
 
@@ -3289,6 +3383,17 @@ pub fn sys_statfs(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
         Found::Node(ino) => w.files.node(ino)?.fixed,
         Found::FdLink(..) => true,
     };
+    tell_room(w, t, in_proc, a[1])
+}
+
+pub fn sys_fstatfs(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
+    let ino = ino_of(w, open_of(w, t, a[0] as i32)?).unwrap_or(ANON);
+    let in_proc = w.files.node(ino)?.fixed;
+    tell_room(w, t, in_proc, a[1])
+}
+
+/// Writes the `struct statfs` of the tree, or of /proc.
+fn tell_room(w: &mut World, t: Tid, in_proc: bool, at: u64) -> Res {
     let free = w.mem.pages.free() as u64;
     let facts = if in_proc {
         StatFs {
@@ -3316,7 +3421,7 @@ pub fn sys_statfs(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
         }
     };
     let space = w.space_of(t)?;
-    mem::write(w, space, a[1], &facts)?;
+    mem::write(w, space, at, &facts)?;
     Ok(0)
 }
 
@@ -3360,6 +3465,11 @@ fn access_at(w: &mut World, t: Tid, dirfd: i32, path_at: u64, mode: u32, flags: 
 
 pub fn sys_access(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
     access_at(w, t, AT_FDCWD, a[0], a[1] as u32, 0)
+}
+
+/// faccessat: the older form, which has no flags.
+pub fn sys_faccessat(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
+    access_at(w, t, a[0] as i32, a[1], a[2] as u32, 0)
 }
 
 pub fn sys_faccessat2(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
@@ -3433,307 +3543,21 @@ pub fn sys_chdir(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
         Found::Node(ino) => ino,
         Found::FdLink(..) => return Err(ENOTDIR),
     };
+    go_to(w, t, ino)
+}
+
+/// fchdir: the same with the number of an open folder.
+pub fn sys_fchdir(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
+    let ino = ino_of(w, open_of(w, t, a[0] as i32)?).ok_or(ENOTDIR)?;
+    go_to(w, t, ino)
+}
+
+/// The process stands in the folder `ino` from now on.
+fn go_to(w: &mut World, t: Tid, ino: Ino) -> Res {
     view(w).need_folder(ino)?;
     let pid = w.pid_of(t);
     w.procs.get_mut(pid).ok_or(ESRCH)?.fs.cwd = ino;
     stand_in(w, pid, Some(ino));
-    Ok(0)
-}
-
-/// Where a new name goes, for the calls that make something: the folder and
-/// the name. EEXIST if the name is taken (also by a link to nothing, and for
-/// `.`, `..` and `/`); ENOENT in /proc, where nothing can be made.
-fn free_spot(w: &World, from: Ino, path: &[u8]) -> Result<Spot, Errno> {
-    let spot = locate(view(w), from, path, Follow::Never, &mut 0)?;
-    if spot.found.is_some() {
-        return Err(EEXIST);
-    }
-    if w.files.node(spot.dir)?.fixed {
-        return Err(ENOENT);
-    }
-    Ok(spot)
-}
-
-/// Makes the node of a Unix socket at `path`, for `bind`.
-pub(crate) fn make_socket_name(w: &mut World, t: Tid, path: &[u8]) -> Result<Ino, Errno> {
-    let fs = fs_of(w, t)?;
-    let spot = free_spot(w, fs.cwd, path)?;
-    if spot.slash {
-        return Err(ENOENT);
-    }
-    let now = stamp(w);
-    let mode = (0o777 & !fs.umask) as u16;
-    w.files
-        .make(spot.dir, &spot.name, Kind::SocketName, mode, now)
-}
-
-/// The node of the Unix socket at `path`, for `connect`.
-pub(crate) fn socket_name(w: &mut World, t: Tid, path: &[u8]) -> Result<Ino, Errno> {
-    let cwd = fs_of(w, t)?.cwd;
-    let ino = look_node(w, cwd, path, Follow::Yes)?;
-    match w.files.node(ino)?.kind {
-        Kind::SocketName => Ok(ino),
-        _ => Err(ECONNREFUSED), // a name, but no socket behind it, as on Linux
-    }
-}
-
-pub fn sys_mkdir(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
-    let path = path_arg(w, t, a[0])?;
-    let fs = fs_of(w, t)?;
-    let spot = free_spot(w, fs.cwd, &path)?;
-    let now = stamp(w);
-    // Of the special bits only the sticky one is kept for a new folder.
-    let mode = (a[1] as u32 & 0o1777 & !fs.umask) as u16;
-    w.files
-        .make(spot.dir, &spot.name, Kind::Folder(Dir::new()), mode, now)?;
-    Ok(0)
-}
-
-pub fn sys_unlink(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
-    let path = path_arg(w, t, a[0])?;
-    let cwd = fs_of(w, t)?.cwd;
-    let spot = locate(view(w), cwd, &path, Follow::Never, &mut 0)?;
-    if spot.last != Last::Name {
-        return Err(EISDIR);
-    }
-    let ino = match spot.found.ok_or(ENOENT)? {
-        Found::Node(ino) => ino,
-        Found::FdLink(..) => return Err(EPERM),
-    };
-    let node = w.files.node(ino)?;
-    if matches!(node.kind, Kind::Folder(_) | Kind::FdDir(_)) {
-        return Err(EISDIR);
-    }
-    if spot.slash {
-        return Err(ENOTDIR);
-    }
-    if node.fixed {
-        return Err(EPERM);
-    }
-    let now = stamp(w);
-    unname(w, spot.dir, &spot.name, now).map(|_| 0)
-}
-
-pub fn sys_rmdir(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
-    let path = path_arg(w, t, a[0])?;
-    let cwd = fs_of(w, t)?.cwd;
-    let spot = locate(view(w), cwd, &path, Follow::Never, &mut 0)?;
-    match spot.last {
-        Last::Name => {}
-        Last::Dot => return Err(EINVAL),
-        Last::DotDot => return Err(ENOTEMPTY),
-        Last::Root => return Err(EBUSY),
-    }
-    let ino = match spot.found.ok_or(ENOENT)? {
-        Found::Node(ino) => ino,
-        Found::FdLink(..) => return Err(ENOTDIR),
-    };
-    let node = w.files.node(ino)?;
-    match &node.kind {
-        Kind::Folder(_) | Kind::FdDir(_) if node.fixed => return Err(EPERM),
-        Kind::Folder(names) if !names.is_empty() => return Err(ENOTEMPTY),
-        Kind::Folder(_) => {}
-        _ => return Err(ENOTDIR),
-    }
-    let now = stamp(w);
-    unname(w, spot.dir, &spot.name, now).map(|_| 0)
-}
-
-pub fn sys_symlink(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
-    let target = path_arg(w, t, a[0])?;
-    let path = path_arg(w, t, a[1])?;
-    if target.is_empty() {
-        return Err(ENOENT);
-    }
-    let cwd = fs_of(w, t)?.cwd;
-    let spot = free_spot(w, cwd, &path)?;
-    if spot.slash {
-        return Err(ENOENT);
-    }
-    let now = stamp(w);
-    w.files
-        .make(spot.dir, &spot.name, Kind::Link(target), 0o777, now)?;
-    Ok(0)
-}
-
-/// link: one more name for a file. A link is not followed: the new name is
-/// one more name of the link itself, as on Linux.
-pub fn sys_link(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
-    let old = path_arg(w, t, a[0])?;
-    let new = path_arg(w, t, a[1])?;
-    let cwd = fs_of(w, t)?.cwd;
-    let ino = match look(w, cwd, &old, Follow::No)? {
-        Found::Node(ino) => ino,
-        Found::FdLink(..) => return Err(EXDEV),
-    };
-    let spot = free_spot(w, cwd, &new)?;
-    if spot.slash {
-        return Err(ENOENT);
-    }
-    let node = w.files.node(ino)?;
-    if matches!(node.kind, Kind::Folder(_) | Kind::FdDir(_)) {
-        return Err(EPERM);
-    }
-    if node.fixed {
-        return Err(EXDEV); // /proc is another file system
-    }
-    let sort = dtype(&node.kind);
-    let now = stamp(w);
-    w.files.check_name(spot.dir, &spot.name, false)?;
-    let name = w.files.folder_mut(spot.dir)?.insert(&spot.name, ino, sort);
-    w.files.touch(spot.dir, now);
-    let node = w.files.node_mut(ino)?;
-    node.links += 1;
-    node.ctime = now;
-    // The newest name is the one the node remembers: programs often link a
-    // file to its final name and then remove the first one.
-    (node.parent, node.name) = (spot.dir, name);
-    Ok(0)
-}
-
-pub fn sys_rename(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
-    let from = path_arg(w, t, a[0])?;
-    let to = path_arg(w, t, a[1])?;
-    let cwd = fs_of(w, t)?.cwd;
-    let old = locate(view(w), cwd, &from, Follow::Never, &mut 0)?;
-    let new = locate(view(w), cwd, &to, Follow::Never, &mut 0)?;
-    if old.last != Last::Name || new.last != Last::Name {
-        return Err(EBUSY); // `.`, `..` and `/` cannot be moved or replaced
-    }
-    let ino = match old.found.ok_or(ENOENT)? {
-        Found::Node(ino) => ino,
-        Found::FdLink(..) => return Err(EPERM),
-    };
-    let node = w.files.node(ino)?;
-    let is_folder = matches!(node.kind, Kind::Folder(_) | Kind::FdDir(_));
-    if !is_folder && (old.slash || new.slash) {
-        return Err(ENOTDIR);
-    }
-    let into_proc = w.files.node(new.dir)?.fixed;
-    if node.fixed || into_proc {
-        // Nothing in /proc moves, and nothing moves into it.
-        return Err(match (node.fixed, into_proc) {
-            (true, true) if new.found.is_none() => ENOENT,
-            (true, true) => EPERM,
-            _ => EXDEV,
-        });
-    }
-    // A folder cannot move into itself or below itself.
-    let below = |start: Ino, top: Ino| {
-        let mut at = start;
-        for _ in 0..PATH_MOST {
-            if at == top {
-                return true;
-            }
-            if at == ROOT {
-                break;
-            }
-            match w.files.node(at) {
-                Ok(n) => at = n.parent,
-                Err(_) => break,
-            }
-        }
-        false
-    };
-    if is_folder && below(new.dir, ino) {
-        return Err(EINVAL);
-    }
-    let there = match new.found {
-        Some(Found::Node(there)) => Some(there),
-        Some(Found::FdLink(..)) => return Err(EPERM),
-        None => None,
-    };
-    if let Some(there) = there {
-        if below(old.dir, there) {
-            return Err(ENOTEMPTY); // the new name is a folder that holds the old one
-        }
-        if there == ino {
-            return Ok(0); // two names of one file: nothing happens
-        }
-        match &w.files.node(there)?.kind {
-            Kind::Folder(_) if !is_folder => return Err(EISDIR),
-            Kind::Folder(names) if !names.is_empty() => return Err(ENOTEMPTY),
-            Kind::Folder(_) => {}
-            _ if is_folder => return Err(ENOTDIR),
-            _ => {}
-        }
-    }
-    w.files.check_name(new.dir, &new.name, true)?;
-    let now = stamp(w);
-    // What is at the new name goes away; then the name changes hands.
-    if there.is_some() {
-        unname(w, new.dir, &new.name, now)?;
-    }
-    let sort = dtype(&w.files.node(ino)?.kind);
-    w.files.folder_mut(old.dir)?.remove(&old.name);
-    let name = w.files.folder_mut(new.dir)?.insert(&new.name, ino, sort);
-    w.files.touch(old.dir, now);
-    w.files.touch(new.dir, now);
-    let node = w.files.node_mut(ino)?;
-    (node.parent, node.name, node.ctime) = (new.dir, name, now);
-    Ok(0)
-}
-
-pub fn sys_chmod(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
-    let path = path_arg(w, t, a[0])?;
-    let cwd = fs_of(w, t)?.cwd;
-    let ino = look_node(w, cwd, &path, Follow::Yes)?;
-    let now = stamp(w);
-    let node = w.files.node_mut(ino)?;
-    (node.mode, node.ctime) = ((a[1] & 0o7777) as u16, now);
-    Ok(0)
-}
-
-/// fchmod: the rights of the file behind a file number. Node's `copyFile`,
-/// `cp` and git ask for it (8.4 lets it stand beside its lists).
-pub fn sys_fchmod(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
-    let id = open_of(w, t, a[0] as i32)?;
-    if flags(w, id) & O_PATH != 0 {
-        return Err(EBADF);
-    }
-    let ino = ino_of(w, id).unwrap_or(ANON);
-    let now = stamp(w);
-    let node = w.files.node_mut(ino)?;
-    (node.mode, node.ctime) = ((a[1] & 0o7777) as u16, now);
-    Ok(0)
-}
-
-/// ftruncate: sets the length of an open file. Node's `truncate` and
-/// `copyFile`, git and many editors ask for it (beside the lists of 8.4).
-pub fn sys_ftruncate(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
-    let id = open_of(w, t, a[0] as i32)?;
-    let how = flags(w, id);
-    if how & O_PATH != 0 {
-        return Err(EBADF);
-    }
-    let to = u64::try_from(a[1] as i64).map_err(|_| EINVAL)?;
-    let ino = ino_of(w, id).ok_or(EINVAL)?;
-    if how & O_ACCMODE == O_RDONLY || !matches!(w.files.node(ino)?.kind, Kind::File { .. }) {
-        return Err(EINVAL);
-    }
-    truncate_node(w, ino, to)?;
-    Ok(0)
-}
-
-/// fchown: every process is user 0 and nothing is checked against the owner
-/// (8.3). The numbers are kept and shown by stat, as on Linux. -1 leaves one as it is.
-pub fn sys_fchown(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
-    let id = open_of(w, t, a[0] as i32)?;
-    if flags(w, id) & O_PATH != 0 {
-        return Err(EBADF);
-    }
-    let Some(ino) = ino_of(w, id).filter(|&ino| ino != ANON) else {
-        return Ok(0);
-    };
-    let now = stamp(w);
-    let node = w.files.node_mut(ino)?;
-    if a[1] as u32 != u32::MAX {
-        node.uid = a[1] as u32;
-    }
-    if a[2] as u32 != u32::MAX {
-        node.gid = a[2] as u32;
-    }
-    node.ctime = now;
     Ok(0)
 }
 
@@ -3765,6 +3589,15 @@ pub fn sys_fdatasync(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
     sys_fsync(w, t, a)
 }
 
+/// syncfs: the same for everything on one file system.
+pub fn sys_syncfs(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
+    let id = open_of(w, t, a[0] as i32)?;
+    if flags(w, id) & O_PATH != 0 {
+        return Err(EBADF);
+    }
+    Ok(0)
+}
+
 /// fadvise64: advice about how a file will be read. Nothing here needs it.
 pub fn sys_fadvise64(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
     let id = open_of(w, t, a[0] as i32)?;
@@ -3780,49 +3613,40 @@ pub fn sys_fadvise64(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
     }
 }
 
-/// utimensat: sets the times of a file. `touch`, `cp -p`, `tar` and Node's
-/// `utimes` ask for it (8.4 names it beside its lists).
-pub fn sys_utimensat(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
-    let (dirfd, times_at, flags) = (a[0] as i32, a[2], a[3] as u32);
-    if flags & !(AT_SYMLINK_NOFOLLOW | AT_EMPTY_PATH) != 0 {
+/// ftruncate: sets the length of an open file. Node's `truncate` and
+/// `copyFile`, git and many editors ask for it (beside the lists of 8.4).
+pub fn sys_ftruncate(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
+    let id = open_of(w, t, a[0] as i32)?;
+    let how = flags(w, id);
+    if how & O_PATH != 0 {
+        return Err(EBADF);
+    }
+    let to = u64::try_from(a[1] as i64).map_err(|_| EINVAL)?;
+    let ino = ino_of(w, id).ok_or(EINVAL)?;
+    if how & O_ACCMODE == O_RDONLY || !matches!(w.files.node(ino)?.kind, Kind::File { .. }) {
         return Err(EINVAL);
     }
-    let space = w.space_of(t)?;
-    let now = stamp(w);
-    let mut set = [Some(now), Some(now)];
-    if times_at != 0 {
-        let times: [Timespec; 2] = mem::read(w, space, times_at)?;
-        for (slot, time) in set.iter_mut().zip(times) {
-            *slot = match time.nsec {
-                UTIME_NOW => Some(now),
-                UTIME_OMIT => None,
-                nsec if !(0..1_000_000_000).contains(&nsec) || time.sec < 0 => return Err(EINVAL),
-                nsec => Some(time.sec as u64 * 1_000_000_000 + nsec as u64),
-            };
-        }
-    }
-    let ino = if a[1] == 0 {
-        // No path: the file number itself (futimens).
-        ino_of(w, open_of(w, t, dirfd)?).ok_or(EINVAL)?
-    } else {
-        let path = path_arg(w, t, a[1])?;
-        let from = start_of(w, t, dirfd, &path)?;
-        let follow = if flags & AT_SYMLINK_NOFOLLOW != 0 {
-            Follow::No
-        } else {
-            Follow::Yes
-        };
-        look_node(w, from, &path, follow)?
-    };
-    let node = w.files.node_mut(ino)?;
-    if let Some(time) = set[0] {
-        node.atime = time;
-    }
-    if let Some(time) = set[1] {
-        node.mtime = time;
-    }
-    node.ctime = now;
+    truncate_node(w, ino, to)?;
     Ok(0)
+}
+
+/// truncate: sets the length of the file at a path.
+pub fn sys_truncate(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
+    let to = u64::try_from(a[1] as i64).map_err(|_| EINVAL)?;
+    let path = path_arg(w, t, a[0])?;
+    let cwd = fs_of(w, t)?.cwd;
+    let ino = look_node(w, cwd, &path, Follow::Yes)?;
+    match w.files.node(ino)?.kind {
+        Kind::File { .. } => truncate_node(w, ino, to).map(|()| 0),
+        Kind::Folder(_) | Kind::FdDir(_) => Err(EISDIR),
+        _ => Err(EINVAL),
+    }
+}
+
+pub fn sys_dup(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
+    let id = open_of(w, t, a[0] as i32)?;
+    hold(w, id);
+    give_fd(w, t, id, false, 0)
 }
 
 pub fn sys_dup2(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
@@ -3831,11 +3655,26 @@ pub fn sys_dup2(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
     if old == new {
         return Ok(new as i64);
     }
+    put_fd(w, t, id, new, false)
+}
+
+/// dup3: dup2 with one flag, O_CLOEXEC. Two equal numbers are an error here.
+pub fn sys_dup3(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
+    let (old, new, flags) = (a[0] as i32, a[1] as i32, a[2] as u32);
+    if flags & !O_CLOEXEC != 0 || old == new {
+        return Err(EINVAL);
+    }
+    let id = open_of(w, t, old)?;
+    put_fd(w, t, id, new, flags != 0)
+}
+
+/// Gives an open file exactly this number; what had it before is closed.
+fn put_fd(w: &mut World, t: Tid, id: OpenId, new: i32, cloexec: bool) -> Res {
     hold(w, id);
-    match with_fds(w, t, |fds| fds.put(new, id, false)) {
+    match with_fds(w, t, |fds| fds.put(new, id, cloexec)) {
         Ok(Ok(before)) => {
             if let Some(before) = before {
-                release(w, before);
+                leave(w, w.pid_of(t), before);
             }
             Ok(new as i64)
         }
@@ -3877,9 +3716,10 @@ pub fn sys_fcntl(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
             Ok(0)
         }
         F_GETPIPE_SZ | F_SETPIPE_SZ => with_open(w, id, |open, w| open.control(w, what, arg))?,
+        F_GETLK | F_SETLK | F_SETLKW | F_OFD_GETLK | F_OFD_SETLK | F_OFD_SETLKW => {
+            locks::control(w, t, id, what, arg)
+        }
         _ => {
-            // Not built, among others: locks on parts of a file (F_GETLK, F_SETLK, F_SETLKW).
-            let _ = (F_GETLK, F_SETLK, F_SETLKW);
             crate::calls::refused_code(w, "fcntl", what as u64);
             Err(EINVAL)
         }

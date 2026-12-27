@@ -36,6 +36,11 @@
         npm can only install what is in the world. Needs the files that
         "python3 seed/fetch_npm.py" fetches, too.
 
+    python3 tools/build.py dev-slice [--bad NAME]
+        The image out/dev-slice/: the same, and world 0 also has bash, git and
+        Python: what an agent such as Claude Code uses every day. Needs the
+        files that "python3 seed/fetch_dev.py" fetches, too.
+
     python3 tools/build.py devtest NAME screen=hello port=ticker [--world FILE]
         An image for the kernel's own tests (kernel/devtests): the real boot
         program and kernel, but with small test programs from
@@ -134,14 +139,14 @@ PROGRAM_FILES = ["screen", "history", "door", "sender", "net", "port"]
 # Which crate of floor/ is in which place of an image. first-light is the
 # slice without worlds; `tick` stands in the place of port and only counts,
 # and `doorlist` in the place of door answers the key G. In world-slice
-# `doorlist` also plays an agent with a fixed list of commands. In agent-slice
-# and node-slice an agent connects from outside.
+# `doorlist` also plays an agent with a fixed list of commands. In agent-slice,
+# node-slice and dev-slice an agent connects from outside.
 IMAGES = {
     "first-light": {"screen": "screen", "door": "doorlist", "port": "tick"},
     "world-slice": {"screen": "screen", "history": "history", "door": "doorlist"},
     "agent-slice": {"screen": "screen", "history": "history", "door": "door", "port": "port"},
 }
-IMAGES["node-slice"] = IMAGES["agent-slice"]
+IMAGES["node-slice"] = IMAGES["dev-slice"] = IMAGES["agent-slice"]
 
 # The disk of an image with the real world kernel: a file for the image tool
 # (section 15.2), a file of its seed that must have been fetched, and how. The
@@ -151,6 +156,7 @@ DISKS = {
     "world-slice": BUSYBOX,
     "agent-slice": BUSYBOX,
     "node-slice": ("images/node.json", "seed/npm/usr/bin/node", "python3 seed/fetch.py, then python3 seed/fetch_npm.py"),
+    "dev-slice": ("images/dev.json", "seed/dev/bin/bash", "python3 seed/fetch.py, then fetch_npm.py and fetch_dev.py in the same folder"),
 }
 
 # The four shared crates. "check" compiles them for the bare target by name,
@@ -471,7 +477,7 @@ def command_first_light(args):
 
 
 def command_world_slice(args):
-    """world-slice, agent-slice and node-slice: world 0 with the world kernel and the files of a seed."""
+    """The slices with a world: world 0 with the world kernel and the files of a seed."""
     _, file, how = DISKS[args.command]
     if not (ROOT / file).is_file():
         die(f"{file} is not there: the files of world 0 come from there. Fetch them first: {how}")
@@ -572,13 +578,14 @@ def command_selftest(args):
 
 def main():
     parser = argparse.ArgumentParser(description="The one official way to build Pilot OS.", epilog="See the top of this file for more.")
-    commands = parser.add_subparsers(dest="command", required=True, metavar="check | first-light | world-slice | agent-slice | node-slice | devtest | selftest")
+    commands = parser.add_subparsers(dest="command", required=True, metavar="check | first-light | world-slice | agent-slice | node-slice | dev-slice | devtest | selftest")
     for name, run, text in (
         ("check", command_check, "compile every crate for its target"),
         ("first-light", command_first_light, "build out/first-light/disk.img and vars.fd"),
         ("world-slice", command_world_slice, "build out/world-slice/: BusyBox runs in world 0"),
         ("agent-slice", command_world_slice, "build out/agent-slice/: an MCP client works in world 0"),
         ("node-slice", command_world_slice, "build out/node-slice/: the same, with Node and npm"),
+        ("dev-slice", command_world_slice, "build out/dev-slice/: the same, with bash, git and Python, too"),
         ("devtest", command_devtest, "build out/devtest-NAME/ with test programs from kernel/testprogs"),
     ):
         one = commands.add_parser(name, help=text)

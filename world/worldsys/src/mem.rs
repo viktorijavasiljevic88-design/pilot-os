@@ -118,7 +118,6 @@ const MADV_COLD: u32 = 20;
 const MADV_PAGEOUT: u32 = 21;
 const MADV_POPULATE_READ: u32 = 22;
 const MADV_POPULATE_WRITE: u32 = 23;
-const EOVERFLOW: Errno = 75;
 
 // ---------------------------------------------------------------------------
 // World pages
@@ -1780,6 +1779,105 @@ impl Memory {
         Ok(())
     }
 
+    /// mremap: makes a mapping longer or shorter, and moves it if it must and may.
+    ///
+    /// Moving copies nothing: the world pages change their place in the books.
+    /// `to` is the wanted place (MREMAP_FIXED). The C library asks for this when
+    /// a program makes a large piece of memory longer.
+    pub fn remap(
+        &mut self,
+        w: &mut World,
+        at: u64,
+        old: u64,
+        new: u64,
+        may_move: bool,
+        to: Option<u64>,
+    ) -> Result<u64, Errno> {
+        self.look(w);
+        let whole = |len: u64| len.checked_add(PAGE - 1).map(|len| len / PAGE * PAGE);
+        let (old, new) = (whole(old).ok_or(EINVAL)?, whole(new).ok_or(EINVAL)?);
+        if !at.is_multiple_of(PAGE) || new == 0 {
+            return Err(EINVAL);
+        }
+        let (_, area) = self.area_at(at).ok_or(EFAULT)?;
+        if old == 0 {
+            // Linux makes a second view of shared memory for this. Nothing here needs it.
+            crate::calls::refused_code(w, "mremap", 0);
+            return Err(EINVAL);
+        }
+        let end = at.checked_add(old).ok_or(EINVAL)?;
+        if let Some(to) = to {
+            let goal = to.checked_add(new).filter(|&goal| goal <= USER_TOP);
+            let goal = goal.filter(|_| to.is_multiple_of(PAGE)).ok_or(EINVAL)?;
+            if to < end && at < goal {
+                return Err(EINVAL); // the two overlap
+            }
+            if end > area.end {
+                return Err(EFAULT);
+            }
+            self.unmap(w, to, new)?;
+            if old > new {
+                self.unmap(w, at + new, old - new)?;
+            }
+            self.carry(w, at, old.min(new), to, new);
+            return Ok(to);
+        }
+        if old >= new {
+            if old > new {
+                self.unmap(w, at + new, old - new)?;
+            }
+            return Ok(at);
+        }
+        if end > area.end {
+            return Err(EFAULT); // it reaches over the end of the area
+        }
+        let room = at.checked_add(new).filter(|&end| end <= USER_TOP);
+        if end == area.end && room.is_some_and(|to| self.is_free(end, to)) {
+            let start = self.area_at(at).unwrap().0;
+            self.areas.get_mut(&start).unwrap().end = at + new;
+            self.join(w, at + new);
+            return Ok(at);
+        }
+        if !may_move {
+            return Err(ENOMEM);
+        }
+        let to = self.find_room(new, MMAP_LOW, MMAP_TOP).ok_or(ENOMEM)?;
+        self.carry(w, at, old, to, new);
+        Ok(to)
+    }
+
+    /// Moves the `len` bytes at `at`, which lie in one area, to the free place
+    /// `to`. There the area is `new` bytes long.
+    fn carry(&mut self, w: &mut World, at: u64, len: u64, to: u64, new: u64) {
+        self.split(w, at);
+        self.split(w, at + len);
+        let Some(area) = self.areas.remove(&at) else {
+            return;
+        };
+        // The same thing lies behind it as before, so nobody has to count anew.
+        self.areas.insert(
+            to,
+            Area {
+                end: to + new,
+                ..area
+            },
+        );
+        let mut shown: Option<(u64, u64)> = None;
+        for (vpage, slot) in self.slots_in(at / PAGE, (at + len) / PAGE) {
+            self.take_slot(vpage);
+            if slot.shown {
+                shown = Some((shown.map_or(vpage, |s| s.0), vpage));
+            }
+            let there = vpage - at / PAGE + to / PAGE;
+            self.set_slot(there, slot.page, slot.shared, slot.raw, slot.own);
+        }
+        if let Some((first, last)) = shown {
+            w.k.unmap(self.space, first * PAGE, last - first + 1);
+        }
+        self.join(w, to);
+        self.join(w, to + new);
+    }
+
     /// Gives back the pages of `from..to`. The areas stay.
     fn drop_pages(&mut self, w: &mut World, from: u64, to: u64) {
         let mut shown: Option<(u64, u64)> = None;
@@ -2429,6 +2527,59 @@ pub fn sys_mprotect(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
 pub fn sys_madvise(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
     let space = w.space_of(t)?;
     with(w, space, |m, w| m.advise(w, a[0], a[1], a[2] as u32))?.map(|()| 0)
+}
+
+/// The place in world memory of an address in memory that processes share;
+/// `None` for memory of its own, and where nothing is.
+pub fn shared_place(w: &mut World, space: Space, at: u64) -> Option<u64> {
+    match with(w, space, |m, w| m.page_at(w, at)) {
+        Ok(Ok((page, true))) => Some(page as u64 * PAGE + at % PAGE),
+        _ => None,
+    }
+}
+
+pub fn sys_mremap(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
+    const MREMAP_MAYMOVE: u32 = 1;
+    const MREMAP_FIXED: u32 = 2;
+    const MREMAP_DONTUNMAP: u32 = 4;
+    let (at, old, new, flags, to) = (a[0], a[1], a[2], a[3] as u32, a[4]);
+    let may_move = flags & MREMAP_MAYMOVE != 0;
+    let fixed = flags & MREMAP_FIXED != 0;
+    if flags & !(MREMAP_MAYMOVE | MREMAP_FIXED | MREMAP_DONTUNMAP) != 0 || fixed && !may_move {
+        return Err(EINVAL);
+    }
+    if flags & MREMAP_DONTUNMAP != 0 {
+        crate::calls::refused_code(w, "mremap", flags as u64);
+        return Err(EINVAL);
+    }
+    let space = w.space_of(t)?;
+    let to = fixed.then_some(to);
+    with(w, space, |m, w| m.remap(w, at, old, new, may_move, to))?.map(|at| at as i64)
+}
+
+/// msync: "write the changes of this shared mapping into its file". A shared
+/// mapping shows the pages of the file itself, so they are there already.
+pub fn sys_msync(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
+    const MS_ASYNC: u32 = 1;
+    const MS_INVALIDATE: u32 = 2;
+    const MS_SYNC: u32 = 4;
+    let (at, len, flags) = (a[0], a[1], a[2] as u32);
+    if flags & !(MS_ASYNC | MS_INVALIDATE | MS_SYNC) != 0
+        || !at.is_multiple_of(PAGE)
+        || flags & MS_ASYNC != 0 && flags & MS_SYNC != 0
+    {
+        return Err(EINVAL);
+    }
+    let len = len.checked_add(PAGE - 1).ok_or(ENOMEM)? / PAGE * PAGE;
+    let end = at.checked_add(len).ok_or(ENOMEM)?;
+    let space = w.space_of(t)?;
+    with(w, space, |m, _| {
+        let mut covered = at;
+        while covered < end {
+            covered = m.area_at(covered).ok_or(ENOMEM)?.1.end;
+        }
+        Ok(0)
+    })?
 }
 
 pub fn sys_brk(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {

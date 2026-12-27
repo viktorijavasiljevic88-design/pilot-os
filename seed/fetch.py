@@ -164,9 +164,8 @@ def unpacked(name, packed):
     die(f"cannot open the package: unknown packing {name}")
 
 
-def package_parts(deb, paths):
-    """Gives (control text, {path: bytes}) for the files of a package that we need. Nothing is written to disk."""
-    wanted = {path: None for path in paths}
+def opened_package(deb):
+    """(control text, the files of a package as one tar). Nothing is written to disk but a temporary copy."""
     members = ar_members(deb)
     control = data_tar = None
     if shutil.which("dpkg-deb"):
@@ -184,6 +183,13 @@ def package_parts(deb, paths):
                 data_tar = unpacked(name, packed)
     if control is None or data_tar is None:
         die("the package has no control or data part")
+    return control, data_tar
+
+
+def package_parts(deb, paths):
+    """Gives (control text, {path: bytes}) for the files of a package that we need."""
+    wanted = {path: None for path in paths}
+    control, data_tar = opened_package(deb)
     with tarfile.open(fileobj=io.BytesIO(data_tar)) as tar:
         for member in tar:
             if member.name in wanted and member.isfile():
@@ -192,6 +198,21 @@ def package_parts(deb, paths):
         if data is None:
             die(f"the package does not hold {path}")
     return control, wanted
+
+
+def package_tree(deb):
+    """All files and links of a package: {path: (bytes, may it run) or the target of the link}."""
+    found = {}
+    with tarfile.open(fileobj=io.BytesIO(opened_package(deb)[1])) as tar:
+        for member in tar:
+            path = member.name.removeprefix("./")
+            if member.isfile():
+                found[path] = (tar.extractfile(member).read(), bool(member.mode & 0o100))
+            elif member.issym():
+                found[path] = member.linkname
+            elif member.islnk():
+                found[path] = found[member.linkname.removeprefix("./")]  # one more name of a file before it
+    return found
 
 
 def checked_busybox():
@@ -375,6 +396,7 @@ def run_in_private_root(tree, argv, cwd="/root", seconds=60):
 # The devices that a world kernel gives in /dev (contract, 8.6) and that Linux
 # has too: name, major, minor. /dev/world exists only in a world.
 DEVICES = [("null", 1, 3), ("zero", 1, 5), ("full", 1, 7), ("random", 1, 8), ("urandom", 1, 9), ("tty", 5, 0)]
+DEVICE_LINKS = {"fd": "/proc/self/fd", "stdin": "/proc/self/fd/0", "stdout": "/proc/self/fd/1", "stderr": "/proc/self/fd/2"}
 
 
 def private_root(to, tree=TREE):
@@ -395,6 +417,10 @@ def private_root(to, tree=TREE):
     for name, major, minor in DEVICES:
         os.mknod(os.path.join(to, "dev", name), stat.S_IFCHR | 0o666, os.makedev(major, minor))
         os.chmod(os.path.join(to, "dev", name), 0o666)
+    for name, target in DEVICE_LINKS.items():
+        os.symlink(target, os.path.join(to, "dev", name))
+    os.mkdir(os.path.join(to, "dev", "shm"))
+    os.chmod(os.path.join(to, "dev", "shm"), 0o1777)
     return to
 
 

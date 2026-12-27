@@ -225,12 +225,12 @@ fn file_numbers_are_shared_by_fork_and_closed_by_execve() {
     );
     assert_eq!(read_all(w, "/tmp/a"), b"child+parent");
     // execve closes what was opened with O_CLOEXEC, and only in that process.
-    child.close_on_exec(w);
+    child.close_on_exec(w, 5);
     assert_eq!((child.get(0), child.get(1)), (Ok(a), Err(EBADF)));
     assert_eq!(fds.get(1), Ok(b));
-    child.close_all(w);
+    child.close_all(w, 5);
     assert_eq!(files::open_count(w), 2);
-    fds.close_all(w);
+    fds.close_all(w, 4);
     assert_eq!(files::open_count(w), 0);
 }
 

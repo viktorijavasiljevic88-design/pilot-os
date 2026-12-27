@@ -1,5 +1,5 @@
 # Downloaded programs never go into git (contract, section 2, rule 5).
-# fetch.py and fetch_npm.py fetch them and check their SHA-256.
+# fetch.py, fetch_npm.py and fetch_dev.py fetch them and check their SHA-256.
 # Our own files (shell-test.sh, the files in etc/) stay in git.
 
 # The packages as they were downloaded, and the copyright file of BusyBox.
@@ -18,3 +18,7 @@
 /npm/root/*
 !/npm/root/.npmrc
 !/npm/root/demo/
+
+# seed/dev: made by fetch_dev.py from seed/npm, bash, git, Python and the
+# shared libraries that they need.
+/dev/

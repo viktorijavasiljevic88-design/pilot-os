@@ -1,12 +1,17 @@
 #!/usr/bin/env python3
-"""Tests of processes, threads, signals, futex and time in the world kernel,
-with small C programs of our own (world/tests/process/*.c).
+"""Tests of processes, threads, signals, futex, files and time in the world
+kernel, with small C programs of our own (world/tests/process/*.c). And, with
+--dev, of the programs that an agent uses every day: bash, git and Python,
+with scripts of our own (world/tests/dev/*.sh).
 
     python3 world/tests/process.py                 every program: on Linux and in a world
     python3 world/tests/process.py threads kill    only these
     python3 world/tests/process.py --back 5        also with 5 put-backs at random kernel calls each
     python3 world/tests/process.py --shake         also once with --shake-spaces
     python3 world/tests/process.py --all           plain, 5 put-backs each, and shaken
+    python3 world/tests/process.py --dev --all     the same for bash, git and Python
+    python3 world/tests/process.py --dev --write   keep what Linux gives in world/tests/dev/NAME.txt.
+                                                   Test W04 (bench) compares our own kernel with it
 
     Options:
       --out DIR     the build to test (default out/world), as for world/test.py
@@ -15,7 +20,9 @@ with small C programs of our own (world/tests/process/*.c).
       -v            print what worldhost prints
 
 Before: python3 world/build.py, and python3 seed/fetch.py. Needs gcc with the
-static C library, and the right to chroot (root).
+static C library, and the right to chroot (root). --dev needs python3
+seed/fetch_npm.py and python3 seed/fetch_dev.py, and no gcc; its worlds have
+1 GB and the files of seed/dev.
 
 Each program is built here as a static Linux program and is never put under
 git. It runs twice: on real Linux in a private copy of the seed folder, and in
@@ -33,6 +40,7 @@ numbers, no times): they print whether a value is right.
 import argparse
 import difflib
 import importlib.util
+import os
 import random
 import shutil
 import subprocess
@@ -44,6 +52,8 @@ HERE = Path(__file__).resolve().parent
 WORLD = HERE.parent
 ROOT = WORLD.parent
 SOURCES = HERE / "process"
+DEV_SOURCES = HERE / "dev"
+DEV_SEED = ROOT / "seed" / "dev"
 
 # How far the kernel's clock may jump at a put-back, in ms, for each program.
 # `times` reads the date twice and compares: a day between the two readings
@@ -90,6 +100,12 @@ def build(names, to):
             die(f"gcc could not build {source.name}:\n{made.stderr}")
 
 
+def copy_scripts(names, to):
+    to.mkdir(parents=True, exist_ok=True)
+    for name in names:
+        shutil.copy2(DEV_SOURCES / f"{name}.sh", to / name)
+
+
 def add_programs(tree, programs, names):
     """Puts the built programs into a seed folder, as /root/t/NAME."""
     folder = Path(tree) / "root" / "t"
@@ -105,6 +121,8 @@ def main():
     parser.add_argument("--back", type=int, default=0, metavar="N", help="also N runs with a put-back at a random kernel call")
     parser.add_argument("--shake", action="store_true", help="also one run with --shake-spaces")
     parser.add_argument("--all", action="store_true", help="plain, 5 put-backs and shaken")
+    parser.add_argument("--dev", action="store_true", help="bash, git and Python instead of the C programs")
+    parser.add_argument("--write", action="store_true", help="with --dev: keep the output of Linux in world/tests/dev/")
     parser.add_argument("--out", metavar="DIR", help="the build to test (default out/world)")
     parser.add_argument("--seed", type=int, help="the seed of the random choices")
     parser.add_argument("--keep", action="store_true", help="keep the scratch folder")
@@ -114,11 +132,14 @@ def main():
         args.back, args.shake = max(args.back, 5), True
     args.runs = args.back
 
-    every = sorted(p.stem for p in SOURCES.glob("*.c"))
+    label = "dev" if args.dev else "process"
+    every = sorted(p.stem for p in (DEV_SOURCES.glob("*.sh") if args.dev else SOURCES.glob("*.c")))
     names = args.names or every
     unknown = set(names) - set(every)
     if unknown:
-        die(f"no such program in world/tests/process/: {' '.join(sorted(unknown))}")
+        die(f"no such program in world/tests/{label}/: {' '.join(sorted(unknown))}")
+    if args.dev and not (DEV_SEED / "bin" / "bash").is_file():
+        die("seed/dev is not there: run python3 seed/fetch_dev.py first")
 
     test = test_tool()
     setup = test.Setup(args)
@@ -126,15 +147,19 @@ def main():
     ok = True
     try:
         programs = setup.scratch / "bin"
-        build(names, programs)
-        # The seed of the world: seed/busybox and the programs.
+        copy_scripts(names, programs) if args.dev else build(names, programs)
+        # The seed of the world: seed/busybox (or seed/dev) and the programs. worldhost only reads it.
         seed = setup.scratch / "seed"
-        shutil.copytree(test.SEED, seed, symlinks=True)
+        first_files = DEV_SEED if args.dev else test.SEED
+        shutil.copytree(first_files, seed, symlinks=True, copy_function=os.link if args.dev else shutil.copy2)
         add_programs(seed, programs, names)
         test.SEED = seed  # worldhost() of test.py takes its seed folder from here
+        # The hand gives a command 60 s if it is not told otherwise.
+        size = ["--mb", "1024", "--seconds", "200"] if args.dev else []
+        limit = 240 if args.dev else 120
 
         def on_linux(name):
-            tree = setup.fetch.private_root(str(setup.new_name("linux-" + name)))
+            tree = setup.fetch.private_root(str(setup.new_name("linux-" + name)), first_files)
             add_programs(tree, programs, names)
             return setup.fetch.run_in_private_root(tree, [f"/root/t/{name}"])
 
@@ -145,20 +170,20 @@ def main():
             return f"/root/t/{name}; exit $?"
 
         def plain(name):
-            return test.worldhost(setup, "process-" + name, ["--run", command(name)], limit=90)
+            return test.worldhost(setup, f"{label}-{name}", size + ["--run", command(name)], limit=limit)
 
         def shaken(name):
-            return test.worldhost(setup, "shaken-" + name, ["--shake-spaces", "--run", command(name)], limit=120)
+            return test.worldhost(setup, "shaken-" + name, size + ["--shake-spaces", "--run", command(name)], limit=limit)
 
         def with_back(name, n, first, last):
             # Kernel calls differ a little from run to run, so stay away from the end.
             at = rng.randrange(first, max(first + 1, first + (last - first) * 9 // 10))
             after = rng.choice([1, 2, 5, 20, 100, 500, 3000])
             jump = rng.choice(JUMPS.get(name, JUMPS_USUAL))
-            arguments = ["--moment-at", str(at), "--back-after", str(after), "--jump-ms", str(jump)]
+            arguments = size + ["--moment-at", str(at), "--back-after", str(after), "--jump-ms", str(jump)]
             if n % 2 == 1:
                 arguments += ["--back-wire", "4"]
-            arguments += ["--run", command(name), "--job", "1,80", "--read", "/var/pilot/out/1"]
+            arguments += ["--run", command(name), "--job", f"1,{limit - 40}", "--read", "/var/pilot/out/1"]
             what = f"moment at call {at}, back {after} calls later, clock moved by {jump} ms" + (", wire 4" if n % 2 == 1 else "")
             return what, arguments
 
@@ -187,6 +212,13 @@ def main():
                 ok = False
             else:
                 parts.append(f"plain SAME ({done['seconds']:.1f} s, {done['calls']} kernel calls)")
+            if args.dev:
+                kept = DEV_SOURCES / f"{name}.txt"
+                if args.write:
+                    kept.write_bytes(output)
+                elif not kept.is_file() or kept.read_bytes() != output:
+                    parts.append(f"{kept.name} is not what Linux gives now: look why, then use --write")
+                    ok = False
             left = test.alive(test.children_of(run))
             if left:
                 parts.append(f"child processes of worldhost are still alive: {left}")
@@ -209,7 +241,7 @@ def main():
                 first, last = taken["calls"] + 1, done["calls"]
                 plans = [with_back(name, n, first, last) for n in range(args.back)]
                 with ThreadPoolExecutor(max_workers=4) as pool:
-                    runs = list(pool.map(lambda plan: test.worldhost(setup, "back-" + name, plan[1], limit=120), plans))
+                    runs = list(pool.map(lambda plan: test.worldhost(setup, "back-" + name, plan[1], limit=limit), plans))
                 failures = []
                 for (what, _), back in zip(plans, runs):
                     job, read = back.done(2), back.done(3)
@@ -226,8 +258,8 @@ def main():
                     ok = False
                 else:
                     parts.append(f"back {args.back} of {args.back}")
-            say(f"process {name:10} " + "; ".join(parts))
-        say("process: " + ("all the same on Linux and in a world" if ok else "FAILED") + f" (seed {setup.seed})")
+            say(f"{label} {name:10} " + "; ".join(parts))
+        say(f"{label}: " + ("all the same on Linux and in a world" if ok else "FAILED") + f" (seed {setup.seed})")
     finally:
         if args.keep:
             say(f"process.py: the scratch folder is {setup.scratch}")

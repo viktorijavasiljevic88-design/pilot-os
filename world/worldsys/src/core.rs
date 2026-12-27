@@ -180,6 +180,7 @@ impl Info {
 pub const SI_USER: i32 = 0;
 pub const SI_KERNEL: i32 = 0x80;
 pub const SI_TKILL: i32 = -6;
+pub const SI_TIMER: i32 = -2;
 pub const SEGV_MAPERR: i32 = 1;
 pub const SEGV_ACCERR: i32 = 2;
 pub const BUS_ADRALN: i32 = 1;
@@ -542,15 +543,24 @@ fn take_info(infos: &mut Vec<Info>, signal: u32) -> Option<Info> {
 
 /// Forgets pending signals of a process and of all its threads.
 fn forget_pending(w: &mut World, pid: Pid, signals: u64) {
+    forget_if(w, pid, |i| bit(i.signal) & signals != 0);
+}
+
+/// Forgets every pending signal of a process and of its threads that `which` finds.
+pub fn forget_if(w: &mut World, pid: Pid, which: impl Fn(&Info) -> bool) {
+    let drop_from = |pending: &mut u64, infos: &mut Vec<Info>| {
+        for info in infos.iter().filter(|i| which(i)) {
+            *pending &= !bit(info.signal);
+        }
+        infos.retain(|i| !which(i));
+    };
     let Some(proc) = w.procs.get_mut(pid) else {
         return;
     };
-    proc.pending &= !signals;
-    proc.infos.retain(|i| bit(i.signal) & signals == 0);
-    for t in proc.threads.clone() {
-        if let Some(thread) = w.core.threads.get_mut(&t) {
-            thread.pending &= !signals;
-            thread.infos.retain(|i| bit(i.signal) & signals == 0);
+    drop_from(&mut proc.pending, &mut proc.infos);
+    for t in &proc.threads {
+        if let Some(thread) = w.core.threads.get_mut(t) {
+            drop_from(&mut thread.pending, &mut thread.infos);
         }
     }
 }
@@ -653,7 +663,12 @@ fn open_signals(w: &World, t: Tid) -> u64 {
 fn never_runs_again(number: u64) -> bool {
     [
         nr("clock_nanosleep"),
+        nr("nanosleep"),
         nr("poll"),
+        nr("ppoll"),
+        nr("select"),
+        nr("pselect6"),
+        nr("epoll_wait"),
         nr("epoll_pwait"),
         nr("rt_sigsuspend"),
         nr("pause"),
@@ -663,7 +678,7 @@ fn never_runs_again(number: u64) -> bool {
 
 /// Calls that note how many bytes they have written when they must wait (files.rs, `write_pieces`).
 fn writes(number: u64) -> bool {
-    [nr("write"), nr("writev"), nr("sendto")].contains(&number)
+    [nr("write"), nr("writev"), nr("sendto"), nr("sendmsg")].contains(&number)
 }
 
 /// True while thread `t` waits for a child that runs in its memory (vfork).
@@ -698,7 +713,10 @@ fn take_signal(w: &mut World, t: Tid) -> bool {
         proc.pending &= !bit(signal);
         take_info(&mut proc.infos, signal)
     };
-    let info = info.unwrap_or(Info::from(signal, 0));
+    let mut info = info.unwrap_or(Info::from(signal, 0));
+    if info.code == SI_TIMER {
+        info.status = proc::timers::taken(w, pid, info.pid as i32);
+    }
     let action = w.procs.get(pid).unwrap().actions[signal as usize];
     if action.handler == SIG_IGN {
         return true; // nothing happens
@@ -731,11 +749,16 @@ fn take_signal(w: &mut World, t: Tid) -> bool {
             f.gpr[0] = -(EINTR as i64) as u64;
             f.rip += 2;
         }
-        if number == nr("clock_nanosleep") && a[1] as u32 & TIMER_ABSTIME == 0 && a[3] != 0 {
-            // A sleep for a length of time tells how much of it is left.
+        // A sleep for a length of time tells how much of it is left.
+        let left_at = match number {
+            n if n == nr("clock_nanosleep") && a[1] as u32 & TIMER_ABSTIME == 0 => a[3],
+            n if n == nr("nanosleep") => a[1],
+            _ => 0,
+        };
+        if left_at != 0 {
             let left = note.until.saturating_sub(now(w));
             if let Ok(space) = w.space_of(t) {
-                let _ = mem::write(w, space, a[3], &timespec(left));
+                let _ = mem::write(w, space, left_at, &timespec(left));
             }
         }
     }
@@ -818,6 +841,14 @@ fn run_handler(w: &mut World, t: Tid, action: &SigAction, info: &Info) {
         put(SIG_FACTS + 16, info.addr);
     } else {
         put(SIG_FACTS + 16, info.pid as u64); // si_pid, and si_uid 0
+        if info.code == SI_TIMER {
+            // The number of the timer, how often it rang in between, what it carries.
+            put(
+                SIG_FACTS + 16,
+                info.pid as u64 | (info.status as u32 as u64) << 32,
+            );
+            put(SIG_FACTS + 24, info.addr);
+        }
         if signal == SIGCHLD && info.code > 0 {
             put(SIG_FACTS + 24, info.status as u32 as u64);
         }
@@ -1151,7 +1182,7 @@ fn next_time(w: &World) -> Option<u64> {
         .map(|t| t.note.until);
     calls
         .chain(hand::next_time(w))
-        .chain(proc::next_time(w))
+        .chain(proc::timers::next_time(w))
         .min()
 }
 
@@ -1370,7 +1401,7 @@ pub fn turn(w: &mut World) {
         let now = now(w);
         account(w, now);
         hand::tick(w, now);
-        proc::tick(w, now);
+        proc::timers::tick(w, now);
         if next_time(w).is_some_and(|time| now >= time) {
             changed(w);
         }
@@ -1606,7 +1637,7 @@ pub fn sys_arch_prctl(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
     }
 }
 
-fn timespec(ns: u64) -> Timespec {
+pub fn timespec(ns: u64) -> Timespec {
     Timespec {
         sec: (ns / 1_000_000_000) as i64,
         nsec: (ns % 1_000_000_000) as i64,
@@ -1723,6 +1754,11 @@ pub fn sys_clock_nanosleep(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
     };
     let until = wait_until(w, t, Some(ns));
     if now(w) >= until { Ok(0) } else { Err(WAIT) }
+}
+
+/// nanosleep: the older form. It sleeps for a length of time.
+pub fn sys_nanosleep(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
+    sys_clock_nanosleep(w, t, &[CLOCK_MONOTONIC as u64, 0, a[0], a[1], 0, 0])
 }
 
 /// getrandom: bytes from the kernel's RANDOM call, asked for now (8.5).

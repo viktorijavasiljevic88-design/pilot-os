@@ -32,13 +32,11 @@
 //! # The fifth group
 //!
 //! 8.4 lets a call that stands in none of its lists be built when a tested
-//! program needs it, and names the ones that are: `alarm`, `pause`,
-//! `sched_yield`, `sync`, `sigaltstack`, `tgkill`, `tkill`, `utimensat`,
-//! `fchmod` and `ftruncate` (Node's `copyFile` fails without the last two),
-//! `accept`, `sendmsg` and `epoll_wait` (servers in the world).
-//! They are the group `Beside`. A host test pins the list, so nothing joins
-//! it by accident. The other test compares the four groups with the four
-//! lists of the contract, word by word.
+//! program needs it, and names the ones that are, by the program that asked:
+//! the shell and Node, servers in the world, and git, Python and the everyday
+//! tools. They are the group `Beside`. A host test pins the list, so nothing
+//! joins it by accident. The other test compares the four groups with the
+//! four lists of the contract, word by word.
 //!
 //! # When the world kernel's own memory runs short
 //!
@@ -52,6 +50,7 @@
 //! its result, like `strace` does: `7.7 write[1](0x1, 0x4a2010, 0x6, 0x0) = 6`.
 
 use crate::linux::{ENOMEM, ENOSYS, nr};
+use crate::proc::{groups, timers};
 use crate::{GONE, Res, Tid, WAIT, World, files, http, local, mem, pipes, proc};
 use alloc::collections::BTreeMap;
 use alloc::format;
@@ -205,7 +204,7 @@ pub static TABLE: &[Entry] = &[
     e("fdatasync", Later, files::sys_fdatasync),
     e("fsync", Later, files::sys_fsync),
     e("getpeername", Later, http::sys_getpeername),
-    e("getpgrp", Later, proc::sys_getpgrp),
+    e("getpgrp", Later, groups::sys_getpgrp),
     e("getrusage", Later, proc::sys_getrusage),
     e("link", Later, files::sys_link),
     e("listen", Later, local::sys_listen),
@@ -219,7 +218,7 @@ pub static TABLE: &[Entry] = &[
     e("writev", Later, files::sys_writev),
     // --- In none of the lists of 8.4; see "The fifth group" at the top ---
     e("accept", Beside, local::sys_accept),
-    e("alarm", Beside, proc::sys_alarm),
+    e("alarm", Beside, timers::sys_alarm),
     e("pause", Beside, crate::core::sys_pause),
     e("sched_yield", Beside, crate::core::sys_sched_yield),
     e("sendmsg", Beside, http::sys_sendmsg),
@@ -231,6 +230,69 @@ pub static TABLE: &[Entry] = &[
     e("epoll_wait", Beside, pipes::sys_epoll_wait),
     e("fchmod", Beside, files::sys_fchmod),
     e("ftruncate", Beside, files::sys_ftruncate),
+    // For git, Python and the everyday tools (docs/next/linux-programs.md, rung B).
+    // Names in the tree.
+    e("creat", Beside, files::sys_creat),
+    e("faccessat", Beside, files::sys_faccessat),
+    e("fchdir", Beside, files::sys_fchdir),
+    e("fchmodat", Beside, files::sys_fchmodat),
+    e("chown", Beside, files::sys_chown),
+    e("lchown", Beside, files::sys_lchown),
+    e("fchownat", Beside, files::sys_fchownat),
+    e("fstatfs", Beside, files::sys_fstatfs),
+    e("linkat", Beside, files::sys_linkat),
+    e("mkdirat", Beside, files::sys_mkdirat),
+    e("mknod", Beside, files::sys_mknod),
+    e("mknodat", Beside, files::sys_mknodat),
+    e("renameat", Beside, files::sys_renameat),
+    e("renameat2", Beside, files::sys_renameat2),
+    e("symlinkat", Beside, files::sys_symlinkat),
+    e("syncfs", Beside, files::sys_syncfs),
+    e("truncate", Beside, files::sys_truncate),
+    e("unlinkat", Beside, files::sys_unlinkat),
+    // Extended attributes: a file here has none.
+    e("getxattr", Beside, files::sys_getxattr),
+    e("lgetxattr", Beside, files::sys_lgetxattr),
+    e("fgetxattr", Beside, files::sys_fgetxattr),
+    e("listxattr", Beside, files::sys_listxattr),
+    e("llistxattr", Beside, files::sys_llistxattr),
+    e("flistxattr", Beside, files::sys_flistxattr),
+    // File numbers, locks, waiting.
+    e("close_range", Beside, files::sys_close_range),
+    e("dup", Beside, files::sys_dup),
+    e("dup3", Beside, files::sys_dup3),
+    e("flock", Beside, files::locks::sys_flock),
+    e("ppoll", Beside, pipes::sys_ppoll),
+    e("pselect6", Beside, pipes::sys_pselect6),
+    e("select", Beside, pipes::sys_select),
+    // Memory.
+    e("mremap", Beside, mem::sys_mremap),
+    e("msync", Beside, mem::sys_msync),
+    // Processes, groups, users.
+    e("fork", Beside, proc::sys_fork),
+    e("getpgid", Beside, groups::sys_getpgid),
+    e("getsid", Beside, groups::sys_getsid),
+    e("setpgid", Beside, groups::sys_setpgid),
+    e("setsid", Beside, groups::sys_setsid),
+    e("waitid", Beside, groups::sys_waitid),
+    e("getresuid", Beside, groups::sys_getresuid),
+    e("getresgid", Beside, groups::sys_getresuid),
+    e("setuid", Beside, groups::sys_setuid),
+    e("setgid", Beside, groups::sys_setgid),
+    e("setreuid", Beside, groups::sys_setreuid),
+    e("setregid", Beside, groups::sys_setregid),
+    e("setresuid", Beside, groups::sys_setresuid),
+    e("setresgid", Beside, groups::sys_setresgid),
+    e("setgroups", Beside, groups::sys_setgroups),
+    // Clocks that ring.
+    e("nanosleep", Beside, crate::core::sys_nanosleep),
+    e("getitimer", Beside, timers::sys_getitimer),
+    e("setitimer", Beside, timers::sys_setitimer),
+    e("timer_create", Beside, timers::sys_timer_create),
+    e("timer_delete", Beside, timers::sys_timer_delete),
+    e("timer_getoverrun", Beside, timers::sys_timer_getoverrun),
+    e("timer_gettime", Beside, timers::sys_timer_gettime),
+    e("timer_settime", Beside, timers::sys_timer_settime),
 ];
 
 /// For each call number below 512: its place in `TABLE` plus one, or 0.
@@ -346,13 +408,16 @@ pub fn refused_text(w: &World) -> String {
 /// True for the calls that make something new in the world kernel's own
 /// memory: a process, a thread, a memory, a pipe, an open file.
 fn makes_something(number: u64) -> bool {
-    const MAKERS: [u64; 13] = [
+    const MAKERS: [u64; 16] = [
         nr("clone"),
+        nr("fork"),
         nr("vfork"),
         nr("execve"),
         nr("pipe2"),
         nr("openat"),
         nr("open"),
+        nr("creat"),
+        nr("timer_create"),
         nr("socket"),
         nr("socketpair"),
         nr("connect"),
@@ -529,17 +594,73 @@ mod tests {
             [
                 "accept",
                 "alarm",
+                "chown",
+                "close_range",
+                "creat",
+                "dup",
+                "dup3",
                 "epoll_wait",
+                "faccessat",
+                "fchdir",
                 "fchmod",
+                "fchmodat",
+                "fchownat",
+                "fgetxattr",
+                "flistxattr",
+                "flock",
+                "fork",
+                "fstatfs",
                 "ftruncate",
+                "getitimer",
+                "getpgid",
+                "getresgid",
+                "getresuid",
+                "getsid",
+                "getxattr",
+                "lchown",
+                "lgetxattr",
+                "linkat",
+                "listxattr",
+                "llistxattr",
+                "mkdirat",
+                "mknod",
+                "mknodat",
+                "mremap",
+                "msync",
+                "nanosleep",
                 "pause",
+                "ppoll",
+                "pselect6",
+                "renameat",
+                "renameat2",
                 "sched_yield",
+                "select",
                 "sendmsg",
+                "setgid",
+                "setgroups",
+                "setitimer",
+                "setpgid",
+                "setregid",
+                "setresgid",
+                "setresuid",
+                "setreuid",
+                "setsid",
+                "setuid",
                 "sigaltstack",
+                "symlinkat",
                 "sync",
+                "syncfs",
                 "tgkill",
+                "timer_create",
+                "timer_delete",
+                "timer_getoverrun",
+                "timer_gettime",
+                "timer_settime",
                 "tkill",
-                "utimensat"
+                "truncate",
+                "unlinkat",
+                "utimensat",
+                "waitid",
             ]
         );
         // None of them is in a list of the contract: then it would belong to that group.

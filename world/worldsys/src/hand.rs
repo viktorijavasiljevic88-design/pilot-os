@@ -5,7 +5,7 @@
 //! The door sends a CALL for each use of a tool, and the hand answers with
 //! DONE (section 11): `ok u8, exit i32, job u32, len u64, text str`.
 //!
-//! - `run` starts a new `/bin/sh -c CMD` in the folder `dir` (`/root` if not
+//! - `run` starts a new shell with `-c CMD` in the folder `dir` (`/root` if not
 //!   given), with empty input, and with output and errors in one stream. The
 //!   programs write straight into the file `/var/pilot/out/STEP`. The shell
 //!   leads a process group and a session of its own. When the command ends,
@@ -17,8 +17,9 @@
 //!   only the shell. The hand keeps the results of the newest 100 steps; the
 //!   output file of an older one is removed.
 //! - `read` gives up to 8,000 bytes of a file from a place on.
-//! - `write` writes a file whole, or replaces one text in it (`old`), which
-//!   must occur exactly once. Before it changes anything it looks whether
+//! - `write` writes a file whole, and makes the folders on the way to it that
+//!   are missing; or it replaces one text in it (`old`), which must occur
+//!   exactly once. Before it changes anything it looks whether
 //!   the world has room, so a write that fails has changed nothing.
 //!
 //! A path of `read`, `write` or `dir` that does not start with `/` counts
@@ -212,6 +213,17 @@ pub fn call(w: &mut World, id: u32, mut get: Get) -> Option<()> {
     Some(())
 }
 
+/// The shell of `run`: bash if this world has it, because agents write their
+/// commands for bash, else `/bin/sh`.
+fn shell(w: &World) -> &'static [u8] {
+    const BASH: &[u8] = b"/bin/bash";
+    let bash = w.files.walk(files::ROOT, BASH, true);
+    match bash.and_then(|ino| w.files.node(ino)) {
+        Ok(node) if matches!(node.kind, Kind::File { .. }) && node.mode & 0o111 != 0 => BASH,
+        _ => b"/bin/sh",
+    }
+}
+
 fn run(w: &mut World, id: u32, step: u32, cmd: &[u8], dir: &[u8], seconds: u32) {
     // Steps are never used twice (9.2). If the door does it all the same, the
     // command that still runs under this number must not lose its output.
@@ -263,10 +275,12 @@ fn run(w: &mut World, id: u32, step: u32, cmd: &[u8], dir: &[u8], seconds: u32) 
         }
     };
     files::hold(w, out); // file number 2 points to the same open file as 1
-    let argv = [b"/bin/sh".to_vec(), b"-c".to_vec(), cmd.to_vec()];
+    files::only_grows(w, out);
+    let shell = shell(w);
+    let argv = [shell.to_vec(), b"-c".to_vec(), cmd.to_vec()];
     let envp: Vec<Vec<u8>> = ENVIRONMENT.iter().map(|text| text.to_vec()).collect();
     let spawn = proc::Spawn {
-        path: b"/bin/sh",
+        path: shell,
         argv: &argv,
         envp: &envp,
         cwd,
@@ -287,7 +301,10 @@ fn run(w: &mut World, id: u32, step: u32, cmd: &[u8], dir: &[u8], seconds: u32) 
             forget_old(w);
             crate::core::look_soon(w);
         }
-        Err(e) => failed(w, id, &format!("cannot start /bin/sh: {}", why(e))),
+        Err(e) => {
+            let text = format!("cannot start {}: {}", shown(shell), why(e));
+            failed(w, id, &text)
+        }
     }
 }
 
@@ -556,6 +573,9 @@ fn write(w: &mut World, path: &[u8], old: Option<&[u8]>, text: &[u8]) -> Result<
         // The whole file, made if it is not there.
         if free < text.len().div_ceil(4096) as u64 + PAGES_SPARE {
             return Err(no_room());
+        }
+        if let Some(end) = path.iter().rposition(|&c| c == b'/') {
+            files::make_folders_from(w, start, &path[..end]).map_err(error)?;
         }
         let fs = Fs::default();
         let flags = O_WRONLY | O_CREAT | O_TRUNC;

@@ -79,7 +79,7 @@ All on ordinary Linux, with the test model server, one run each unless said. Ano
 | E5 | What does an agent do when the door itself refuses a call? | With status 403 and a JSON body, all five showed the door's text and stopped within 7 s (2 to 6 requests). With status 429, Claude Code and opencode were still trying again after 50 s and did not show the text |
 | E6 | How long is the head of a model request (all lines before the body)? | 163 to 1,475 bytes (Codex has the longest) |
 
-Scripts and logs: `/tmp/claude-0/s/281215063274/scratchpad/plan-any-ai/lab/` (`run.sh`, `stubrun.sh`, `bisect.sh`, `errs.sh`, `calls.py`, `lab2.py`, a changed copy of the checker's test server), and `../rs/may_call.rs`. The folder may be cleared. Workflow N0a of road.md copies the research test programs into the repository; these belong with them.
+Scripts and logs: the folder `plan-any-ai/lab/` in the scratch space of that session, not in this repository (`run.sh`, `stubrun.sh`, `bisect.sh`, `errs.sh`, `calls.py`, `lab2.py`, a changed copy of the checker's test server), and `../rs/may_call.rs`. The folder may be cleared. Workflow N0a of road.md copies the research test programs into the repository; these belong with them.
 
 ## 2. The model door, version A
 
@@ -758,7 +758,7 @@ How each is started without its sandbox: section 10. Codex has an option whose o
 
 - The program: the server of llama.cpp. It offers `/v1/chat/completions`, `/v1/responses` and `/v1/messages`, so Codex, opencode, Claude Code and goose can use it. Its build b13689 took the real requests of these four with no key and no internet (checker's added facts). Gemini CLI cannot use it without a translator: no local model server documents Gemini's format.
 - Calls: a ready-built CPU version of llama.cpp made 62 different Linux calls, 14 more than plain Node, all ordinary. It started 165 threads or processes and read `/proc/cpuinfo`, `/proc/meminfo` and files under `/sys/devices/system/cpu` (finding 11, check).
-- It listens on a port inside the world, for example `127.0.0.1:8080`. So the world kernel needs connections between programs in the same world (`bind`, `listen`, `accept4`), which version 1 does not have yet (8.4).
+- It listens on a port inside the world, for example `127.0.0.1:8080`. So the world kernel needs connections between programs in the same world (`bind`, `listen`, `accept4`). These work since 27 December 2026 (first-version, 8.7).
 
 **The measured speed.** On 4 CPU cores a model file with the shape of an 8-billion-parameter model (4.5 GB) wrote 5.1 to 6.9 tokens per second and read 29.1 tokens per second. The process used up to 8.5 GB of memory. A coding agent's first request has 3,800 to 11,200 tokens, so the first word comes after about 2 to 6 minutes. A shape of 1.1 billion parameters wrote 35 to 46 tokens per second. These are tests on Linux with random numbers in place of a real model, on a processor with AVX-512 (checker's added facts). Reports for 16-core desktop processors give 11 to 27 tokens per second and disagree (finding 11).
 

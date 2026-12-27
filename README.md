@@ -12,12 +12,13 @@ What works today:
 - After each step the whole inner computer is saved on the disk, running programs included, and the agent can go back to an earlier step. If it wrecks its own system, the last good moment comes back by itself.
 - If the power goes, the system starts again where it was. In our test a Node program counts, the PC is switched off in the middle, and after the next start the program goes on and ends well, with no number lost and none twice. A web server that ran beside it goes on too, without being started again.
 - Everything the agent does is written into a record that only grows. A changed bit in it, or an older copy of the whole disk, is noticed at the next start.
-- Unchanged Node 22 and npm 10 run on our own kernel. There is no network yet, so npm can only install what is already inside.
+- Unchanged Node 22, npm 10, bash 5.2, git 2.43 and Python 3.12 run on our own kernel. Long test scripts for bash, git and Python print the same as on Linux. There is no network yet, so npm can only install what is already inside.
+- In another test the PC is switched off while a script makes 60 git commits and a Python program fills a database. After the next start both go on, and every commit and every row is there once.
 - A server inside the inner computer can be reached by the other programs there on `localhost`, as an agent does it when it tests a web program. Nobody outside can reach it.
 - In the test bench, where our Linux layer runs as a normal program on Linux: `npm install` over a network and `npm test` of a small project give the same files as on Linux.
 - In a simulation: more than 30,000 power cuts at random moments, and nothing that was confirmed got lost.
 
-Not there yet: the rules for what may leave, the network, git and Python. The door, the part that will decide what may leave, has no rules yet, and nothing can leave this computer.
+Not there yet: the rules for what may leave, and the network. The door, the part that will decide what may leave, has no rules yet, and nothing can leave this computer.
 
 ## The idea
 
@@ -78,6 +79,14 @@ python3 seed/fetch.py
 python3 seed/fetch_npm.py              fetches Node and npm and checks them
 python3 tools/build.py node-slice      builds the image
 python3 bench/run.py W03               Node and npm at work, a power cut, and back to the moment before npm install
+```
+
+With bash, git and Python, too (after the two `fetch` commands above; about 20 MB more of downloads):
+
+```
+python3 seed/fetch_dev.py              fetches bash, git and Python and checks them
+python3 tools/build.py dev-slice       builds the image
+python3 bench/run.py W04               the three at work, a power cut in the middle of 60 commits, and back
 ```
 
 `npm install` over a network, in the test bench:

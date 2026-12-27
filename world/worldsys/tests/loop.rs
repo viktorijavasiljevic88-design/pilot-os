@@ -284,6 +284,32 @@ fn read_and_write_tools_work_on_files() {
             .done(),
     );
     assert_eq!(done(&t.sent().pop().unwrap(), 5), (1, 0, 0, 5, vec![]));
+    // The folders on the way to it are made, too. A file in their place is an error.
+    let deep = |id, path: &[u8]| {
+        Put::new(kind::CALL, id)
+            .u8(tool::WRITE)
+            .u32(5)
+            .str(path)
+            .u8(0)
+            .str(b"")
+            .str(b"deep")
+            .done()
+    };
+    t.deliver(deep(6, b"a/b/../c/new"));
+    assert_eq!(done(&t.sent().pop().unwrap(), 6), (1, 0, 0, 4, vec![]));
+    for folder in [b"/root/a/b".as_slice(), b"/root/a/c"] {
+        let ino = t.w.files.walk(worldsys::files::ROOT, folder, true).unwrap();
+        assert!(t.w.files.folder(ino).is_ok());
+    }
+    t.deliver(deep(7, b"/etc/motd/new"));
+    let (ok, _, _, _, why) = done(&t.sent().pop().unwrap(), 7);
+    assert_eq!(
+        (ok, String::from_utf8_lossy(&why).into_owned()),
+        (
+            0,
+            "cannot write /etc/motd/new: a part of the path is not a folder".into()
+        )
+    );
     let motd =
         t.w.files
             .walk(worldsys::files::ROOT, b"/etc/motd", true)

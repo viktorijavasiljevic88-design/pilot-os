@@ -1,0 +1,82 @@
+Initialized empty Git repository in /tmp/p/.git/
+## No commits yet on main
+ad46af2 first
+100644 1944fd61e7c53bcc19e6f3eb94cc800508944a25 0	.gitignore
+100644 4cb29ea38f70d7c61b2a3a25b02e3bdf44905402 0	a.txt
+120000 8d14cbf983b3fad683171c9418998d9f68340823 0	link
+100755 4163036efa65bd4a469e752267498f01ea36a55c 0	run.sh
+diff --git a/a.txt b/a.txt
+index 4cb29ea..ddc897f 100644
+--- a/a.txt
++++ b/a.txt
+@@ -1,3 +1,3 @@
+ one
+-two
++TWO
+ three
+second
+
+ a.txt | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+Auto-merging a.txt
+CONFLICT (content): Merge conflict in a.txt
+Automatic merge failed; fix conflicts and then commit the result.
+merge gives 1
+one
+<<<<<<< HEAD
+TWO
+=======
+2
+>>>>>>> side
+three
+*   8bfe2da merged
+|\  
+| * a5159cb on the side
+* | 01e9031 second
+|/  
+* ad46af2 first
+v1
+D  src/f1.txt
+R  src/f2.txt -> src/moved.txt
+76a8af1 new file
+d56841f third
+8bfe2da merged
+Deleted branch feature (was 76a8af1).
+push gives 0
+from the clone d7609ea
+^ad46af2 1) one
+8bfe2daf 2) TWO 2
+^ad46af2 3) three
+d7609ea2 4) more
+src/f10.txt:1:line 10
+src/f11.txt:1:line 11
+src/f12.txt:1:line 12
+65
+/tmp/b is okay
+bundle gives 0
+a.txt
+link
+run.sh
+/tmp/p
+/tmp/w
+count: 0
+packs: 2
+dangling tree 01ac85892e21ead5355375ac5ebe30a7b43a6c1b
+dangling commit 44e52e29bb35adbedd18d85af7c8ed7421c68bcc
+dangling commit 47a031e33734c26ca42c382bc44f0b9db5ead5f6
+fsck gives 0
+d7609ea2a0101582b98a270ea8086c0b49e89f83
+fatal: bad revision 'HEAD~20'
+76a8af1 HEAD@{0}: reset: moving to HEAD~1
+a.txt
+link
+new.txt
+run.sh
+src
+file:/tmp/home/.gitconfig	init.defaultbranch=main
+file:/tmp/home/.gitconfig	advice.detachedhead=false
+file:/tmp/home/.gitconfig	gc.auto=0
+the hook runs
+[main 2a273c3] with a hook
+ 1 file changed, 1 insertion(+)
+ create mode 100644 z

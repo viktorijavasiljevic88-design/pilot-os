@@ -63,14 +63,15 @@
 //! WAIT, WAKE, WAIT_BITSET and WAKE_BITSET, REQUEUE and CMP_REQUEUE, with or
 //! without PRIVATE, with a time limit, also an absolute CLOCK_REALTIME time.
 //! A waiter keeps in its note what it waits for, until when, and whether it
-//! was woken; see `futex_wait`.
+//! was woken; see `futex_wait`. A word in memory that processes share is one
+//! word for all of them; see `futex_word`.
 //!
 //! # What is thin here
 //!
-//! Process groups exist, but a program cannot change its group (`setpgid` is
-//! in no list of 8.4). Limits (`prlimit64`) are kept and shown, and only the
-//! number of open files is held to. A futex word in memory that two
-//! processes share (MAP_SHARED) is a different word for each of them.
+//! Groups and sessions are in `proc/groups.rs`, alarms and timers in
+//! `proc/timers.rs`. There are no terminals, so a session has none. Limits
+//! (`prlimit64`) are kept and shown, and only the number of open files is held
+//! to.
 
 use crate::core::{CLD_CONTINUED, CLD_EXITED, CLD_KILLED, CLD_STOPPED, Info, SI_TKILL, raise};
 use crate::files::{Fds, Fs};
@@ -81,6 +82,9 @@ use crate::{
 use abi::{NO_LIMIT, USER_TOP};
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
+
+pub mod groups;
+pub mod timers;
 
 /// The pid that stands for the world kernel: parent of what the hand starts, and of orphans.
 pub const KERNEL_PID: Pid = 1;
@@ -130,8 +134,14 @@ pub struct Proc {
     pub stop_told: bool,
     /// It was let go on again, and wait4 has not told the parent yet.
     pub continued: bool,
-    /// The world's clock at which it gets SIGALRM (alarm). 0 = none.
+    /// The world's clock at which it gets SIGALRM (alarm, setitimer; 0 =
+    /// none), and after how long again.
     pub alarm: u64,
+    pub alarm_every: u64,
+    /// Its timers of timer_create.
+    pub timers: Vec<timers::Timer>,
+    /// It was made by fork and has not started a program of its own yet.
+    pub fresh: bool,
     /// Its limits (prlimit64): the soft and the hard one of each kind.
     pub limits: [[u64; 2]; LIMITS],
     /// Processor time of its threads that have ended, and of its children that it has waited for.
@@ -272,6 +282,9 @@ pub fn spawn(w: &mut World, s: Spawn) -> Result<Pid, Errno> {
         stop_told: false,
         continued: false,
         alarm: 0,
+        alarm_every: 0,
+        timers: Vec::new(),
+        fresh: false,
         limits: first_limits(),
         cpu_gone: 0,
         cpu_children: 0,
@@ -320,19 +333,23 @@ pub fn end_process(w: &mut World, pid: Pid, status: i32) {
     proc.ended = Some(status);
     proc.in_vfork = false; // a parent that waits in vfork goes on now
     (proc.stopped, proc.alarm, proc.pending) = (0, 0, 0);
+    proc.timers.clear();
     proc.infos.clear();
     let threads = core::mem::take(&mut proc.threads);
     let mut fds = core::mem::take(&mut proc.fds);
     let (space, parent, exit_signal) = (proc.space, proc.parent, proc.exit_signal);
     let mut cpu = 0;
     for t in threads {
+        // A lock in memory that it shares with other processes must not stay locked.
+        let locks = w.core.thread(t).map_or(0, |thread| thread.robust_list);
+        leave_locks(w, space, t, locks);
         cpu += w.core.thread(t).map_or(0, |thread| thread.cpu);
         crate::core::end_thread(w, t);
     }
     if let Some(proc) = w.procs.get_mut(pid) {
         proc.cpu_gone += cpu;
     }
-    fds.close_all(w);
+    fds.close_all(w, pid);
     mem::release(w, space);
     // Its children are handed on to the world kernel. Those that have ended
     // already are forgotten: nobody will ask for them. One that asked to be
@@ -438,46 +455,6 @@ pub fn signal_thread(w: &mut World, t: Tid, signal: u32) {
     raise(w, pid, Some(t), Info::from(signal, pid));
 }
 
-/// The alarms whose time has come. The loop calls this when it looks at the clock.
-pub fn tick(w: &mut World, now: u64) {
-    let due = |p: &Proc| p.alarm != 0 && p.alarm <= now;
-    if !w.procs.table.values().any(due) {
-        return;
-    }
-    let pids: Vec<Pid> = w
-        .procs
-        .table
-        .values()
-        .filter(|p| due(p))
-        .map(|p| p.pid)
-        .collect();
-    for pid in pids {
-        if let Some(proc) = w.procs.get_mut(pid) {
-            proc.alarm = 0;
-        }
-        raise(
-            w,
-            pid,
-            None,
-            Info {
-                signal: SIGALRM,
-                code: crate::core::SI_KERNEL,
-                ..Info::default()
-            },
-        );
-    }
-}
-
-/// The nearest alarm, on the world's clock.
-pub fn next_time(w: &World) -> Option<u64> {
-    w.procs
-        .table
-        .values()
-        .filter(|p| p.alarm != 0)
-        .map(|p| p.alarm)
-        .min()
-}
-
 /// The processor time that a process has used: its threads, and those that have ended.
 pub fn cpu_of(w: &World, pid: Pid) -> u64 {
     let Some(proc) = w.procs.get(pid) else {
@@ -506,10 +483,6 @@ pub fn sys_gettid(_w: &mut World, t: Tid, _a: &[u64; 6]) -> Res {
 
 pub fn sys_getppid(w: &mut World, t: Tid, _a: &[u64; 6]) -> Res {
     Ok(w.procs.get(w.pid_of(t)).ok_or(ESRCH)?.parent as i64)
-}
-
-pub fn sys_getpgrp(w: &mut World, t: Tid, _a: &[u64; 6]) -> Res {
-    Ok(w.procs.get(w.pid_of(t)).ok_or(ESRCH)?.pgid as i64)
 }
 
 /// getuid, geteuid, getgid, getegid: every process is user 0 (contract, 8.3).
@@ -809,25 +782,6 @@ pub fn sys_sysinfo(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
     mem::write(w, space, a[0], &info).map(|()| 0)
 }
 
-/// alarm: SIGALRM after so many seconds on the world's clock. Gives the
-/// seconds that were left of the alarm before.
-pub fn sys_alarm(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
-    let now = crate::core::now(w);
-    let pid = w.pid_of(t);
-    let proc = w.procs.get_mut(pid).ok_or(ESRCH)?;
-    let left = match proc.alarm {
-        0 => 0,
-        at => at.saturating_sub(now).div_ceil(1_000_000_000).max(1),
-    };
-    let seconds = a[0] as u32 as u64;
-    proc.alarm = match seconds {
-        0 => 0,
-        _ => now.saturating_add(seconds * 1_000_000_000),
-    };
-    crate::core::look_soon(w);
-    Ok(left as i64)
-}
-
 // ---------------------------------------------------------------------------
 // The end of a thread and of a process
 // ---------------------------------------------------------------------------
@@ -865,7 +819,8 @@ fn leave(w: &mut World, t: Tid) {
     }
     crate::core::end_thread(w, t);
     if clear_tid != 0 && mem::write(w, space, clear_tid, &0u32).is_ok() {
-        futex_wake(w, space, clear_tid, 1, u32::MAX);
+        let word = futex_word(w, space, clear_tid, 0);
+        futex_wake(w, space, word, 1, u32::MAX);
     }
     crate::core::changed(w);
 }
@@ -893,7 +848,8 @@ fn leave_locks(w: &mut World, space: Space, t: Tid, head: u64) {
             return;
         }
         if mem::write(w, space, at, &(word & WAITERS | OWNER_DIED)).is_ok() && word & WAITERS != 0 {
-            futex_wake(w, space, at, 1, u32::MAX);
+            let word = futex_word(w, space, at, 0);
+            futex_wake(w, space, word, 1, u32::MAX);
         }
     };
     let mut entry = first;
@@ -963,6 +919,8 @@ pub fn sys_execve(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
     proc.exe = image.exe;
     proc.args = argv;
     proc.dumpable = true;
+    proc.fresh = false;
+    proc.timers.clear(); // an alarm stays set, a timer of timer_create does not
     // Signals with a handler go back to the default; ignored ones stay ignored.
     for action in proc.actions.iter_mut().filter(|a| a.handler != SIG_IGN) {
         *action = SigAction::default();
@@ -975,7 +933,7 @@ pub fn sys_execve(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
     }
     // The thread that called is the first and only thread now, with the number of the process.
     crate::core::renumber_thread(w, t, pid);
-    fds.close_on_exec(w);
+    fds.close_on_exec(w, pid);
     mem::release(w, space);
     let new_space = mem::add(w, image.memory);
     let proc = w.procs.get_mut(pid).ok_or(ESRCH)?;
@@ -1039,6 +997,11 @@ pub fn sys_clone(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
     } else {
         fork(w, t, stack, a, share, false)
     }
+}
+
+/// fork: the old name of a clone that shares nothing. musl uses it.
+pub fn sys_fork(w: &mut World, t: Tid, _a: &[u64; 6]) -> Res {
+    fork(w, t, 0, &[SIGCHLD as u64, 0, 0, 0, 0, 0], false, false)
 }
 
 pub fn sys_vfork(w: &mut World, t: Tid, _a: &[u64; 6]) -> Res {
@@ -1156,6 +1119,9 @@ fn fork(w: &mut World, t: Tid, stack: u64, a: &[u64; 6], share: bool, lends: boo
         stop_told: false,
         continued: false,
         alarm: 0,
+        alarm_every: 0,
+        timers: Vec::new(),
+        fresh: true,
         limits: parent.limits,
         cpu_gone: 0,
         cpu_children: 0,
@@ -1197,17 +1163,29 @@ const WNOTHREAD: u32 = 0x2000_0000;
 const WALL: u32 = 0x4000_0000;
 const WCLONE: u32 = 0x8000_0000;
 
-/// wait4: the status of a child that has ended, or, if asked for, of one
-/// that was stopped (WUNTRACED) or let go on (WCONTINUED).
-pub fn sys_wait4(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
-    let (which, status_at, options, usage_at) = (a[0] as i32, a[1], a[2] as u32, a[3]);
-    if options & !(WNOHANG | WUNTRACED | WCONTINUED | WNOTHREAD | WALL | WCLONE) != 0 {
-        return Err(EINVAL);
-    }
+/// What there is to tell about a child.
+#[derive(Clone, Copy)]
+enum News {
+    /// It has ended; the status as wait4 gives it.
+    Ended(i32),
+    /// It was stopped by this signal.
+    Stopped(u32),
+    /// It was let go on.
+    Continued,
+}
+
+/// The first child of the caller that has news. `which` chooses: -1: any
+/// child; 0: one of the caller's group; n: that child; -n: one of group n.
+/// ECHILD if there is no such child at all.
+fn child_to_tell(
+    w: &World,
+    t: Tid,
+    which: i32,
+    ended: bool,
+    options: u32,
+) -> Result<Option<(Pid, News)>, Errno> {
     let pid = w.pid_of(t);
-    let space = w.space_of(t)?;
     let group = w.procs.get(pid).ok_or(ESRCH)?.pgid;
-    // -1: any child; 0: a child of the caller's group; n: that child; -n: a child of group n.
     let fits = |p: &Proc| {
         p.parent == pid
             && match which {
@@ -1218,53 +1196,87 @@ pub fn sys_wait4(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
             }
     };
     let mut any = false;
-    // (child, status, it is gone for good)
-    let mut found = None;
     for c in w.procs.table.values().filter(|c| fits(c)) {
         any = true;
-        if let Some(status) = c.ended {
-            found = Some((c.pid, status, true));
+        let news = if let Some(status) = c.ended {
+            ended.then_some(News::Ended(status))
         } else if c.stopped != 0 && !c.stop_told && options & WUNTRACED != 0 {
-            found = Some((c.pid, 0x7F | (c.stopped as i32) << 8, false));
+            Some(News::Stopped(c.stopped))
         } else if c.continued && options & WCONTINUED != 0 {
-            found = Some((c.pid, 0xFFFF, false));
-        }
-        if found.is_some() {
-            break;
+            Some(News::Continued)
+        } else {
+            None
+        };
+        if let Some(news) = news {
+            return Ok(Some((c.pid, news)));
         }
     }
-    let Some((child, status, gone)) = found else {
-        return match any {
-            false => Err(ECHILD),
-            true if options & WNOHANG != 0 => Ok(0),
-            // The restart rule (8.2): nothing has changed; the call runs again when a child ends.
-            true => Err(WAIT),
+    if any { Ok(None) } else { Err(ECHILD) }
+}
+
+/// The processor time of a child and of the children it has waited for, as `struct rusage`.
+fn write_usage(w: &mut World, space: Space, at: u64, child: Pid) -> Result<(), Errno> {
+    let cpu = cpu_of(w, child) + w.procs.get(child).map_or(0, |c| c.cpu_children);
+    let usage = Rusage {
+        utime: timeval(cpu),
+        ..Rusage::default()
+    };
+    mem::write(w, space, at, &usage)
+}
+
+/// The parent has heard the news. A child that has ended is gone now; each
+/// stop and each going on is told once.
+fn told(w: &mut World, t: Tid, child: Pid, news: News) {
+    match news {
+        News::Ended(_) => {
+            let cpu = cpu_of(w, child) + w.procs.get(child).map_or(0, |c| c.cpu_children);
+            forget(w, child);
+            let pid = w.pid_of(t);
+            if let Some(proc) = w.procs.get_mut(pid) {
+                proc.cpu_children += cpu;
+            }
+        }
+        News::Stopped(_) => {
+            if let Some(c) = w.procs.get_mut(child) {
+                c.stop_told = true;
+            }
+        }
+        News::Continued => {
+            if let Some(c) = w.procs.get_mut(child) {
+                c.continued = false;
+            }
+        }
+    }
+}
+
+/// wait4: the status of a child that has ended, or, if asked for, of one
+/// that was stopped (WUNTRACED) or let go on (WCONTINUED).
+pub fn sys_wait4(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
+    let (which, status_at, options, usage_at) = (a[0] as i32, a[1], a[2] as u32, a[3]);
+    if options & !(WNOHANG | WUNTRACED | WCONTINUED | WNOTHREAD | WALL | WCLONE) != 0 {
+        return Err(EINVAL);
+    }
+    let space = w.space_of(t)?;
+    let Some((child, news)) = child_to_tell(w, t, which, true, options)? else {
+        // The restart rule (8.2): nothing has changed; the call runs again when a child ends.
+        return if options & WNOHANG != 0 {
+            Ok(0)
+        } else {
+            Err(WAIT)
         };
     };
     if status_at != 0 {
+        let status = match news {
+            News::Ended(status) => status,
+            News::Stopped(signal) => 0x7F | (signal as i32) << 8,
+            News::Continued => 0xFFFF,
+        };
         mem::write(w, space, status_at, &status)?;
     }
-    let cpu = cpu_of(w, child) + w.procs.get(child).map_or(0, |c| c.cpu_children);
     if usage_at != 0 {
-        let usage = Rusage {
-            utime: timeval(cpu),
-            ..Rusage::default()
-        };
-        mem::write(w, space, usage_at, &usage)?;
+        write_usage(w, space, usage_at, child)?;
     }
-    if gone {
-        forget(w, child);
-        if let Some(proc) = w.procs.get_mut(pid) {
-            proc.cpu_children += cpu;
-        }
-    } else if let Some(c) = w.procs.get_mut(child) {
-        // Each stop and each going on is told once.
-        if c.stopped != 0 {
-            c.stop_told = true;
-        } else {
-            c.continued = false;
-        }
-    }
+    told(w, t, child, news);
     Ok(child as i64)
 }
 
@@ -1389,11 +1401,12 @@ pub fn sys_futex(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
     if !at.is_multiple_of(4) {
         return Err(EINVAL);
     }
+    let word = futex_word(w, space, at, op);
     match what {
-        FUTEX_WAIT | FUTEX_WAIT_BITSET => futex_wait(w, t, space, a),
-        FUTEX_WAKE => Ok(futex_wake(w, space, at, value, u32::MAX) as i64),
+        FUTEX_WAIT | FUTEX_WAIT_BITSET => futex_wait(w, t, space, a, word),
+        FUTEX_WAKE => Ok(futex_wake(w, space, word, value, u32::MAX) as i64),
         FUTEX_WAKE_BITSET if value3 == 0 => Err(EINVAL),
-        FUTEX_WAKE_BITSET => Ok(futex_wake(w, space, at, value, value3) as i64),
+        FUTEX_WAKE_BITSET => Ok(futex_wake(w, space, word, value, value3) as i64),
         _ => {
             // REQUEUE: wake `value` waiters and let up to `a[3]` more wait on the second word instead.
             if !at2.is_multiple_of(4) {
@@ -1402,31 +1415,47 @@ pub fn sys_futex(w: &mut World, t: Tid, a: &[u64; 6]) -> Res {
             if what == FUTEX_CMP_REQUEUE && mem::read::<u32>(w, space, at)? != value3 {
                 return Err(EAGAIN);
             }
-            let woken = futex_wake(w, space, at, value, u32::MAX);
+            let to = futex_word(w, space, at2, op);
+            let woken = futex_wake(w, space, word, value, u32::MAX);
             let mut moved = 0;
-            for waiter in futex_waiters(w, space, at, u32::MAX) {
+            for waiter in futex_waiters(w, space, word, u32::MAX) {
                 if moved >= a[3] as u32 {
                     break;
                 }
                 if let Some(thread) = w.core.thread_mut(waiter) {
-                    thread.note.value = at2;
+                    thread.note.value = to;
                     moved += 1;
                 }
             }
-            Ok((woken + if what == FUTEX_CMP_REQUEUE { moved } else { 0 }) as i64)
+            // Linux counts both for both kinds, whatever the manual says of the first.
+            Ok((woken + moved) as i64)
         }
     }
+}
+
+/// This bit marks a word in memory that processes share. No address has it.
+const SHARED_WORD: u64 = 1 << 63;
+
+/// Which word a futex call means: the address, in the memory of the caller.
+/// In memory that processes share it is the place in world memory, so that
+/// each of them means the same word, wherever its own memory shows it.
+fn futex_word(w: &mut World, space: Space, at: u64, op: u32) -> u64 {
+    let shared = match op & FUTEX_PRIVATE {
+        0 => mem::shared_place(w, space, at),
+        _ => None,
+    };
+    shared.map_or(at, |place| SHARED_WORD | place)
 }
 
 /// FUTEX_WAIT and FUTEX_WAIT_BITSET: sleeps while the word at `a[0]` holds `a[2]`.
 ///
 /// The restart rule (8.2). At its first run the call compares the word and
-/// notes: until when it waits (on the world's own clock), and the address it
+/// notes: until when it waits (on the world's own clock), and the word it
 /// waits on. Then it waits. A wake marks the note as `woken`. Every later run
 /// reads the note first: woken, the time is over, or wait on. It does not
 /// compare the word again: the waker has changed it by then, and a wake that
 /// has come must not turn into "try again".
-fn futex_wait(w: &mut World, t: Tid, space: Space, a: &[u64; 6]) -> Res {
+fn futex_wait(w: &mut World, t: Tid, space: Space, a: &[u64; 6], word: u64) -> Res {
     let (at, op, value, time_at, bits) = (a[0], a[1] as u32, a[2] as u32, a[3], a[5] as u32);
     let what = futex_op(op);
     if !w.core.thread(t).ok_or(ESRCH)?.note.set {
@@ -1454,7 +1483,7 @@ fn futex_wait(w: &mut World, t: Tid, space: Space, a: &[u64; 6]) -> Res {
             }
         };
         crate::core::wait_until(w, t, limit);
-        w.core.thread_mut(t).ok_or(ESRCH)?.note.value = at;
+        w.core.thread_mut(t).ok_or(ESRCH)?.note.value = word;
     }
     let note = w.core.thread(t).ok_or(ESRCH)?.note;
     if note.woken {
@@ -1466,10 +1495,10 @@ fn futex_wait(w: &mut World, t: Tid, space: Space, a: &[u64; 6]) -> Res {
     }
 }
 
-/// The threads that wait on the futex word at `at` in memory `space` and
-/// were not woken yet, the one that waits longest first. `bits` chooses
-/// among those that wait with FUTEX_WAIT_BITSET.
-fn futex_waiters(w: &mut World, space: Space, at: u64, bits: u32) -> Vec<Tid> {
+/// The threads that wait on this word (`futex_word`) and were not woken yet,
+/// the one that waits longest first. A word that is not shared is one of the
+/// memory `space`. `bits` chooses among those that wait with FUTEX_WAIT_BITSET.
+fn futex_waiters(w: &mut World, space: Space, word: u64, bits: u32) -> Vec<Tid> {
     let mut waiters: Vec<(u64, Tid)> = Vec::new();
     for t in w.core.tids() {
         let Some(thread) = w.core.thread(t) else {
@@ -1479,8 +1508,8 @@ fn futex_waiters(w: &mut World, space: Space, at: u64, bits: u32) -> Vec<Tid> {
         let waits = thread.state == crate::core::State::Waiting
             && note.set
             && !note.woken
-            && note.value == at
-            && w.space_of(t) == Ok(space);
+            && note.value == word
+            && (word & SHARED_WORD != 0 || w.space_of(t) == Ok(space));
         if !waits {
             continue;
         }
@@ -1503,12 +1532,12 @@ fn futex_waiters(w: &mut World, space: Space, at: u64, bits: u32) -> Vec<Tid> {
     waiters.into_iter().map(|(_, t)| t).collect()
 }
 
-/// Wakes up to `most` threads that wait on the word at `at`. Gives how many.
+/// Wakes up to `most` threads that wait on this word. Gives how many.
 /// The mark lies in the waiter's note, in world memory: it holds also if the
 /// world is saved now and the waiter runs on another day.
-pub fn futex_wake(w: &mut World, space: Space, at: u64, most: u32, bits: u32) -> u32 {
+fn futex_wake(w: &mut World, space: Space, word: u64, most: u32, bits: u32) -> u32 {
     let mut woken = 0;
-    for waiter in futex_waiters(w, space, at, bits) {
+    for waiter in futex_waiters(w, space, word, bits) {
         if woken >= most {
             break;
         }
