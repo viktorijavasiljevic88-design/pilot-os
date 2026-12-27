@@ -104,6 +104,11 @@ class Flood:
         except OSError:
             pass                                        # the PC was switched off
 
+    def longest_pause(self):
+        """The longest time without a byte, up to now."""
+        times = [when for when, _ in self.pieces] + [time.monotonic()]
+        return max((later - earlier for earlier, later in zip(times, times[1:])), default=float("inf"))
+
     def bytes_since(self, moment):
         return sum(length for when, length in self.pieces if when > moment)
 

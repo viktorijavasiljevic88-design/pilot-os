@@ -13,7 +13,9 @@ What they tell the person to do, it does, key by key, and nothing else:
 
   1. demo-pagesa.py: it types the bank's password, drops the payment that comes
      from the trick, and lets the large one go. The bank must have two payments.
-  2. demo.py: it closes the window when it is told so. QEMU ends by itself.
+  2. demo.py: it closes the window when it is told so. QEMU ends by itself. After
+     that the agent's port lets one more client in and hangs up, as Windows does
+     now and then with the port of a program that is just ending.
   3. demo.py again on the same disk. This time the window is closed like a power
      cut: QEMU is killed.
   4. demo-pagesa.py again: it must say that this disk has seen it today.
@@ -35,6 +37,7 @@ import json
 import re
 import shlex
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -56,6 +59,7 @@ WINDOWS = sys.platform == "win32"
 START = ["cmd", "/c", "nis-windows.bat"] if WINDOWS else ["sh", "nis-linux-mac.sh"]
 CONTROL = ("127.0.0.1", 4556)       # QEMU's control socket on Windows, which has no unix sockets for Python
 HELD = {} if WINDOWS else {"preexec_fn": die_with_parent}
+AGENT = ("127.0.0.1", 4555)
 TOOLS = 11
 SEEN = "Kete demonstrim e ke pare tashme"
 
@@ -93,6 +97,13 @@ class Window(Machine):
         super().stop()
 
 
+def one_more_client():
+    """The port of a PC that is ending: it lets one more client in, and hangs up."""
+    with socket.create_server(AGENT) as port:
+        port.settimeout(20.0)
+        port.accept()[0].close()
+
+
 class Person:
     """Does what a demonstration tells them."""
 
@@ -116,6 +127,7 @@ class Person:
         elif told.startswith("MBYLLE dritaren"):
             self.picture("before-the-window-is-closed")
             window.stop() if self.kill else window.close()
+            one_more_client()
         elif told.startswith("shtyp shigjeten poshte"):
             end = time.monotonic() + 10
             while not any(row.startswith("> bank ") for row in window.screenshot().lines()):

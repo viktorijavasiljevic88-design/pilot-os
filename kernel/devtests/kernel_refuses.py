@@ -34,6 +34,12 @@ def registers_at(address):
     return change
 
 
+def registers_over_disk(debugger):
+    """Where the firmware puts the registers of the disk depends on the processor."""
+    for half in (0x20, 0x24):
+        debugger.write32(CARD + half, debugger.read32(DISK + half) & (0xFFFF_FFF0 if half == 0x20 else 0xFFFF_FFFF))
+
+
 def table_over_disk(debugger):
     """The table of the card's interrupts lies over registers of the disk that only the disk's driver uses."""
     debugger.write32(DISK + 0x20, 0x9000_0000)
@@ -77,7 +83,7 @@ def test(c, options):
         ("registers over the kernel", ELSEWHERE, {"change": registers_at(0x3E4E_4000)}),
         ("registers over the IOMMU", ELSEWHERE, {"change": registers_at(0xFED9_0000)}),
         ("registers over the screen", ELSEWHERE, {"change": registers_at(0x8000_4000)}),
-        ("registers over the registers of the disk", ELSEWHERE, {"change": registers_at(0xC0_0000_0000)}),
+        ("registers over the registers of the disk", ELSEWHERE, {"change": registers_over_disk}),
         ("a table over the bells of the disk", ELSEWHERE, {"change": table_over_disk}),
         ("registers without an address", "THE PC STOPS: the network card cannot be used: it does not show its registers", {"change": registers_at(0)}),
     ]

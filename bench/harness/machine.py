@@ -60,6 +60,8 @@ def qemu_arguments(run, memory_mb=1024):
     """The command of section 15.3 for one run folder, as a list of arguments."""
     arguments = [word.replace("RUN/", f"{run}/") for word in shlex.split(QEMU_COMMAND.replace("\\\n", " "))]
     arguments[arguments.index("-m") + 1] = str(memory_mb)      # 2048 for the npm image
+    for option, value in REAL_PROCESSOR.items() if os.environ.get("PILOT_KVM") == "1" else ():
+        arguments[arguments.index(option) + 1] = value
     return arguments
 
 
@@ -174,8 +176,6 @@ class Machine:
         the changed list.
         """
         arguments = qemu_arguments(self.run, self.memory_mb)
-        for option, value in REAL_PROCESSOR.items() if os.environ.get("PILOT_KVM") == "1" else ():
-            arguments[arguments.index(option) + 1] = value
         return list(self.edit(arguments)) if self.edit is not None else arguments
 
     def alive(self):
@@ -301,14 +301,25 @@ class Machine:
 
     def screenshot(self):
         """Takes a picture of the screen and reads the text on it."""
+        self.screen, picture = self._picture()
+        if os.environ.get("PILOT_KVM") == "1":
+            # A real processor goes on drawing while QEMU reads the picture. Two equal ones in a row are whole.
+            for _ in range(20):
+                before = picture
+                self.screen, picture = self._picture()
+                if picture == before:
+                    break
+        return self.screen
+
+    def _picture(self):
         self.check()
         path = self.run / "screen.ppm"
         self.qmp.screendump(path)
         end = time.monotonic() + 2.0
         while True:
             try:
-                self.screen = Screen.from_ppm(path.read_bytes())
-                return self.screen
+                picture = path.read_bytes()
+                return Screen.from_ppm(picture), picture
             except (ValueError, FileNotFoundError) as problem:
                 if time.monotonic() >= end:
                     raise MachineGone(f"the screenshot that QEMU wrote cannot be read: {problem}") from None

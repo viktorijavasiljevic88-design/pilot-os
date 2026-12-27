@@ -11,7 +11,7 @@ import sys
 import time
 
 from banka import PASSWORD, Bank
-from demo import START, Gone, Pilot, Wrong, say, show
+from demo import START, Gone, Pilot, Wrong, say, show, small_screen
 
 NO_KEY = "The owner has not typed its key yet"
 AGAIN = """
@@ -164,6 +164,7 @@ class Demo:
     def play(self):
         say("PILOT OS, DEMONSTRIMI 2: AI DHE PARATE (rreth 4 minuta)")
         say("Banka dhe parate jane prove. Mbaji te dy dritaret prane: kete, dhe ate te Pilot OS.")
+        small_screen()
         say()
         for scene in (self.key, self.small, self.twice, self.trick, self.large, self.record):
             scene()
