@@ -32,6 +32,7 @@ mod probe {
     use alloc::string::String;
     use alloc::vec;
     use alloc::vec::Vec;
+    use core::arch::asm;
     use worldsys::bare::{call, info};
     use worldsys::msg::{Get, Put};
 
@@ -62,6 +63,22 @@ mod probe {
     fn bytes(page: u32) -> &'static mut [u8] {
         // SAFETY: the probe uses a few pages at the end of the world that nothing else uses.
         unsafe { core::slice::from_raw_parts_mut(at(page) as *mut u8, 4096) }
+    }
+
+    /// The bits of MXCSR that this processor knows, as FXSAVE gives them. With
+    /// Intel they are 0xFFFF, with AMD 0x2FFFF.
+    fn mxcsr_bits() -> u32 {
+        #[repr(C, align(16))]
+        struct Area([u8; 512]);
+        let mut area = Area([0; 512]);
+        // SAFETY: FXSAVE writes 512 bytes, and the area has that size and begins at a multiple of 16.
+        unsafe {
+            asm!("fxsave64 [{}]", in(reg) area.0.as_mut_ptr(), options(nostack, preserves_flags));
+        }
+        match u32::from_le_bytes(area.0[28..32].try_into().unwrap()) {
+            0 => 0xFFBF,
+            bits => bits,
+        }
     }
 
     // Addresses inside the space, and the space the small programs run in.
@@ -794,7 +811,7 @@ mod probe {
             let mxcsr = u32::from_le_bytes(f.fx[24..28].try_into().unwrap());
             self.check(
                 "MXCSR is cut to the bits the processor knows",
-                mxcsr != u32::MAX && mxcsr & 0xFFFF_0000 == 0,
+                mxcsr == mxcsr_bits(),
                 format!("{mxcsr:#x}"),
             );
 

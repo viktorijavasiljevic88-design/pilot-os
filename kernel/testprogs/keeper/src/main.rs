@@ -22,7 +22,7 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 use common::{MS, call, rest, sleep};
-use core::arch::global_asm;
+use core::arch::{asm, global_asm};
 
 rt::program!(main);
 
@@ -138,6 +138,22 @@ fn flat(page: usize) -> u64 {
 /// The flat-view address of a place in `world_code`, which lies at world page 256.
 fn job(label: &'static u8) -> u64 {
     flat(256) + (&raw const *label as u64 - &raw const world_code as u64)
+}
+
+/// The bits of MXCSR that this processor knows, as FXSAVE gives them. With
+/// Intel they are 0xFFFF, with AMD 0x2FFFF.
+fn mxcsr_bits() -> u32 {
+    #[repr(C, align(16))]
+    struct Area([u8; 512]);
+    let mut area = Area([0; 512]);
+    // SAFETY: FXSAVE writes 512 bytes, and the area has that size and begins at a multiple of 16.
+    unsafe {
+        asm!("fxsave64 [{}]", in(reg) area.0.as_mut_ptr(), options(nostack, preserves_flags));
+    }
+    match u32::from_le_bytes(area.0[28..32].try_into().unwrap()) {
+        0 => 0xFFBF,
+        bits => bits,
+    }
 }
 
 struct Keeper {
@@ -269,7 +285,7 @@ impl Keeper {
         let (taken, pages) = self.take();
         self.pages_are("after PUT no page counts as written", &pages, &[]);
         let mxcsr = u32::from_le_bytes(taken.fx[24..28].try_into().unwrap());
-        let clean = taken.rflags & !0x24_0DD5 == 0x202 && mxcsr < 0x1_0000;
+        let clean = taken.rflags & !0x24_0DD5 == 0x202 && mxcsr == mxcsr_bits();
         self.check(
             "PUT cleans the flags and MXCSR",
             clean,

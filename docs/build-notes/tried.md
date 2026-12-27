@@ -75,6 +75,7 @@ Found on the clean machines:
 - `README.md` did not say that test T11 needs the test bench.
 - Some tests counted on a slow processor: that a program is never stopped between two instructions, that sixty commits last five seconds, that a picture of the screen is always whole, that the clock stands there as soon as the strip does, and where the firmware puts the registers of the disk.
 - One test read a number that nobody had counted: the end of one page and the start of the next looked like one line. Now every number must lie in one page.
+- Two tests knew only processors of Intel. AMD's know one bit more in the register MXCSR. The kernel had asked the processor, as the contract says; the tests now do so, too.
 
 In all of this, no fault of the system itself came up on the real processor. The faults were in the tests, in the files around it, and in what we had written.
 
